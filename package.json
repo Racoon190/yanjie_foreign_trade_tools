@@ -40,6 +40,12 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"
@@ -57,6 +63,16 @@
           "!README.md"
         ]
       }
-    ]
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "言界 YanJie Desk",
+      "artifactName": "YanJie-Desk-${version}-setup.exe",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

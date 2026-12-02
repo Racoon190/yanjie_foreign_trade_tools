@@ -3,50 +3,22 @@
 把 [Google 翻译](https://translate.google.com/)、[DeepSeek](https://platform.deepseek.com/)、[Wise 实时汇率换算](https://wise.com/zh-cn/currency-converter/) 和 [World Clock 世界时间](https://world-clock.app/zh/) 装进一个桌面工作台，并内置可导出中英双语报价单的报价计算器。
 
 > 源码版本 **v1.9.0**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
-
 ## 下载
 
-前往 [**Releases · v1.6.0**](https://github.com/Racoon190/yanjie_foreign_trade_tools/releases/tag/v1.6.0)。
+前往 [**Releases · v1.9.0**](https://github.com/Racoon190/yanjie_foreign_trade_tools/releases/tag/v1.9.0)，两个包任选：
 
-> 上传时本机上行链路对单个连接有约 90 秒 / 8 MB 的限制，162 MiB 的安装包无法一次性上传，
-> 因此 Release 里按 **4 MB 分卷**存放：`YanJie-1.6.0-portable.zip.part01` … `part41`。
-> 下载后需要先合并，下面两种方式任选其一。
+| 文件 | 体积 | SHA256 |
+| --- | --- | --- |
+| `YanJie-Desk-1.9.0-setup.exe` | 128.8 MB | 见 Release 页面 `SHA256SUMS.txt` |
+| `YanJie-Desk-1.9.0-portable.exe` | 112.7 MB | 同上 |
 
-### 方式一：一键下载并合并（推荐）
+- **安装包**：可选安装目录，自动创建桌面与开始菜单快捷方式，卸载时保留用户数据。
+- **便携版**：免安装，双击即用；数据同样落在 `%APPDATA%\YanJieDesk`。
+- 两个包都**没有代码签名**，首次运行如遇 SmartScreen 提示，点「更多信息 → 仍要运行」。
+  要彻底消除提示需要 CA 签发的代码签名证书（OV / EV），拿到后把 PFX 放进 `CSC_LINK`、
+  密码放进 `CSC_KEY_PASSWORD`，`npm run build:win` 会自动签名。
 
-```powershell
-# 需要一个 fine-grained GitHub Token，权限只需 Contents: Read
-# https://github.com/settings/personal-access-tokens/new
-powershell -ExecutionPolicy Bypass -File .\tools\download-release.ps1
-```
-
-脚本会下载全部分卷到 `parts\`（可断点续传）、合并为 `YanJie-1.6.0-portable.zip`，
-并用下面列出的 SHA256 自动校验。
-
-### 方式二：手动下载 + 合并
-
-1. 在 Release 页面依次下载全部 41 个分卷，**保持文件名不变**，放到同一个文件夹。
-2. 把本仓库的 [`tools/merge-parts.cmd`](tools/merge-parts.cmd) 复制到该文件夹，双击运行。
-3. 得到 `YanJie-1.6.0-portable.zip`，解压后双击 `言界.exe` 即可运行。
-
-| 文件 | 说明 |
-| --- | --- |
-| `YanJie-1.6.0-portable.zip.part01` … `part41` | 安装包分卷（各 4 MB，最后一个略小） |
-| `YanJie-1.6.0-portable.zip`（合并后） | Windows 便携版，162 MiB，解压即用 |
-
-发布包为通用构建，**不含任何预置 API Key 或用户数据**（`YanJieData` 目录已从发布包中移除）。
-首次使用请在「DeepSeek → 右上角齿轮」填入你自己的 API Key，Key 会用 Windows DPAPI 加密后
-保存在本机 `%APPDATA%\YanJieData\deepseek-config.json`。
-
-### 校验
-
-```text
-SHA256  YanJie-1.6.0-portable.zip
-cd157331218de74fe5dafa28d61d4304626cd75d949dd03c59d815ec1a6faa67
-```
-
-> 本程序未购买代码签名证书。Windows 首次运行时若出现 SmartScreen 提示，请点「更多信息」→「仍要运行」。
-> 详细使用说明见 [使用说明.txt](使用说明.txt)。
+> v1.6.0 的 4 MB 分卷仍保留在旧 Release 里，新版本不再需要分卷。
 
 ## 功能
 
