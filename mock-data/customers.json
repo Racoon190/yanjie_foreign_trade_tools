@@ -1,0 +1,157 @@
+{
+  "note": "言界单据测试用模拟客户数据；公司、人名、电话、邮箱全为虚构，金额仅用于排版与合计校验。",
+  "scenarios": [
+    {
+      "id": "ng-truck-cif",
+      "title": "尼日利亚 · HOWO 6x4 自卸车 · CIF Lagos（含运费保险）",
+      "pi": {
+        "buyer": "Al Noor Trading LLC",
+        "buyerAddress": "Plot 12, Jebel Ali Free Zone, Dubai, UAE / 拉各斯收货点：12 Marina Road, Lagos",
+        "buyerContact": "Ahmed Al Noor",
+        "buyerPhone": "+971 50 123 4567",
+        "buyerEmail": "ahmed@alnoor.example",
+        "piNo": "PI-20261202-229",
+        "date": "2026-12-02",
+        "tradeTerm": "CIF",
+        "currency": "USD",
+        "portLoading": "Qingdao, China",
+        "portDestination": "Lagos, Nigeria",
+        "payment": "30% T/T deposit, balance before shipment",
+        "delivery": "Within 30 days after receipt of deposit",
+        "packages": 2,
+        "grossWeight": 9200,
+        "volume": 46,
+        "freight": 2600,
+        "insurance": 120,
+        "warranty": "12 months or 20,000km, whichever comes first",
+        "remarks": "Shipped in containers, 2 units per 40HQ; spare parts in one carton.",
+        "items": [
+          {
+            "description": "HOWO 6x4 Dump Truck",
+            "spec": "371hp, 20CBM, Euro V, LHD",
+            "hsCode": "8704.23",
+            "qty": 2,
+            "unit": "辆",
+            "unitPrice": 52000
+          }
+        ]
+      },
+      "docs": {
+        "contractNo": "SC-20261202-229",
+        "invoiceNo": "CI-20261202-229",
+        "vessel": "COSCO SHIPPING ARIES",
+        "voyage": "V.021E",
+        "etd": "2026-12-20",
+        "eta": "2027-01-15",
+        "blNo": "COSU6123456789",
+        "packageType": "UNIT",
+        "draftTenor": "AT SIGHT"
+      },
+      "bank": "Beneficiary Number:6812000011808\nBeneficiary Name:Shandong Wanchi Group Co., Ltd.\nBank Name:Shanghai Rural Commercial Bank Co., Ltd.\nSWIFT/BIC Code:SHRCCNSHXXX\nBank Address:No. 70, ZHONGSHAN Road(East-2), Huangpu District, Shanghai, China\nCountry/Region:China"
+    },
+    {
+      "id": "tz-lighttruck-cif",
+      "title": "坦桑尼亚 · ISUZU 厢式轻卡 · CIF Tanga（对照真实 PI 版式）",
+      "pi": {
+        "buyer": "Tanzania One Food Products Ltd",
+        "buyerAddress": "Plot 45, Nyerere Road, Dar es Salaam, Tanzania",
+        "buyerContact": "Joseph Mwita",
+        "buyerPhone": "+255 22 212 3456",
+        "buyerEmail": "joseph@onefood.example",
+        "piNo": "PI-G20261125-Rev1",
+        "date": "2026-11-25",
+        "tradeTerm": "CIF",
+        "currency": "USD",
+        "portLoading": "Qingdao, China",
+        "portDestination": "Tanga, Tanzania",
+        "payment": "100% T/T in advance",
+        "delivery": "Within 25 days after receipt of payment",
+        "packages": 1,
+        "grossWeight": 4200,
+        "volume": 18,
+        "freight": 1450,
+        "insurance": 58,
+        "warranty": "12 months or 20,000km, whichever comes first",
+        "remarks": "1 unit shipped in 20GP container.",
+        "items": [
+          {
+            "description": "ISUZU NKR Box-type Light Truck",
+            "spec": "Single cab, 4x2, 3.5T payload, box body 4.2m, diesel",
+            "hsCode": "8704.21",
+            "qty": 1,
+            "unit": "辆",
+            "unitPrice": 18500
+          }
+        ]
+      },
+      "docs": {
+        "contractNo": "SC-G20261125-Rev1",
+        "invoiceNo": "CI-G20261125-Rev1",
+        "vessel": "MAERSK TANGA",
+        "voyage": "V.118S",
+        "etd": "2026-12-15",
+        "eta": "2027-01-28",
+        "blNo": "MAEU7788991234",
+        "packageType": "UNIT",
+        "draftTenor": "AT SIGHT"
+      },
+      "bank": "SWIFT/BIC Code: CHASHKHH (CHASHKHHXXX * If 11 characters are required)\nAccount Number: 63007971917\nAccount Name:Shandong Wanchi Group Co., Ltd.\nBank Name: JPMorgan Chase Bank N.A., Hong Kong Branch\nBank Address: 18/F, 20/F, 22-29/F, CHATER HOUSE, 8 CONNAUGHT ROAD CENTRAL, HONG KONG\nCountry/Region: Hong Kong\nType of Account: Business Account\nBank Code: 007\nBranch Code: 863* If paying from Hong Kong banks"
+    },
+    {
+      "id": "ae-steel-fob",
+      "title": "阿联酋 · 热轧钢板 + 活动厢房 · FOB Qingdao（多行货描、钢材单位）",
+      "pi": {
+        "buyer": "Gulf Construct Supplies FZE",
+        "buyerAddress": "Warehouse 7, Al Quoz Industrial Area 3, Dubai, UAE",
+        "buyerContact": "Rashed Al Marri",
+        "buyerPhone": "+971 55 908 7712",
+        "buyerEmail": "rashed@gulfconstruct.example",
+        "piNo": "PI-20261203-301",
+        "date": "2026-12-03",
+        "tradeTerm": "FOB",
+        "currency": "USD",
+        "portLoading": "Qingdao, China",
+        "portDestination": "Jebel Ali, UAE",
+        "payment": "30% T/T deposit, balance against copy of B/L",
+        "delivery": "Within 20 days after receipt of deposit",
+        "packages": 36,
+        "grossWeight": 96000,
+        "volume": 118,
+        "freight": 0,
+        "insurance": 0,
+        "warranty": "Quality as per mill certificate; claims within 30 days after arrival",
+        "remarks": "Steel plates in bundles, container houses knocked down with fittings.",
+        "items": [
+          {
+            "description": "Hot-rolled Steel Plate Q235B",
+            "spec": "3.0mm x 1500mm x 6000mm, mill certificate",
+            "hsCode": "7208.51",
+            "qty": 80,
+            "unit": "吨",
+            "unitPrice": 545
+          },
+          {
+            "description": "Prefab Container House",
+            "spec": "6m x 3m, sandwich panel 50mm, with doors and windows",
+            "hsCode": "9406.00",
+            "qty": 4,
+            "unit": "套",
+            "unitPrice": 4800
+          }
+        ]
+      },
+      "docs": {
+        "contractNo": "SC-20261203-301",
+        "invoiceNo": "CI-20261203-301",
+        "vessel": "EVER GIVEN",
+        "voyage": "V.045W",
+        "etd": "2026-12-28",
+        "eta": "2027-01-12",
+        "blNo": "EGLV143200887766",
+        "packageType": "PALLET",
+        "draftTenor": "30 DAYS AFTER B/L DATE"
+      },
+      "bank": "Beneficiary Number:6812000011808\nBeneficiary Name:Shandong Wanchi Group Co., Ltd.\nBank Name:Shanghai Rural Commercial Bank Co., Ltd.\nSWIFT/BIC Code:SHRCCNSHXXX\nBank Address:No. 70, ZHONGSHAN Road(East-2), Huangpu District, Shanghai, China\nCountry/Region:China"
+    }
+  ]
+}

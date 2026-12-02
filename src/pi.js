@@ -743,10 +743,10 @@
 
       <section class="paper-notes">${notes}</section>
 
-      <section class="paper-bank">
+      ${bank.show === false ? '' : `<section class="paper-bank">
         <b>${escapeHtml(L.bank)}</b>
         ${bankRows || `<p>${escapeHtml(L.toBeAdvised)}</p>`}
-      </section>
+      </section>`}
 
       <footer class="paper-footer">
         <div class="paper-sign" style="position:relative">

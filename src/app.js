@@ -120,6 +120,10 @@ const elements = {
   settingsBankAccount: document.getElementById('settingsBankAccount'),
   settingsBankSwift: document.getElementById('settingsBankSwift'),
   settingsBankAddress: document.getElementById('settingsBankAddress'),
+  settingsBankShow: document.getElementById('settingsBankShow'),
+  bankPaste: document.getElementById('bankPaste'),
+  bankParse: document.getElementById('bankParse'),
+  bankParseStatus: document.getElementById('bankParseStatus'),
   settingsSellerStatus: document.getElementById('settingsSellerStatus'),
   settingsSaveSeller: document.getElementById('settingsSaveSeller'),
   logoGrid: document.getElementById('logoGrid'),
@@ -949,28 +953,31 @@ function writeJson(key, value) {
 /* ---------------- 公司标识 LOGO ---------------- */
 
 function renderLogos() {
-  if (!elements.logoGrid) return;
+  try {
+  const grid = document.getElementById('logoGrid');
+  if (!grid) return;
+  elements.logoGrid = grid;
   const lib = window.YanJieLogos;
   if (!lib) return;
   const activeId = lib.activeId();
-  elements.logoGrid.innerHTML = lib
+  grid.innerHTML = lib
     .all()
     .map(
       (logo) => `<div class="seal-card${logo.id === activeId ? ' is-active' : ''}">
-        <div class="seal-thumb"><img src="${logo.data}" alt="${escapeHtml(logo.name)}" style="max-width:120px" /></div>
+        <div class="seal-thumb"><img src="${logo.data}" alt="${escapeAttribute(logo.name)}" style="max-width:120px" /></div>
         <div class="seal-meta">
-          <b>${escapeHtml(logo.name)}</b>
+          <b>${escapeAttribute(logo.name)}</b>
           <span>${logo.id === activeId ? '当前使用中' : '点下方按钮切换'}</span>
         </div>
         <div class="seal-actions">
-          <button type="button" class="ghost-btn" data-logo-use="${escapeHtml(logo.id)}"${logo.id === activeId ? ' disabled' : ''}>设为当前</button>
-          ${logo.builtin ? '' : `<button type="button" class="ghost-btn" data-logo-del="${escapeHtml(logo.id)}">删除</button>`}
+          <button type="button" class="ghost-btn" data-logo-use="${escapeAttribute(logo.id)}"${logo.id === activeId ? ' disabled' : ''}>设为当前</button>
+          ${logo.builtin ? '' : `<button type="button" class="ghost-btn" data-logo-del="${escapeAttribute(logo.id)}">删除</button>`}
         </div>
       </div>`
     )
     .join('');
 
-  elements.logoGrid.onclick = (event) => {
+  grid.onclick = (event) => {
     const use = event.target.closest('[data-logo-use]');
     if (use) {
       lib.setActive(use.dataset.logoUse);
@@ -987,6 +994,9 @@ function renderLogos() {
       setSettingsStatus(elements.logoStatus, '已删除该 LOGO。', 'ok');
     }
   };
+  } catch (error) {
+    console.error('renderLogos failed: ' + (error && error.message) + ' / ' + (error && error.stack || '').slice(0, 300));
+  }
 }
 
 async function uploadLogo(event) {
@@ -1083,27 +1093,29 @@ async function importTplPack() {
 /* ---------------- 印章 ---------------- */
 
 function renderSeals() {
-  if (!elements.sealGrid) return;
+  const grid = document.getElementById('sealGrid');
+  if (!grid) return;
+  elements.sealGrid = grid;
   const lib = window.YanJieSeals;
   if (!lib) return;
   const activeId = lib.activeId();
   const list = lib.all();
-  elements.sealGrid.innerHTML = list
+  grid.innerHTML = list
     .map(
-      (seal) => `<div class="seal-card${seal.id === activeId ? ' is-active' : ''}" data-seal-id="${escapeHtml(seal.id)}">
-        <div class="seal-thumb"><img src="${seal.data}" alt="${escapeHtml(seal.name)}" /></div>
+      (seal) => `<div class="seal-card${seal.id === activeId ? ' is-active' : ''}" data-seal-id="${escapeAttribute(seal.id)}">
+        <div class="seal-thumb"><img src="${seal.data}" alt="${escapeAttribute(seal.name)}" /></div>
         <div class="seal-meta">
-          <b>${escapeHtml(seal.name)}</b>
+          <b>${escapeAttribute(seal.name)}</b>
           <span>${seal.id === activeId ? '当前使用中' : '点下方按钮切换'}</span>
         </div>
         <div class="seal-actions">
-          <button type="button" class="ghost-btn seal-use" data-seal-use="${escapeHtml(seal.id)}"${seal.id === activeId ? ' disabled' : ''}>设为当前</button>
-          ${seal.builtin ? '' : `<button type="button" class="ghost-btn seal-del" data-seal-del="${escapeHtml(seal.id)}">删除</button>`}
+          <button type="button" class="ghost-btn seal-use" data-seal-use="${escapeAttribute(seal.id)}"${seal.id === activeId ? ' disabled' : ''}>设为当前</button>
+          ${seal.builtin ? '' : `<button type="button" class="ghost-btn seal-del" data-seal-del="${escapeAttribute(seal.id)}">删除</button>`}
         </div>
       </div>`
     )
     .join('');
-  elements.sealGrid.onclick = async (event) => {
+  grid.onclick = async (event) => {
     const use = event.target.closest('[data-seal-use]');
     if (use) {
       lib.setActive(use.dataset.sealUse);
@@ -1186,6 +1198,177 @@ function setSettingsStatus(node, message, type = '') {
   node.classList.toggle('is-error', type === 'error');
 }
 
+
+/* 报价 / PI / 出口单据三块工作台，左右两栏中间加可拖动分隔条。
+ * 宽度按像素记在本机，双击分隔条恢复默认；窄屏下自动让预览至少留 320px。 */
+
+/* 预览区 Ctrl + 滚轮缩放：只缩右边纸张，不动整个界面，比例记在本机 */
+const PREVIEW_ZOOM_KEY = 'yanjie:preview:zoom';
+
+function previewZoomValue() {
+  const raw = Number(window.localStorage.getItem(PREVIEW_ZOOM_KEY));
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  return Math.min(2, Math.max(0.5, raw));
+}
+
+function applyPreviewZoom(value) {
+  const zoom = value || previewZoomValue();
+  const targets = document.querySelectorAll('.quote-paper-scroll .quote-paper');
+  for (const node of targets) {
+    node.style.zoom = zoom === 1 ? '' : String(zoom);
+  }
+  const labels = document.querySelectorAll('[id^="previewZoomLabel"]');
+  for (const label of labels) label.textContent = Math.round(zoom * 100) + '%';
+}
+
+let ctrlHeld = false;
+
+
+/* 预览右上角的缩放控制：Ctrl + 滚轮、按钮、Ctrl +/- 三种方式都能用 */
+function mountZoomControls() {
+  const heads = document.querySelectorAll('.quote-preview-head');
+  let index = 0;
+  for (const head of heads) {
+    if (head.querySelector('.preview-zoom')) continue;
+    const box = document.createElement('div');
+    box.className = 'preview-zoom';
+    box.innerHTML =
+      '<button type="button" data-zoom="out" title="缩小预览">−</button>' +
+      '<span id="' + (index === 0 ? 'previewZoomLabel' : 'previewZoomLabel' + index) + '">' + Math.round(previewZoomValue() * 100) + '%</span>' +
+      '<button type="button" data-zoom="in" title="放大预览">＋</button>';
+    head.appendChild(box);
+    box.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-zoom]');
+      if (!btn) return;
+      const step = btn.dataset.zoom === 'in' ? 0.1 : -0.1;
+      const next = Math.min(2, Math.max(0.5, Math.round((previewZoomValue() + step) * 100) / 100));
+      try { window.localStorage.setItem(PREVIEW_ZOOM_KEY, next.toFixed(2)); } catch { /* 忽略 */ }
+      applyPreviewZoom(next);
+    });
+    index += 1;
+  }
+  applyPreviewZoom();
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!event.ctrlKey) return;
+  if (event.key === '0') {
+    try { window.localStorage.setItem(PREVIEW_ZOOM_KEY, '1'); } catch { /* 忽略 */ }
+    applyPreviewZoom(1);
+    event.preventDefault();
+    return;
+  }
+  const isPlus = event.key === '+' || event.key === '=' || event.code === 'NumpadAdd';
+  const isMinus = event.key === '-' || event.code === 'NumpadSubtract';
+  if (!isPlus && !isMinus) return;
+  const next = Math.min(2, Math.max(0.5, Math.round((previewZoomValue() + (isPlus ? 0.1 : -0.1)) * 100) / 100));
+  try { window.localStorage.setItem(PREVIEW_ZOOM_KEY, next.toFixed(2)); } catch { /* 忽略 */ }
+  applyPreviewZoom(next);
+  event.preventDefault();
+});
+
+function initPreviewZoom() {
+  if (window.__YJ_ZOOM_BOUND__) {
+    applyPreviewZoom();
+    return;
+  }
+  window.__YJ_ZOOM_BOUND__ = true;
+
+  // 有些输入通道的 wheel 事件不带 ctrlKey，自己记 Ctrl 是否按住更稳
+  window.addEventListener('keydown', (e) => { if (e.key === 'Control') ctrlHeld = true; }, true);
+  window.addEventListener('keyup', (e) => { if (e.key === 'Control') ctrlHeld = false; }, true);
+
+  document.addEventListener(
+    'wheel',
+    (event) => {
+      const area = event.target && event.target.closest ? event.target.closest('.quote-paper-scroll') : null;
+      if (!area) return;
+      if (!event.ctrlKey && !ctrlHeld) return;
+      event.preventDefault();
+      const step = event.deltaY > 0 ? -0.1 : 0.1;
+      const next = Math.min(2, Math.max(0.5, Math.round((previewZoomValue() + step) * 100) / 100));
+      try {
+        window.localStorage.setItem(PREVIEW_ZOOM_KEY, next.toFixed(2));
+      } catch {
+        /* 忽略 */
+      }
+      applyPreviewZoom(next);
+    },
+    { passive: false, capture: true }
+  );
+
+  applyPreviewZoom();
+}
+
+const SPLIT_KEY = 'yanjie:quote:split';
+
+function readSplitWidth() {
+  const raw = Number(window.localStorage.getItem(SPLIT_KEY));
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+function applyQuoteSplit(space, width) {
+  if (!space) return;
+  const total = space.getBoundingClientRect().width || 0;
+  if (!total) return;
+  const minLeft = Math.min(420, Math.round(total * 0.42));
+  const maxLeft = Math.max(minLeft, total - 330);
+  const saved = width || readSplitWidth();
+  const left = Math.min(maxLeft, Math.max(minLeft, Math.round(saved || total * 0.52)));
+  space.style.gridTemplateColumns = `${left}px 10px minmax(0, 1fr)`;
+}
+
+function initQuoteSplitter() {
+  const spaces = Array.from(document.querySelectorAll('[data-quote-pane]'));
+  if (!spaces.length) return;
+  for (const space of spaces) {
+    if (!space.querySelector(':scope > .quote-splitter')) {
+      const bar = document.createElement('div');
+      bar.className = 'quote-splitter';
+      bar.title = '拖动调整左右宽度，双击恢复默认';
+      space.appendChild(bar);
+
+      bar.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        bar.setPointerCapture(event.pointerId);
+        document.body.classList.add('is-splitting');
+        const rect = space.getBoundingClientRect();
+        const move = (e) => {
+          const total = rect.width;
+          const minLeft = Math.min(420, Math.round(total * 0.42));
+          const maxLeft = Math.max(minLeft, total - 330);
+          const left = Math.min(maxLeft, Math.max(minLeft, Math.round(e.clientX - rect.left)));
+          space.style.gridTemplateColumns = `${left}px 10px minmax(0, 1fr)`;
+        };
+        const up = () => {
+          document.body.classList.remove('is-splitting');
+          bar.removeEventListener('pointermove', move);
+          bar.removeEventListener('pointerup', up);
+          const left = parseFloat(space.style.gridTemplateColumns) || 0;
+          if (left > 0) {
+            try { window.localStorage.setItem(SPLIT_KEY, String(Math.round(left))); } catch { /* 忽略 */ }
+          }
+        };
+        bar.addEventListener('pointermove', move);
+        bar.addEventListener('pointerup', up);
+      });
+
+      bar.addEventListener('dblclick', () => {
+        try { window.localStorage.removeItem(SPLIT_KEY); } catch { /* 忽略 */ }
+        applyQuoteSplit(space, 0);
+      });
+    }
+  }
+  spaces.forEach((space) => applyQuoteSplit(space, 0));
+  initPreviewZoom();
+  mountZoomControls();
+}
+
+window.addEventListener('resize', () => {
+  Array.from(document.querySelectorAll('[data-quote-pane]')).forEach((space) => applyQuoteSplit(space, readSplitWidth()));
+});
+
 async function openSettings() {
   if (!elements.settingsModal) return;
   elements.settingsModal.hidden = false;
@@ -1193,6 +1376,7 @@ async function openSettings() {
   renderMcpList();
   renderAccioChannel();
   renderExportDir();
+  renderLogos();
   renderSeals();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
@@ -1286,6 +1470,7 @@ function fillSellerForm() {
   elements.settingsSellerAddress.value = seller.address || '';
   elements.settingsSellerAddressEn.value = seller.addressEn || '';
   const bank = seller.bank || {};
+  if (elements.settingsBankShow) elements.settingsBankShow.checked = bank.show !== false;
   elements.settingsBankBeneficiary.value = bank.beneficiary || '';
   elements.settingsBankName.value = bank.bankName || '';
   elements.settingsBankAccount.value = bank.accountNo || '';
@@ -1334,6 +1519,46 @@ async function openExportDir() {
   }
 }
 
+
+/* 粘贴整段银行资料 → 拆成收款行字段 */
+function parseBankIntoForm() {
+  const text = elements.bankPaste?.value || '';
+  if (!text.trim()) {
+    setSettingsStatus(elements.bankParseStatus, '先把银行给的那段账户信息粘进来。', 'error');
+    return;
+  }
+  const parsed = window.parseBankText ? window.parseBankText(text) : null;
+  if (!parsed) {
+    setSettingsStatus(elements.bankParseStatus, '解析器没加载成功，请重启言界。', 'error');
+    return;
+  }
+  const filled = [];
+  const map = [
+    ['beneficiary', elements.settingsBankBeneficiary, '收款人'],
+    ['bankName', elements.settingsBankName, '开户行'],
+    ['accountNo', elements.settingsBankAccount, '账号'],
+    ['swift', elements.settingsBankSwift, 'SWIFT'],
+    ['bankAddress', elements.settingsBankAddress, '银行地址'],
+  ];
+  for (const [key, node, label] of map) {
+    if (parsed[key] && node) {
+      node.value = parsed[key];
+      filled.push(label);
+    }
+  }
+  const missing = map.filter(([key, , label]) => !(parsed[key])).map(([, , label]) => label);
+  const extra = [parsed.country && '国家 ' + parsed.country, parsed.bankCode && '银行码 ' + parsed.bankCode, parsed.branchCode && '分行码 ' + parsed.branchCode]
+    .filter(Boolean)
+    .join('；');
+  // 设置页里解析完直接落盘，不用再点一次保存
+  saveSellerSettings();
+  setSettingsStatus(
+    elements.bankParseStatus,
+    `已识别并保存：${filled.join('、') || '无'}${missing.length ? '；未识别：' + missing.join('、') : ''}${extra ? '；' + extra : ''}。`,
+    missing.length ? 'error' : 'ok'
+  );
+}
+
 function saveSellerSettings() {
   const profile = {
     company: elements.settingsSellerCompany.value.trim(),
@@ -1349,6 +1574,7 @@ function saveSellerSettings() {
       accountNo: elements.settingsBankAccount.value.trim(),
       swift: elements.settingsBankSwift.value.trim(),
       bankAddress: elements.settingsBankAddress.value.trim(),
+      show: elements.settingsBankShow ? Boolean(elements.settingsBankShow.checked) : true,
     },
   };
   writeJson(SELLER_PROFILE_KEY, profile);
@@ -1946,6 +2172,7 @@ function bindUi() {
   elements.settingsSaveKey?.addEventListener('click', saveApiSettings);
   elements.settingsTestKey?.addEventListener('click', testApiSettings);
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
+  elements.bankParse?.addEventListener('click', parseBankIntoForm);
   elements.settingsExportChoose?.addEventListener('click', chooseExportDir);
   elements.logoUpload?.addEventListener('click', () => elements.logoFile?.click());
   elements.logoFile?.addEventListener('change', uploadLogo);
@@ -2127,6 +2354,9 @@ function bindUi() {
 }
 
 async function bootstrap() {
+  initQuoteSplitter();
+  initPreviewZoom();
+  mountZoomControls();
   applyNavOrder(readStoredNavOrder() || DEFAULT_TAB_ORDER.slice());
   initializeModuleState();
 

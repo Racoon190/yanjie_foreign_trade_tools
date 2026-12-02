@@ -40,3 +40,14 @@ _ext/
 
 # 冒烟测试产物（任意目录名）
 smoke*/
+
+dist-portable/
+dist-build/
+dist-*/
+mock-pi.png
+mock-ci.png
+paper-shot.png
+settings-shot.png
+split-shot.png
+doc-pane.png
+probe-tpl.png

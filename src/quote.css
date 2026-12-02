@@ -1946,3 +1946,84 @@ body[data-tab="quote"] .status-light {
 .quote-paper[data-hide-packing="1"] .paper-row-packing {
   display: none !important;
 }
+
+/* 左表单 / 右预览之间的拖动分隔条 */
+.quote-splitter {
+  position: relative;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+
+.quote-splitter::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgba(20, 40, 32, 0.12);
+  transition: background 140ms ease, width 140ms ease;
+}
+
+.quote-splitter:hover::before,
+body.is-splitting .quote-splitter::before {
+  width: 2px;
+  background: rgba(15, 107, 79, 0.55);
+}
+
+.quote-splitter::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 46px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: rgba(20, 40, 32, 0.14);
+}
+
+body.is-splitting {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.is-splitting * {
+  cursor: col-resize !important;
+}
+
+.preview-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 2px 4px;
+  border: 1px solid rgba(20, 40, 32, 0.12);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.preview-zoom button {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #2c4438;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.preview-zoom button:hover {
+  background: rgba(15, 107, 79, 0.1);
+}
+
+.preview-zoom span {
+  min-width: 38px;
+  text-align: center;
+  font-size: 10.5px;
+  color: #4b6157;
+}

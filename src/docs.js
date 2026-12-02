@@ -466,7 +466,7 @@
         ['Packing', [d.packageCount ? d.packageCount + ' ' + (d.packageType || 'PACKAGES') : '', d.grossWeight ? 'G.W. ' + d.grossWeight + ' KGS' : '', d.measurement ? 'MEAS. ' + d.measurement + ' CBM' : ''].filter(Boolean).join(' · ')],
         ['Payment', d.payment],
         ['Documents', d.documents],
-        ['Bank', [d.bank.beneficiary, d.bank.bankName, d.bank.accountNo, d.bank.swift].filter(Boolean).join(' · ')],
+        d.bank.show === false ? null : ['Bank', [d.bank.beneficiary, d.bank.bankName, d.bank.accountNo, d.bank.swift].filter(Boolean).join(' · ')],
       ])}
       ${sign('For and on behalf of the seller', 'Authorized signature')}
     `);
@@ -546,7 +546,7 @@
   }
 
   function buildDraft(d) {
-    const payee = d.draftPayee || d.bank.beneficiary || d.seller.companyEn || d.seller.company || '—';
+    const payee = d.draftPayee || (d.bank.show === false ? '' : d.bank.beneficiary) || d.seller.companyEn || d.seller.company || '—';
     const payer = d.buyer.name || '—';
     return wrap('draft', `
       ${head(d.seller, 'DR', 'BILL OF EXCHANGE', '汇票')}

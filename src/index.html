@@ -465,7 +465,7 @@
                           </div>
                         </div>
                         <div class="quote-form-grid">
-                          <label class="quote-field quote-span-2">
+<label class="quote-field quote-span-2">
                             <span>客户名称 <em>*</em></span>
                             <input id="quoteCustomer" type="text" placeholder="例如：Al Noor Trading LLC" autocomplete="off" />
                           </label>
@@ -1038,7 +1038,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.11.0</span>
+            <span id="appVersion">v1.11.1</span>
           </div>
         </footer>
       </main>
@@ -1270,6 +1270,14 @@
                 <input id="settingsSellerAddressEn" type="text" autocomplete="off" placeholder="Jinan, Shandong, China" />
               </label>
               <label class="quote-field quote-span-2">
+                <span>粘贴银行信息自动解析 <small>把整段账户资料贴进来，识别后点右侧保存</small></span>
+                <textarea id="bankPaste" rows="4" placeholder="Beneficiary Number: ...&#10;Beneficiary Name: ...&#10;Bank Name: ...&#10;SWIFT/BIC Code: ...&#10;Bank Address: ..."></textarea>
+              </label>
+              <div class="settings-actions" style="margin-bottom:12px">
+                <button class="ghost-btn" id="bankParse" type="button">解析并保存</button>
+                <span class="settings-status" id="bankParseStatus"></span>
+              </div>
+              <label class="quote-field quote-span-2">
                 <span>收款受益人 <small>PI 用，与合同卖方一致</small></span>
                 <input id="settingsBankBeneficiary" type="text" autocomplete="off" placeholder="SHANDONG WANCHI GROUP CO., LTD." />
               </label>
@@ -1289,6 +1297,10 @@
                 <span>银行地址</span>
                 <input id="settingsBankAddress" type="text" autocomplete="off" placeholder="Bank address" />
               </label>
+              <label class="quote-check quote-span-2">
+                <input id="settingsBankShow" type="checkbox" checked />
+                <span>在单据上显示收款账户（关掉后 PI / 商业发票不再打印银行信息，发给不想先看账户的客户时用）</span>
+              </label>
             </div>
             <p class="settings-status" id="settingsSellerStatus"></p>
             <div class="settings-actions">
@@ -1306,19 +1318,6 @@
             <div class="settings-actions">
               <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden />
               <button class="ghost-btn" id="logoUpload" type="button">上传新 LOGO</button>
-            </div>
-          </section>
-
-          <section class="settings-section">
-            <header>
-              <h3>印章</h3>
-              <p>单据签字处自动盖章。不同公司或部门各存一枚，点「设为当前」即可切换，改完立刻生效。</p>
-            </header>
-            <div class="seal-grid" id="sealGrid"></div>
-            <p class="settings-status" id="sealStatus">印章图片只存本机。</p>
-            <div class="settings-actions">
-              <input type="file" id="sealFile" accept="image/png,image/jpeg,image/webp" hidden />
-              <button class="ghost-btn" id="sealUpload" type="button">上传新印章</button>
             </div>
           </section>
 
@@ -1356,7 +1355,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.11.0</span>
+          <span id="settingsVersion">言界 1.11.1</span>
         </div>
       </div>
     </div>
@@ -1422,6 +1421,8 @@
     <script src="./pi.js"></script>
     <script src="./chat.js"></script>
     <script src="./seal-builtin.js"></script>
+    <script src="./bank-parse.js"></script>
+    <script src="./bank-parse.js"></script>
     <script src="./logos.js"></script>
     <script src="./seals.js"></script>
     <script src="./seal-builtin.js"></script>

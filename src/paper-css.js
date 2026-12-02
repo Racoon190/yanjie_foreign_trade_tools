@@ -21,7 +21,8 @@
 .paper-brand img,.paper-brand .paper-logo{height:34px; width:auto; max-width:190px; object-fit:contain; flex:0 0 auto;}
 .paper-brand .paper-mark{width:38px; height:38px; border-radius:9px; background:var(--ink); color:#fff;
   display:grid; place-items:center; font-size:12px; font-weight:700; letter-spacing:.5px; flex:0 0 auto;}
-.paper-brand strong{display:block; font-size:14px; letter-spacing:.2px; line-height:1.3;}
+.paper-brand strong{display:block; font-size:14px; letter-spacing:.2px; line-height:1.3;
+  white-space:normal !important; overflow:visible !important; text-overflow:clip !important; word-break:break-word;}
 .paper-brand span{display:block; font-size:9.5px; color:var(--muted); margin-top:3px;}
 .paper-title{text-align:right; flex:0 0 auto;}
 .paper-title h4{margin:0; font-size:20px; letter-spacing:1.6px; text-transform:uppercase; line-height:1.15;}

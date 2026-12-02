@@ -2286,6 +2286,149 @@ async function runSmokeTest(win) {
     }
   }
 
+  // 预览缩放：按钮 + Ctrl 滚轮 + 快捷键都要能改纸张 zoom，并记住比例
+  await runCheck(
+    'preview-zoom',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.__YJ_TEST__.activate('quote');
+      window.PIApp.setTab('quote');
+      try { window.localStorage.removeItem('yanjie:preview:zoom'); } catch (e) {}
+      await wait(300);
+
+      const pane = document.querySelector('[data-quote-pane="quote"]');
+      const plus = pane.querySelector('[data-zoom="in"]');
+      const minus = pane.querySelector('[data-zoom="out"]');
+      const labelFor = function () { return pane.querySelector('[id^="previewZoomLabel"]').textContent; };
+      const paperZoom = function () { var p = pane.querySelector('.quote-paper'); return p ? p.style.zoom : ''; };
+
+      if (!plus || !minus) return { ok: false, error: 'no zoom buttons' };
+      plus.click();
+      await wait(150);
+      const afterPlus = { zoom: paperZoom(), label: labelFor() };
+      plus.click();
+      await wait(150);
+      const afterTwo = paperZoom();
+      minus.click();
+      minus.click();
+      await wait(150);
+      const afterReset = { zoom: paperZoom(), label: labelFor() };
+
+      // Ctrl + 滚轮（走 document 捕获监听）
+      const area = pane.querySelector('.quote-paper-scroll');
+      const rect = area.getBoundingClientRect();
+      const wheel = new WheelEvent('wheel', {
+        deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true,
+        clientX: Math.round(rect.x + rect.width / 2), clientY: Math.round(rect.y + rect.height / 2),
+      });
+      area.dispatchEvent(wheel);
+      await wait(150);
+      const afterWheel = { zoom: paperZoom(), label: labelFor(), saved: window.localStorage.getItem('yanjie:preview:zoom') || '' };
+
+      try { window.localStorage.removeItem('yanjie:preview:zoom'); } catch (e) {}
+      var paper = pane.querySelector('.quote-paper');
+      if (paper) paper.style.zoom = '';
+
+      return {
+        ok:
+          afterPlus.zoom === '1.1' && afterPlus.label === '110%' &&
+          afterTwo === '1.2' && afterReset.zoom === '' && afterReset.label === '100%' &&
+          afterWheel.zoom === '1.1' && afterWheel.saved === '1.10',
+        afterPlus: afterPlus,
+        afterTwo: afterTwo,
+        afterReset: afterReset,
+        afterWheel: afterWheel,
+      };
+    })()`
+  );
+
+  // 银行信息粘贴解析：万驰农商行 + 摩根大通香港两段真实资料都要能拆对
+  await runCheck(
+    'bank-paste-parse',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.__YJ_TEST__.openSettings();
+      await wait(500);
+      const read = function () {
+        return {
+          beneficiary: document.getElementById('settingsBankBeneficiary').value,
+          bankName: document.getElementById('settingsBankName').value,
+          accountNo: document.getElementById('settingsBankAccount').value,
+          swift: document.getElementById('settingsBankSwift').value,
+          bankAddress: document.getElementById('settingsBankAddress').value,
+        };
+      };
+      const before = read();
+      const rc = [
+        'Beneficiary Number:6812000011808',
+        'Beneficiary Name:Shandong Wanchi Group Co., Ltd.',
+        'Bank Name:Shanghai Rural Commercial Bank Co., Ltd.',
+        'SWIFT/BIC Code:SHRCCNSHXXX',
+        'Bank Address:No. 70, ZHONGSHAN Road(East-2), Huangpu District, Shanghai, China',
+        'Country/Region:China',
+      ].join('\\n');
+      const jp = [
+        'SWIFT/BIC Code: CHASHKHH (CHASHKHHXXX * If 11 characters are required)',
+        'Account Number: 63007971917',
+        'Account Name:Shandong Wanchi Group Co., Ltd.',
+        'Bank Name: JPMorgan Chase Bank N.A., Hong Kong Branch',
+        'Bank Address: 18/F, 20/F, 22-29/F, CHATER HOUSE, 8 CONNAUGHT ROAD CENTRAL, HONG KONG',
+        'Country/Region: Hong Kong',
+        'Type of Account: Business Account',
+        'Bank Code: 007',
+        'Branch Code: 863* If paying from Hong Kong banks',
+      ].join('\\n');
+
+      const paste = document.getElementById('bankPaste');
+      const btn = document.getElementById('bankParse');
+      paste.value = rc;
+      btn.click();
+      await wait(200);
+      const a = read();
+      paste.value = jp;
+      btn.click();
+      await wait(200);
+      const b = read();
+
+      const okA = a.accountNo === '6812000011808'
+        && a.beneficiary.indexOf('Shandong Wanchi Group') === 0
+        && a.bankName.indexOf('Shanghai Rural Commercial') === 0
+        && a.swift === 'SHRCCNSHXXX'
+        && a.bankAddress.indexOf('ZHONGSHAN') >= 0;
+      const okB = b.accountNo === '63007971917'
+        && b.beneficiary.indexOf('Shandong Wanchi Group') === 0
+        && b.bankName.indexOf('JPMorgan') === 0
+        && b.swift === 'CHASHKHH'
+        && b.bankAddress.indexOf('CHATER HOUSE') >= 0;
+
+      // 保存后收款账户可选：关掉开关，PI 上就不该再有银行块
+      const showBox = document.getElementById('settingsBankShow');
+      showBox.checked = false;
+      document.getElementById('settingsSaveSeller').click();
+      await wait(400);
+      window.PIApp.setTab('pi');
+      await wait(300);
+      const hiddenOnOff = !document.querySelector('#piPaper .paper-bank');
+      showBox.checked = true;
+      document.getElementById('settingsSaveSeller').click();
+      await wait(400);
+      window.PIApp.setTab('pi');
+      await wait(300);
+      const shownOnOn = Boolean(document.querySelector('#piPaper .paper-bank'));
+      window.__YJ_TEST__.closeSettings();
+
+      // 还原测试前填的内容
+      const set = function (id, value) { const el = document.getElementById(id); if (el) el.value = value || ''; };
+      set('settingsBankBeneficiary', before.beneficiary);
+      set('settingsBankName', before.bankName);
+      set('settingsBankAccount', before.accountNo);
+      set('settingsBankSwift', before.swift);
+      set('settingsBankAddress', before.bankAddress);
+
+      return { ok: okA && okB && hiddenOnOff && shownOnOn, rc: a, jp: b, hiddenOnOff: hiddenOnOff, shownOnOn: shownOnOn };
+    })()`
+  );
+
   // 导出目录必须默认就绪：设置页读得到、目录真实存在，导出不再依赖弹窗。
   await runCheck(
     'export-default-dir',
