@@ -1463,7 +1463,7 @@ async function bootstrap() {
     attachWebviewEvents(key, webview);
   }
 
-  const version = info?.version || '1.8.0';
+  const version = info?.version || '1.8.1';
   elements.appVersion.textContent = `v${version}`;
   elements.modalVersion.textContent = `言界 ${version}`;
   if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;

@@ -1401,3 +1401,29 @@ body[data-tab="quote"] .status-light {
   font-style: normal;
   line-height: 1.4;
 }
+
+/* 贸易术语决定计入哪些费用：被排除的项压暗并标注原因 */
+.quote-term-hint {
+  display: block;
+  margin-top: 5px;
+  color: #8b988f;
+  font-size: 11px;
+  line-height: 1.5;
+  font-style: normal;
+}
+
+.quote-field.is-excluded {
+  opacity: 0.5;
+}
+
+.quote-field.is-excluded input {
+  background: #f4f6f4;
+}
+
+.quote-fee-note {
+  display: block;
+  margin-top: 3px;
+  color: #b4633f;
+  font-size: 10.5px;
+  font-style: normal;
+}

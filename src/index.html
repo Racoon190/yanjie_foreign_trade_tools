@@ -615,6 +615,7 @@
                               <option value="EXW">EXW</option>
                               <option value="DDP">DDP</option>
                             </select>
+                            <em class="quote-term-hint" id="quoteTermHint">装运港船上交货：含内陆运输与报关，不含海运费、保险。</em>
                           </label>
                           <label class="quote-field">
                              <span>报价币种</span>
@@ -672,17 +673,21 @@
                         <div class="quote-items" id="quoteItems"></div>
 
                         <div class="quote-cost-band">
-                          <label class="quote-field">
+                          <label class="quote-field" id="quoteDomesticField">
                             <span>国内费用 <small>CNY</small></span>
                             <input id="quoteDomesticFee" type="number" min="0" step="100" inputmode="decimal" />
                           </label>
-                          <label class="quote-field">
+                          <label class="quote-field" id="quoteFreightField">
                             <span>海运费 <small class="quote-currency-code">USD</small></span>
                             <input id="quoteFreight" type="number" min="0" step="100" inputmode="decimal" />
                           </label>
-                          <label class="quote-field">
+                          <label class="quote-field" id="quoteInsuranceField">
                             <span>保险费 <small class="quote-currency-code">USD</small></span>
                             <input id="quoteInsurance" type="number" min="0" step="100" inputmode="decimal" />
+                          </label>
+                          <label class="quote-field" id="quoteDutyField">
+                            <span>关税 / 目的港费用 <small class="quote-currency-code">USD</small></span>
+                            <input id="quoteDuty" type="number" min="0" step="100" inputmode="decimal" />
                           </label>
                           <label class="quote-field">
                             <span>其他费用 <small class="quote-currency-code">USD</small></span>
@@ -815,7 +820,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.8.0</span>
+            <span id="appVersion">v1.8.1</span>
           </div>
         </footer>
       </main>
@@ -1017,7 +1022,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.8.0</span>
+          <span id="settingsVersion">言界 1.8.1</span>
         </div>
       </div>
     </div>
