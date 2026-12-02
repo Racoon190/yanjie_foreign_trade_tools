@@ -23,7 +23,18 @@ function buildUrl(text, target) {
   return `https://translate.googleapis.com/translate_a/single?${params.toString()}`;
 }
 
+let lastRequestAt = 0;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 全局最小间隔：gtx 端点连发会被限流，1.2 秒一条最稳。
+async function throttle() {
+  const wait = Math.max(0, 1200 - (Date.now() - lastRequestAt));
+  if (wait) await sleep(wait);
+  lastRequestAt = Date.now();
+}
+
 async function translateOne(text, target) {
+  await throttle();
   const response = await net.fetch(buildUrl(text, target), {
     method: 'GET',
     headers: {

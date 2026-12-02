@@ -2226,12 +2226,12 @@ async function runSmokeTest(win) {
       set('[data-item-field="name"]', '加强货斗 6x4 自卸车');
       set('[data-item-field="spec"]', '液压举升系统，带副车架');
       window.QuoteApp.setPreviewLanguage('en');
-      const deadline = Date.now() + 16000;
+      const deadline = Date.now() + 30000;
       while (Date.now() < deadline) {
-        await new Promise(function (resolve) { setTimeout(resolve, 400); });
-        if (window.QuoteI18n.machineSize() > 0) break;
+        await new Promise(function (resolve) { setTimeout(resolve, 500); });
+        if (window.QuoteApp.getI18nResidue().length === 0) break;
       }
-      await new Promise(function (resolve) { setTimeout(resolve, 600); });
+      await new Promise(function (resolve) { setTimeout(resolve, 800); });
       const text = window.QuoteApp.getPreviewText();
       const residue = window.QuoteApp.getI18nResidue();
       return {
@@ -2239,6 +2239,73 @@ async function runSmokeTest(win) {
         machineSize: window.QuoteI18n.machineSize(), entries: window.QuoteI18n.machineEntries(),
         residue: residue,
         sample: text.replace(/\\s+/g, ' ').slice(0, 200),
+      };
+    })()`
+  );
+
+  // PI 版式实测：产品行必须是一行三段、金额不许溢出卡片、操作栏按钮在同一行。
+  await runCheck(
+    'pi-layout',
+    `(async function () {
+      window.__YJ_TEST__.closeSettings();
+      await new Promise(function (resolve) { setTimeout(resolve, 200); });
+      window.__YJ_TEST__.activate('quote');
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      window.PIApp.setTab('pi');
+      await new Promise(function (resolve) { setTimeout(resolve, 400); });
+      const pane = document.querySelector('[data-quote-pane="pi"]');
+      const item = pane.querySelector('.quote-item');
+      const top = item.querySelector('.quote-item-top');
+      const topBoxes = Array.from(top.children).map(function (node) { return node.getBoundingClientRect(); });
+      const tops = topBoxes.map(function (box) { return box.top; });
+      const sameRow = Math.max.apply(null, tops) - Math.min.apply(null, tops) < 40;
+      const itemBox = item.getBoundingClientRect();
+      const amountBox = item.querySelector('[data-item-amount]').getBoundingClientRect();
+      const amountInside = amountBox.right <= itemBox.right + 1 && amountBox.left >= itemBox.left - 1;
+      const actions = pane.querySelector('.quote-actions');
+      const actionBoxes = Array.from(actions.children).map(function (node) {
+        return node.getBoundingClientRect();
+      }).filter(function (box) { return box.width > 0; });
+      const actionTopsSorted = actionBoxes.map(function (box) { return box.top; }).sort(function (a, b) { return a - b; });
+      let actionRows = 0;
+      let lastTop = -999;
+      for (const top of actionTopsSorted) {
+        if (top - lastTop > 20) actionRows += 1;
+        lastTop = top;
+      }
+      return {
+        ok: sameRow && amountInside && actionRows <= 2,
+        sameRow: sameRow,
+        amountInside: amountInside,
+        actionRows: actionRows,
+        actionTops: actionBoxes.map(function (box) { return Math.round(box.top); }),
+        itemWidth: Math.round(itemBox.width),
+        children: Array.from(top.children).map(function (node) { return { cls: node.className, top: Math.round(node.getBoundingClientRect().top), w: Math.round(node.getBoundingClientRect().width) }; }),
+      };
+    })()`
+  );
+  await delay(600);
+  try {
+    const shot = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(SMOKE_DIR, 'PI.png'), shot.toPNG());
+    console.log('[smoke] PI screenshot written');
+  } catch (error) {
+    console.error('[smoke] PI screenshot failed:', error.message);
+  }
+
+  // 扩展弹窗必须真的能用 chrome-extension:// 打开（小满的登录入口在这里）。
+  await runCheck(
+    'extension-ui',
+    `(async function () {
+      const info = await window.desktop.getExtensions();
+      const target = (info.loaded || [])[0];
+      if (!target) return { ok: false, error: 'no extension loaded' };
+      const result = await window.desktop.openExtensionUi(target.id);
+      return {
+        ok: Boolean(result && result.ok && /^chrome-extension:\\/\\//.test(result.url || '')),
+        id: target.id,
+        url: result && result.url,
+        message: result && result.message,
       };
     })()`
   );

@@ -1855,6 +1855,27 @@
     window.addEventListener('beforeunload', saveNow);
   }
 
+  // 隐藏页签时不渲染，也就不会触发预翻译；这里定时补扫，保证英文版不留中文。
+  let quoteSweepTimer = null;
+  function startQuoteSweep() {
+    if (quoteSweepTimer) return;
+    quoteSweepTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      window.QuoteI18n?.prefetch?.(
+        [
+          quoteState.customer,
+          quoteState.destination,
+          quoteState.payment,
+          quoteState.delivery,
+          quoteState.notes,
+          ...quoteState.items.map((item) => item.name),
+          ...quoteState.items.map((item) => item.spec),
+        ],
+        () => renderComputed()
+      );
+    }, 2000);
+  }
+
   function init() {
     quoteState = loadState();
     mergeProfileIntoState(readStoredProfile());
@@ -1864,6 +1885,7 @@
     renderItems();
     renderComputed();
     bindEvents();
+    startQuoteSweep();
     libraryCount();
 
     // Refresh stored rates once a day so quotes do not drift on stale numbers.

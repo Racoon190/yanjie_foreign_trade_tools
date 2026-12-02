@@ -545,6 +545,9 @@
     const bank = seller.bank || {};
     const currency = piState.currency;
     const buyerName = tr(piState.buyer, language) || (language === 'en' ? 'Buyer Name' : '买方名称');
+    const buyerLine = [tr(piState.buyerAddress, language), piState.buyerPhone, piState.buyerEmail]
+      .filter(Boolean)
+      .join('  ·  ');
     const docs = String(piState.documents || '')
       .split('\n')
       .map((line) => line.trim())
@@ -614,9 +617,7 @@
     return `
       <header class="paper-header">
         <div class="paper-brand">
-          <div class="paper-mark">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4h9l3 3v13H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M9 10h6M9 13.5h6M9 17h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-          </div>
+          <div class="paper-mark">PI</div>
           <div>
             <strong>${escapeHtml(seller.company)}</strong>
             <span>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</span>
@@ -626,29 +627,20 @@
           <h4>${escapeHtml(L.title)}</h4>
           <span>${escapeHtml(L.subtitle)}</span>
         </div>
-        <div class="paper-meta">
-          <div><span>${escapeHtml(L.piNo)}</span><strong>${escapeHtml(piState.piNo || '—')}</strong></div>
-          <div><span>${escapeHtml(L.date)}</span><strong>${escapeHtml(piState.date)}</strong></div>
-          <div class="paper-meta-right"><span>${escapeHtml(L.validUntil)}</span><strong>${escapeHtml(model.validityUntil)}</strong></div>
-        </div>
       </header>
 
-      <section class="paper-parties">
+      <div class="paper-meta">
         <div>
-          <small>${escapeHtml(L.seller)}</small>
-          <strong>${escapeHtml(seller.company)}</strong>
-          <p>${escapeHtml(seller.address || L.notFilled)}</p>
-          <p>${escapeHtml([seller.contact, seller.phone].filter(Boolean).join('  ·  '))}</p>
-          <p>${escapeHtml(seller.email || '')}</p>
-        </div>
-        <div>
-          <small>${escapeHtml(L.buyer)}</small>
+          <span>${escapeHtml(L.buyer)}</span>
           <strong>${escapeHtml(buyerName)}</strong>
-          <p>${escapeHtml(tr(piState.buyerAddress, language) || L.notFilled)}</p>
-          <p>${escapeHtml([tr(piState.buyerContact, language), piState.buyerPhone].filter(Boolean).join('  ·  '))}</p>
-          <p>${escapeHtml(piState.buyerEmail || '')}</p>
+          ${buyerLine ? `<small>${escapeHtml(buyerLine)}</small>` : ''}
         </div>
-      </section>
+        <div class="paper-meta-right">
+          <span>${escapeHtml(L.piNo)}</span>
+          <strong>${escapeHtml(piState.piNo || '—')}</strong>
+          <small>${escapeHtml(piState.date || '—')} · ${escapeHtml(L.validUntil)} ${escapeHtml(model.validityUntil)}</small>
+        </div>
+      </div>
 
       <div class="paper-terms-line">
         <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(model.tradeTerm)}</span>
@@ -1216,6 +1208,32 @@ ${buildPaperHtml(language)}
     return next;
   }
 
+  // 与报价单一致：定时补扫，保证英文单据不留中文。
+  let piSweepTimer = null;
+  function startPiSweep() {
+    if (piSweepTimer) return;
+    piSweepTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      window.QuoteI18n?.prefetch?.(
+        [
+          piState.buyer,
+          piState.buyerAddress,
+          piState.portLoading,
+          piState.portDestination,
+          piState.payment,
+          piState.delivery,
+          piState.bankCharge,
+          piState.warranty,
+          piState.remarks,
+          piState.marks,
+          ...piState.items.map((item) => item.description),
+          ...piState.items.map((item) => item.spec),
+        ],
+        () => renderComputed()
+      );
+    }, 2000);
+  }
+
   function init() {
     piState = loadState();
     elementCache = getElements();
@@ -1224,6 +1242,7 @@ ${buildPaperHtml(language)}
     renderItems();
     renderComputed();
     bindEvents();
+    startPiSweep();
     renderLibraryList();
     setTab('quote');
     saveNow();

@@ -685,7 +685,7 @@
     if (prefetchTimer) return Promise.resolve({ queued: true });
     return new Promise((resolve) => {
       prefetchTimer = window.setTimeout(async () => {
-        const batch = Array.from(prefetchPending.keys());
+        const batch = Array.from(prefetchPending.keys()).slice(0, 2);
         prefetchPending = new Map();
         prefetchTimer = null;
         try {
