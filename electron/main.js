@@ -1792,20 +1792,24 @@ function registerIpc() {
   });
 }
 
-async function waitForRendererApi(win, timeoutMs = 20000) {
+async function waitForRendererApi(win, timeoutMs = 60000) {
   const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const ready = await win.webContents.executeJavaScript(
-        'Boolean(window.__YJ_TEST__ && window.__YJ_TEST__.isReady())'
-      );
-      if (ready) return true;
-    } catch {
-      /* The renderer may still be loading. */
+  return (async () => {
+    while (Date.now() - started < timeoutMs) {
+      try {
+        // executeJavaScript 在页面还没 load 完时会一直挂着，必须自己给它时限
+        const probe = win.webContents.executeJavaScript(
+          'Boolean(window.__YJ_TEST__ && window.__YJ_TEST__.isReady())'
+        );
+        const ready = await Promise.race([probe, delay(2500).then(() => false)]);
+        if (ready) return true;
+      } catch {
+        /* The renderer may still be loading. */
+      }
+      await delay(500);
     }
-    await delay(500);
-  }
-  return false;
+    return false;
+  })();
 }
 
 let smokeTestStarted = false;
@@ -1822,7 +1826,23 @@ async function runSmokeTest(win) {
   win.focus();
   console.log('[smoke] window shown; waiting for webviews');
   const apiReady = await waitForRendererApi(win);
-  if (!apiReady) throw new Error('Renderer test API did not become ready');
+  if (!apiReady) {
+    // 失败也要留证据：截图 + 当前 URL，否则只能猜
+    try {
+      const shot = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(SMOKE_DIR, 'not-ready.png'), shot.toPNG());
+    } catch (error) {
+      console.error('[smoke] capture failed:', error && error.message);
+    }
+    try {
+      const where = await Promise.race([
+        win.webContents.executeJavaScript('JSON.stringify({ url: location.href, title: document.title, hasApi: Boolean(window.__YJ_TEST__), bodyLen: document.body ? document.body.innerHTML.length : 0 })'),
+        delay(3000).then(() => 'timeout'),
+      ]);
+      console.error('[smoke] renderer state: ' + where);
+    } catch {}
+    throw new Error('Renderer test API did not become ready');
+  }
 
   await delay(16000);
   const results = [];
