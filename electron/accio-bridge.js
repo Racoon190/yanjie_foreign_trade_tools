@@ -18,34 +18,161 @@
 
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const DEFAULT_PORT = 47821;
 const MAX_PORT_TRIES = 6;
 
 const state = {
   gatewayUrl: 'http://127.0.0.1:4097',
+  customUrl: false,
   token: '',
+  tokenSource: 'auto',
   port: DEFAULT_PORT,
   actualPort: null,
   server: null,
   lastProbe: null,
 };
 
-function authHeader() {
-  if (!state.token) return {};
-  return { Authorization: 'Basic ' + Buffer.from('phoenix:' + state.token).toString('base64') };
+/* 口令从哪来：Accio 桌面端每次启动会把网关口令写在自己账号目录下
+ *   %USERPROFILE%\.accio\accounts\<账号>\.accio\runtime\gateway-cli.json
+ * 其中 password 就是网关口令（Basic 用户名固定 phoenix）。
+ *
+ * 同事的电脑不需要配：每台机器、每个账号各有一份，程序运行时扫描全部候选文件，
+ * 逐个拿 /health 试，谁通过就用谁——口令只在运行时读进内存，不写配置、不打包、不外传。
+ */
+let detected = { at: 0, list: [] };
+let workingToken = null;
+
+function readdirSafe(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/* 不同版本/不同安装位置都可能放这个文件，这里把常见位置都收进来 */
+function candidateFiles() {
+  const home = os.homedir();
+  const list = [];
+  const push = (file) => {
+    try {
+      const stat = fs.statSync(file);
+      if (!stat.isFile()) return;
+      if (!list.some((item) => item.file === file)) list.push({ file, mtimeMs: stat.mtimeMs });
+    } catch {
+      /* 没有就算了 */
+    }
+  };
+
+  push(path.join(home, '.accio', 'gateway-cli.json'));
+  const accounts = path.join(home, '.accio', 'accounts');
+  for (const account of readdirSafe(accounts)) {
+    push(path.join(accounts, account, '.accio', 'runtime', 'gateway-cli.json'));
+    push(path.join(accounts, account, 'runtime', 'gateway-cli.json'));
+    push(path.join(accounts, account, 'gateway-cli.json'));
+  }
+  for (const root of [process.env.APPDATA, process.env.LOCALAPPDATA]) {
+    if (!root) continue;
+    push(path.join(root, 'Accio', 'gateway-cli.json'));
+    push(path.join(root, 'Accio', 'runtime', 'gateway-cli.json'));
+  }
+  return list.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+function readTokenFile(file) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const token = String(raw.password || raw.token || '').trim();
+    if (!token) return null;
+    return { token, url: String(raw.url || ''), username: String(raw.username || 'phoenix'), file };
+  } catch {
+    return null;
+  }
+}
+
+/* 本机所有可用口令候选（15 秒内缓存，别每次请求都扫盘） */
+function localCredentials() {
+  const now = Date.now();
+  if (detected.at && now - detected.at < 15000) return detected.list;
+  const seen = new Set();
+  const list = [];
+  for (const item of candidateFiles()) {
+    const cred = readTokenFile(item.file);
+    if (!cred || seen.has(cred.token)) continue;
+    seen.add(cred.token);
+    list.push(cred);
+  }
+  detected = { at: now, list };
+  return list;
+}
+
+function basicHeader(cred) {
+  return 'Basic ' + Buffer.from((cred.username || 'phoenix') + ':' + cred.token).toString('base64');
+}
+
+async function testCredential(cred) {
+  try {
+    const res = await fetch(gatewayBase() + '/health', {
+      headers: { Authorization: basicHeader(cred) },
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/* 优先级：设置页手填 > 环境变量 > 本机候选（逐个试到通为止） */
+async function resolveAuth() {
+  if (state.token) return { token: state.token, username: 'phoenix', source: 'settings' };
+  if (process.env.ACCIO_GATEWAY_TOKEN) {
+    return { token: process.env.ACCIO_GATEWAY_TOKEN, username: 'phoenix', source: 'env' };
+  }
+  if (workingToken && Date.now() - workingToken.at < 120000) {
+    return { ...workingToken, source: 'local' };
+  }
+  for (const cred of localCredentials()) {
+    if (await testCredential(cred)) {
+      workingToken = { ...cred, at: Date.now() };
+      return { ...cred, source: 'local' };
+    }
+  }
+  return null;
+}
+
+function tokenState() {
+  if (state.token) return { configured: true, source: 'settings', file: '' };
+  if (process.env.ACCIO_GATEWAY_TOKEN) return { configured: true, source: 'env', file: '' };
+  const list = localCredentials();
+  if (workingToken) return { configured: true, source: 'local', file: workingToken.file };
+  if (list.length) return { configured: true, source: 'local', file: list[0].file };
+  return { configured: false, source: 'none', file: '' };
 }
 
 function gatewayBase() {
   return String(state.gatewayUrl || '').replace(/\/+$/, '');
 }
 
-async function gwFetch(pathname, options = {}) {
+async function gwFetch(pathname, options = {}, retried) {
+  const local = localCredentials()[0];
+  if (!state.customUrl && local && local.url) state.gatewayUrl = local.url;
+  const auth = await resolveAuth();
+  const headers = { ...(options.headers || {}) };
+  if (auth) headers.Authorization = basicHeader(auth);
   const res = await fetch(gatewayBase() + pathname, {
     ...options,
-    headers: { ...(options.headers || {}), ...authHeader() },
+    headers,
     signal: AbortSignal.timeout(options.timeoutMs || 12000),
   });
+  // 本机口令可能在 Accio 重启后换掉了：清缓存重试一次
+  if (res.status === 401 && !retried && auth && auth.source === 'local') {
+    workingToken = null;
+    detected = { at: 0, list: [] };
+    return gwFetch(pathname, options, true);
+  }
   const text = await res.text();
   let data = null;
   try {
@@ -57,8 +184,13 @@ async function gwFetch(pathname, options = {}) {
 }
 
 async function probe() {
-  if (!state.token) {
-    state.lastProbe = { configured: false, reachable: false, tools: 0, error: '未填写 Accio 访问口令' };
+  if (!tokenState().configured) {
+    state.lastProbe = {
+      configured: false,
+      reachable: false,
+      tools: 0,
+      error: '本机没找到 Accio 口令：确认 Accio Work 已安装并登录运行过，或在上面手动粘贴',
+    };
     return state.lastProbe;
   }
   try {
@@ -70,7 +202,11 @@ async function probe() {
       reachable: health.ok || tools.ok,
       appVersion: (health.data && health.data.appVersion) || '',
       tools: Number(total) || 0,
-      error: tools.ok ? '' : (tools.data && (tools.data.message || tools.data.error)) || `HTTP ${tools.status}`,
+      error: tools.ok
+        ? ''
+        : health.status === 401
+          ? '网关口令被拒绝（Accio 可能刚重启，点「自动读取本机口令」重试）'
+          : (tools.data && (tools.data.message || tools.data.error)) || `HTTP ${tools.status}`,
     };
   } catch (error) {
     state.lastProbe = {
@@ -147,7 +283,8 @@ async function handler(req, res) {
       port: state.actualPort,
       gateway: {
         url: gatewayBase(),
-        configured: !!state.token,
+        configured: tokenState().configured,
+        tokenSource: tokenState().source,
         reachable: !!last.reachable,
         tools: last.tools || 0,
         appVersion: last.appVersion || '',
@@ -158,7 +295,7 @@ async function handler(req, res) {
   }
 
   if (req.method === 'GET' && route === '/v1/tools') {
-    if (!state.token) return json(res, 401, { ok: false, reason: 'NO_TOKEN' });
+    if (!tokenState().configured) return json(res, 401, { ok: false, reason: 'NO_TOKEN' });
     const keyword = url.searchParams.get('keyword') || '';
     const qs = keyword ? `?keyword=${encodeURIComponent(keyword)}` : '';
     const out = await gwFetch('/mcp/proxy/search' + qs, { timeoutMs: 20000 });
@@ -174,7 +311,7 @@ async function handler(req, res) {
   }
 
   if (req.method === 'POST' && route === '/v1/tool') {
-    if (!state.token) return json(res, 401, { ok: false, reason: 'NO_TOKEN' });
+    if (!tokenState().configured) return json(res, 401, { ok: false, reason: 'NO_TOKEN' });
     let body;
     try {
       body = await readBody(req);
@@ -236,20 +373,27 @@ async function start(options = {}) {
   if (state.server) return { ok: true, port: state.actualPort, already: true };
   state.port = Number(options.port) || DEFAULT_PORT;
   if (options.gatewayUrl) state.gatewayUrl = options.gatewayUrl;
-  if (typeof options.token === 'string') state.token = options.token.trim();
-  if (!state.token && process.env.ACCIO_GATEWAY_TOKEN) state.token = process.env.ACCIO_GATEWAY_TOKEN;
-  if (process.env.ACCIO_LOCAL_GATEWAY_URL) state.gatewayUrl = process.env.ACCIO_LOCAL_GATEWAY_URL;
+  if (typeof options.token === 'string' && options.token.trim()) {
+    state.token = options.token.trim();
+    state.tokenSource = 'settings';
+  }
+  if (process.env.ACCIO_LOCAL_GATEWAY_URL) {
+    state.gatewayUrl = process.env.ACCIO_LOCAL_GATEWAY_URL;
+    state.customUrl = true;
+  }
   const started = await listen(state.port);
-  if (started.ok && state.token) probe().catch(() => {});
+  if (started.ok && tokenState().configured) probe().catch(() => {});
   return started;
 }
 
 async function configure(patch = {}) {
   if (typeof patch.gatewayUrl === 'string' && patch.gatewayUrl.trim()) {
     state.gatewayUrl = patch.gatewayUrl.trim();
+    state.customUrl = true;
   }
   if (typeof patch.token === 'string') {
     state.token = patch.token.trim();
+    state.tokenSource = state.token ? 'settings' : 'auto';
   }
   state.lastProbe = null;
   const result = await probe();
@@ -261,7 +405,10 @@ function status() {
     running: !!state.server,
     port: state.actualPort,
     gatewayUrl: gatewayBase(),
-    configured: !!state.token,
+    configured: tokenState().configured,
+    tokenSource: tokenState().source,
+    tokenFile: tokenState().file || (localCredentials()[0] && localCredentials()[0].file) || '',
+    tokenCandidates: localCredentials().length,
     lastProbe: state.lastProbe,
   };
 }

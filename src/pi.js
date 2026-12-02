@@ -113,8 +113,8 @@
       itemTbd: '待填写品名',
       months: '个月',
       days: '天',
-      depositLine: (pct, amount) => `定金 ${pct}%：${amount}`,
-      balanceLine: (pct, amount) => `余款 ${pct}%：${amount}`,
+      depositLine: (pct, amount) => `${pct}% · ${amount}`,
+      balanceLine: (pct, amount) => `${pct}% · ${amount}`,
       notFilled: '未填写',
       toBeAdvised: '待通知',
     },
@@ -169,8 +169,8 @@
       itemTbd: 'Item to be specified',
       months: 'months',
       days: 'days',
-      depositLine: (pct, amount) => `Deposit ${pct}%: ${amount}`,
-      balanceLine: (pct, amount) => `Balance ${pct}%: ${amount}`,
+      depositLine: (pct, amount) => `${pct}% · ${amount}`,
+      balanceLine: (pct, amount) => `${pct}% · ${amount}`,
       notFilled: 'Not specified',
       toBeAdvised: 'To be advised',
     },
@@ -683,7 +683,7 @@
     return `
       <header class="paper-header">
         <div class="paper-brand">
-          <div class="paper-mark">PI</div>
+          ${window.YanJieLogos ? window.YanJieLogos.html('PI') : '<div class="paper-mark">PI</div>'}
           <div>
             <strong>${escapeHtml(seller.company)}</strong>
             <span>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</span>
@@ -749,8 +749,9 @@
       </section>
 
       <footer class="paper-footer">
-        <div class="paper-sign">
+        <div class="paper-sign" style="position:relative">
           <span>${escapeHtml(L.forCompany)} ${escapeHtml(seller.company)}</span>
+          ${window.YanJieSeals ? window.YanJieSeals.html() : ''}
           <i></i>
           <small>${escapeHtml(L.signature)}</small>
         </div>
@@ -1060,7 +1061,8 @@
 <head>
 <meta charset="utf-8" />
 <title>${escapeHtml(piState.piNo || 'PI')} · ${escapeHtml(L.title)}</title>
-<style>${pdfStyles()}</style>
+<style>${pdfStyles()}${window.YANJIE_PAPER_CSS || ''}
+      </style>
 </head>
 <body>
 ${buildPaperHtml(language)}
@@ -1306,7 +1308,7 @@ ${buildPaperHtml(language)}
   /* ---------------- 外观与激活 ---------------- */
 
   function setTab(tab) {
-    const next = tab === 'pi' ? 'pi' : 'quote';
+    const next = tab === 'pi' || tab === 'doc' ? tab : 'quote';
     if (!elementCache) return next;
     for (const button of elementCache.tabs) {
       const on = button.dataset.quoteTab === next;
@@ -1317,6 +1319,7 @@ ${buildPaperHtml(language)}
       pane.hidden = pane.dataset.quotePane !== next;
     }
     if (next === 'pi') renderComputed();
+    if (next === 'doc') window.DocApp?.onShow?.();
     return next;
   }
 

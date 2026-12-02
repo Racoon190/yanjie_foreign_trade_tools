@@ -1,0 +1,143 @@
+/* 出口单据页签：单据选择与预览工具条 */
+.doc-chips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.doc-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(20, 40, 32, 0.12);
+  border-radius: 10px;
+  background: #fff;
+  color: #2c4438;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.doc-chip b {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 7px;
+  background: rgba(20, 40, 32, 0.07);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+}
+
+.doc-chip span {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.doc-chip:hover {
+  border-color: rgba(15, 107, 79, 0.45);
+  box-shadow: 0 4px 14px rgba(15, 107, 79, 0.09);
+}
+
+.doc-chip.is-active {
+  border-color: #0f6b4f;
+  background: rgba(15, 107, 79, 0.06);
+}
+
+.doc-chip.is-active b {
+  background: #0f6b4f;
+  color: #fff;
+}
+
+.doc-handoff-hint {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border-left: 3px solid rgba(15, 107, 79, 0.45);
+  background: rgba(15, 107, 79, 0.05);
+  border-radius: 0 8px 8px 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #4b6157;
+}
+
+.quote-tpl-btn.is-primary {
+  background: #0f6b4f;
+  border-color: #0f6b4f;
+  color: #fff;
+}
+
+.quote-tpl-btn.is-primary:hover {
+  background: #0c5740;
+  border-color: #0c5740;
+}
+
+.doc-form-group .quote-section-index {
+  color: #9fb3a8;
+}
+
+@media (max-width: 1280px) {
+  .doc-chips {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1180px) {
+  .doc-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 出口单据的预览工具条按钮多，允许换行并压缩内边距 */
+.quote-workspace[data-quote-pane="doc"] .quote-preview-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
+}
+
+.quote-workspace[data-quote-pane="doc"] .quote-preview-actions .quote-tpl-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.quote-workspace[data-quote-pane="doc"] .quote-preview-head {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* 单据字段的来源标记与「恢复继承」 */
+.doc-field {
+  position: relative;
+}
+
+.doc-flag {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 10px;
+  color: #8aa196;
+  letter-spacing: 0;
+}
+
+.doc-flag.is-manual {
+  color: #b4690e;
+  font-weight: 600;
+}
+
+.doc-reset {
+  position: absolute;
+  right: 0;
+  top: -2px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 10px;
+  color: #0f6b4f;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.doc-reset:hover {
+  color: #0c5740;
+}

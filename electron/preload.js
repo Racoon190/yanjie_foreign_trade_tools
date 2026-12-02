@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('desktop', {
   getExportDir: () => ipcRenderer.invoke('export:dir:get'),
   chooseExportDir: () => ipcRenderer.invoke('export:dir:choose'),
   openExportDir: () => ipcRenderer.invoke('export:dir:open'),
+  savePack: (payload) => ipcRenderer.invoke('pack:save', payload),
+  openPack: () => ipcRenderer.invoke('pack:open'),
   showWebviewMenu: (params) => ipcRenderer.send('menu:webview', params),
   onWindowState: (callback) => subscribe('window:state', callback),
   onShortcut: (callback) => subscribe('app:shortcut', callback),

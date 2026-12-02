@@ -115,6 +115,7 @@
   }
 
   function paperFor(kind) {
+    if (kind === 'doc') return document.getElementById('docPaper');
     return document.getElementById(kind === 'pi' ? 'piPaper' : 'quotePaper');
   }
 
@@ -131,6 +132,7 @@
     injectStyle();
     apply('quote');
     apply('pi');
+    apply('doc');
   }
 
   /* ---------------- 新增模板 ---------------- */

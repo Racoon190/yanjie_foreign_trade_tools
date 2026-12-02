@@ -122,6 +122,14 @@ const elements = {
   settingsBankAddress: document.getElementById('settingsBankAddress'),
   settingsSellerStatus: document.getElementById('settingsSellerStatus'),
   settingsSaveSeller: document.getElementById('settingsSaveSeller'),
+  logoGrid: document.getElementById('logoGrid'),
+  logoFile: document.getElementById('logoFile'),
+  logoUpload: document.getElementById('logoUpload'),
+  logoStatus: document.getElementById('logoStatus'),
+  sealGrid: document.getElementById('sealGrid'),
+  sealFile: document.getElementById('sealFile'),
+  sealUpload: document.getElementById('sealUpload'),
+  sealStatus: document.getElementById('sealStatus'),
   settingsExportDir: document.getElementById('settingsExportDir'),
   settingsExportStatus: document.getElementById('settingsExportStatus'),
   settingsExportOpen: document.getElementById('settingsExportOpen'),
@@ -136,6 +144,7 @@ const elements = {
   settingsAccioStatus: document.getElementById('settingsAccioStatus'),
   settingsAccioTest: document.getElementById('settingsAccioTest'),
   settingsAccioCopy: document.getElementById('settingsAccioCopy'),
+  settingsAccioAuto: document.getElementById('settingsAccioAuto'),
   settingsAccioSave: document.getElementById('settingsAccioSave'),
   accioToolSearch: document.getElementById('accioToolSearch'),
   accioToolLoad: document.getElementById('accioToolLoad'),
@@ -162,6 +171,8 @@ const elements = {
   tplParseNote: document.getElementById('tplParseNote'),
   tplSave: document.getElementById('tplSave'),
   tplCancel: document.getElementById('tplCancel'),
+  tplExportPack: document.getElementById('tplExportPack'),
+  tplImportPack: document.getElementById('tplImportPack'),
   toast: document.getElementById('toast'),
   toastText: document.getElementById('toastText'),
   topbar: document.querySelector('.topbar'),
@@ -933,6 +944,241 @@ function writeJson(key, value) {
   }
 }
 
+
+
+/* ---------------- 公司标识 LOGO ---------------- */
+
+function renderLogos() {
+  if (!elements.logoGrid) return;
+  const lib = window.YanJieLogos;
+  if (!lib) return;
+  const activeId = lib.activeId();
+  elements.logoGrid.innerHTML = lib
+    .all()
+    .map(
+      (logo) => `<div class="seal-card${logo.id === activeId ? ' is-active' : ''}">
+        <div class="seal-thumb"><img src="${logo.data}" alt="${escapeHtml(logo.name)}" style="max-width:120px" /></div>
+        <div class="seal-meta">
+          <b>${escapeHtml(logo.name)}</b>
+          <span>${logo.id === activeId ? '当前使用中' : '点下方按钮切换'}</span>
+        </div>
+        <div class="seal-actions">
+          <button type="button" class="ghost-btn" data-logo-use="${escapeHtml(logo.id)}"${logo.id === activeId ? ' disabled' : ''}>设为当前</button>
+          ${logo.builtin ? '' : `<button type="button" class="ghost-btn" data-logo-del="${escapeHtml(logo.id)}">删除</button>`}
+        </div>
+      </div>`
+    )
+    .join('');
+
+  elements.logoGrid.onclick = (event) => {
+    const use = event.target.closest('[data-logo-use]');
+    if (use) {
+      lib.setActive(use.dataset.logoUse);
+      renderLogos();
+      refreshSealedPapers();
+      setSettingsStatus(elements.logoStatus, '已切换 LOGO，单据抬头立即生效。', 'ok');
+      return;
+    }
+    const del = event.target.closest('[data-logo-del]');
+    if (del) {
+      lib.remove(del.dataset.logoDel);
+      renderLogos();
+      refreshSealedPapers();
+      setSettingsStatus(elements.logoStatus, '已删除该 LOGO。', 'ok');
+    }
+  };
+}
+
+async function uploadLogo(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  try {
+    const data = await shrinkImage(file, 480);
+    const logo = window.YanJieLogos.add({ name: file.name.replace(/\.[^.]+$/, ''), data });
+    if (logo) {
+      window.YanJieLogos.setActive(logo.id);
+      renderLogos();
+      refreshSealedPapers();
+      setSettingsStatus(elements.logoStatus, '新 LOGO 已上传并设为当前。', 'ok');
+    }
+  } catch (error) {
+    setSettingsStatus(elements.logoStatus, '上传失败：' + (error.message || error), 'error');
+  } finally {
+    if (elements.logoFile) elements.logoFile.value = '';
+  }
+}
+
+/* ---------------- 模板包（给同事用） ---------------- */
+
+function templatePack() {
+  const lib = window.YanJieTemplates;
+  return {
+    app: 'YanJieDesk',
+    kind: 'template-pack',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    templates: (lib?.readCustom?.() || []).map((tpl) => ({
+      name: tpl.name,
+      accent: tpl.accent,
+      table: tpl.table,
+      soft: tpl.soft,
+      source: tpl.source,
+    })),
+    seals: (window.YanJieSeals?.all?.() || []).filter((seal) => !seal.builtin),
+    logos: (window.YanJieLogos?.all?.() || []).filter((logo) => !logo.builtin),
+  };
+}
+
+async function exportTplPack() {
+  const pack = templatePack();
+  if (!pack.templates.length && !pack.seals.length && !pack.logos.length) {
+    notify('还没有自制模板或印章可导出', { error: true });
+    return;
+  }
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const res = await window.desktop?.savePack?.({
+    name: `言界模板包-${stamp}.json`,
+    text: JSON.stringify(pack, null, 2),
+  });
+  if (res && res.ok) notify(`模板包已导出：${res.path}`, { duration: 5200 });
+  else notify('导出失败：' + ((res && res.message) || '未知错误'), { error: true });
+}
+
+async function importTplPack() {
+  const res = await window.desktop?.openPack?.();
+  if (!res || res.canceled) return;
+  if (!res.ok) {
+    notify('读取失败：' + (res.message || '文件不可读'), { error: true });
+    return;
+  }
+  let pack = null;
+  try {
+    pack = JSON.parse(res.text);
+  } catch {
+    notify('不是有效的模板包（JSON 解析失败）', { error: true });
+    return;
+  }
+  if (!pack || pack.kind !== 'template-pack') {
+    notify('这不是言界的模板包文件', { error: true });
+    return;
+  }
+  let count = 0;
+  for (const tpl of pack.templates || []) {
+    if (!tpl || !tpl.name) continue;
+    window.YanJieTemplates.addTemplate(tpl);
+    count += 1;
+  }
+  for (const seal of pack.seals || []) {
+    if (seal && seal.data) window.YanJieSeals.add({ name: seal.name, data: seal.data });
+  }
+  for (const logo of pack.logos || []) {
+    if (logo && logo.data) window.YanJieLogos.add({ name: logo.name, data: logo.data });
+  }
+  renderTplGrid(tplKind);
+  renderLogos();
+  renderSeals();
+  notify(`已导入 ${count} 个模板${(pack.seals || []).length ? '、' + pack.seals.length + ' 枚印章' : ''}`);
+}
+
+/* ---------------- 印章 ---------------- */
+
+function renderSeals() {
+  if (!elements.sealGrid) return;
+  const lib = window.YanJieSeals;
+  if (!lib) return;
+  const activeId = lib.activeId();
+  const list = lib.all();
+  elements.sealGrid.innerHTML = list
+    .map(
+      (seal) => `<div class="seal-card${seal.id === activeId ? ' is-active' : ''}" data-seal-id="${escapeHtml(seal.id)}">
+        <div class="seal-thumb"><img src="${seal.data}" alt="${escapeHtml(seal.name)}" /></div>
+        <div class="seal-meta">
+          <b>${escapeHtml(seal.name)}</b>
+          <span>${seal.id === activeId ? '当前使用中' : '点下方按钮切换'}</span>
+        </div>
+        <div class="seal-actions">
+          <button type="button" class="ghost-btn seal-use" data-seal-use="${escapeHtml(seal.id)}"${seal.id === activeId ? ' disabled' : ''}>设为当前</button>
+          ${seal.builtin ? '' : `<button type="button" class="ghost-btn seal-del" data-seal-del="${escapeHtml(seal.id)}">删除</button>`}
+        </div>
+      </div>`
+    )
+    .join('');
+  elements.sealGrid.onclick = async (event) => {
+    const use = event.target.closest('[data-seal-use]');
+    if (use) {
+      lib.setActive(use.dataset.sealUse);
+      renderSeals();
+  renderLogos();
+      refreshSealedPapers();
+      setSettingsStatus(elements.sealStatus, '已切换印章，单据签字处立即生效。', 'ok');
+      return;
+    }
+    const del = event.target.closest('[data-seal-del]');
+    if (del) {
+      lib.remove(del.dataset.sealDel);
+      renderSeals();
+      refreshSealedPapers();
+      setSettingsStatus(elements.sealStatus, '已删除该印章。', 'ok');
+    }
+  };
+}
+
+/* 换章后把三种单据的预览重新渲染一遍，立刻能看到章 */
+function refreshSealedPapers() {
+  try {
+    window.PIApp?.setData?.({});
+  } catch {}
+  try {
+    const lang = window.QuoteApp?.getPreviewLanguage?.() || 'zh';
+    window.QuoteApp?.setPreviewLanguage?.(lang);
+  } catch {}
+  try {
+    window.DocApp?.render?.();
+  } catch {}
+}
+
+async function uploadSeal(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  try {
+    const data = await shrinkImage(file, 420);
+    const seal = window.YanJieSeals.add({ name: file.name.replace(/\.[^.]+$/, ''), data });
+    if (seal) {
+      window.YanJieSeals.setActive(seal.id);
+      renderSeals();
+      refreshSealedPapers();
+      setSettingsStatus(elements.sealStatus, '新印章已上传并设为当前。', 'ok');
+    }
+  } catch (error) {
+    setSettingsStatus(elements.sealStatus, '上传失败：' + (error.message || error), 'error');
+  } finally {
+    if (elements.sealFile) elements.sealFile.value = '';
+  }
+}
+
+/* 印章只用 400px 左右就够，压一下别把本地存储塞满 */
+function shrinkImage(file, maxSize) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('图片格式不支持'));
+      image.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function setSettingsStatus(node, message, type = '') {
   if (!node) return;
   node.textContent = message || '';
@@ -947,6 +1193,7 @@ async function openSettings() {
   renderMcpList();
   renderAccioChannel();
   renderExportDir();
+  renderSeals();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
     const config = (await window.deepseekApi?.getConfig?.()) || {};
@@ -1135,7 +1382,7 @@ async function renderAccioChannel() {
   const cfg = loadAccioChannel();
   elements.settingsAccioGateway.value = cfg.gateway;
   elements.settingsAccioToken.value = '';
-  elements.settingsAccioToken.placeholder = cfg.token ? '已保存口令 · 留空则保持不变' : '粘贴 Accio 网关口令';
+  elements.settingsAccioToken.placeholder = '留空即自动读取本机 Accio 口令，也可手动粘贴覆盖';
   setSettingsStatus(elements.settingsAccioStatus, '正在读取通道状态…');
   try {
     const info = await window.desktop?.accioStatus?.();
@@ -1145,12 +1392,48 @@ async function renderAccioChannel() {
     }
     const gw = info.lastProbe || {};
     const port = info.port || '未启动';
+    const sourceLabel = {
+      settings: '手动填写',
+      local: '本机自动读取',
+      env: '环境变量',
+      none: '未找到',
+    }[info.tokenSource || gw.tokenSource || 'none'] || '未知';
     const desc = info.running
-      ? `桥接已启动 127.0.0.1:${port}${gw.reachable ? ` · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}` : ' · Accio 网关未连通'}`
+      ? `桥接已启动 127.0.0.1:${port}${gw.reachable ? ` · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}` : ' · Accio 网关未连通'} · 口令${sourceLabel}`
       : '桥接未启动';
     setSettingsStatus(elements.settingsAccioStatus, desc, gw.reachable ? 'ok' : '');
   } catch (error) {
     setSettingsStatus(elements.settingsAccioStatus, error.message || '读取通道失败', 'error');
+  }
+}
+
+
+/* 口令不用用户去找：Accio 每次启动都把它写在本机 gateway-cli.json 里，
+ * 这里清掉手动值，让桥接自动读取，再探一次。 */
+async function useLocalAccioToken() {
+  const gateway = elements.settingsAccioGateway?.value.trim() || 'http://127.0.0.1:4097';
+  saveAccioChannel({ gateway, token: '' });
+  if (elements.settingsAccioToken) elements.settingsAccioToken.value = '';
+  setSettingsStatus(elements.settingsAccioStatus, '正在读取本机 Accio 口令…');
+  try {
+    const result = await window.desktop?.accioConfigure?.({ gatewayUrl: gateway, token: '' });
+    const gw = (result && result.gateway) || {};
+    if (gw.reachable) {
+      setSettingsStatus(
+        elements.settingsAccioStatus,
+        `已用本机口令连上 Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}`,
+        'ok'
+      );
+    } else {
+      setSettingsStatus(
+        elements.settingsAccioStatus,
+        (gw.error || '没读到本机口令') + '（确认 Accio Work 正在运行）',
+        'error'
+      );
+    }
+    await renderAccioChannel();
+  } catch (error) {
+    setSettingsStatus(elements.settingsAccioStatus, '读取失败：' + (error.message || error), 'error');
   }
 }
 
@@ -1286,10 +1569,16 @@ function tplLib() {
 }
 
 function tplPaper(kind) {
+  if (kind === 'doc') return document.getElementById('docPaper');
   return document.getElementById(kind === 'pi' ? 'piPaper' : 'quotePaper');
 }
 
 function rerenderDoc(kind) {
+  if (kind === 'doc') {
+    window.DocApp?.render?.();
+    tplLib()?.apply('doc');
+    return;
+  }
   const App = kind === 'pi' ? window.PIApp : window.QuoteApp;
   if (!App) return;
   const lang = App.getPreviewLanguage ? App.getPreviewLanguage() : 'zh';
@@ -1300,7 +1589,13 @@ function rerenderDoc(kind) {
 function tplThumb(kind, tplId) {
   const wrap = document.createElement('div');
   wrap.className = 'tpl-thumb';
-  const src = tplPaper(kind);
+  let src = tplPaper(kind);
+  if (!src && kind === 'doc' && window.DocApp) {
+    // 单据页签还没渲染过时，直接用生成器给一张缩略图
+    const holder = document.createElement('div');
+    holder.innerHTML = window.DocApp.build ? window.DocApp.build() : '';
+    src = holder.firstElementChild;
+  }
   if (src) {
     const clone = src.cloneNode(true);
     clone.removeAttribute('id');
@@ -1358,7 +1653,8 @@ function openTplModal(kind) {
   elements.tplModal = modal;
   elements.tplModalTitle = title;
   if (elements.tplModalTitle) {
-    elements.tplModalTitle.textContent = kind === 'pi' ? '更换 PI 模板' : '更换报价单模板';
+    elements.tplModalTitle.textContent =
+      kind === 'pi' ? '更换 PI 模板' : kind === 'doc' ? '更换出口单据模板' : '更换报价单模板';
   }
   renderTplGrid(kind);
   if (elements.tplModal) elements.tplModal.hidden = false;
@@ -1651,6 +1947,10 @@ function bindUi() {
   elements.settingsTestKey?.addEventListener('click', testApiSettings);
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
   elements.settingsExportChoose?.addEventListener('click', chooseExportDir);
+  elements.logoUpload?.addEventListener('click', () => elements.logoFile?.click());
+  elements.logoFile?.addEventListener('change', uploadLogo);
+  elements.sealUpload?.addEventListener('click', () => elements.sealFile?.click());
+  elements.sealFile?.addEventListener('change', uploadSeal);
   elements.settingsExportOpen?.addEventListener('click', openExportDir);
   elements.mcpAdd?.addEventListener('click', addMcpServer);
   elements.mcpSave?.addEventListener('click', saveMcpServers);
@@ -1688,6 +1988,8 @@ function bindUi() {
   elements.quoteTplAdd?.addEventListener('click', () => openTplAdd('quote'));
   elements.piTplAdd?.addEventListener('click', () => openTplAdd('pi'));
   elements.tplClose?.addEventListener('click', () => { elements.tplModal.hidden = true; });
+  elements.tplExportPack?.addEventListener('click', exportTplPack);
+  elements.tplImportPack?.addEventListener('click', importTplPack);
   elements.tplAddInline?.addEventListener('click', () => {
     elements.tplModal.hidden = true;
     openTplAdd(tplKind);
@@ -1749,6 +2051,7 @@ function bindUi() {
     setSettingsStatus(elements.settingsAccioStatus, `已选工具 ${accioToolPicked}，填好参数后点「调用工具」。`);
   });
   elements.settingsAccioTest?.addEventListener('click', testAccioChannel);
+  elements.settingsAccioAuto?.addEventListener('click', useLocalAccioToken);
   elements.settingsAccioCopy?.addEventListener('click', async () => {
     const info = await window.desktop?.accioStatus?.();
     const url = `http://127.0.0.1:${(info && info.port) || 47821}`;

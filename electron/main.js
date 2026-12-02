@@ -1633,6 +1633,34 @@ function registerIpc() {
   ipcMain.handle('quote:export-pdf', exportQuotePdf);
   ipcMain.handle('quote:export-excel', exportQuoteExcel);
 
+  ipcMain.handle('pack:save', async (_event, payload) => {
+    try {
+      const name = String((payload && payload.name) || '言界模板包.json').replace(/[\\/:*?"<>|]/g, '_');
+      const dir = loadExportDirectory();
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, String((payload && payload.text) || ''), 'utf8');
+      return { ok: true, path: file };
+    } catch (error) {
+      return { ok: false, message: String((error && error.message) || error) };
+    }
+  });
+
+  ipcMain.handle('pack:open', async () => {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: '选择言界模板包',
+      filters: [{ name: '言界模板包', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    try {
+      const text = fs.readFileSync(result.filePaths[0], 'utf8');
+      return { ok: true, text, path: result.filePaths[0] };
+    } catch (error) {
+      return { ok: false, message: String((error && error.message) || error) };
+    }
+  });
+
   ipcMain.handle('export:dir:get', () => {
     const dir = loadExportDirectory();
     try {
@@ -2042,8 +2070,8 @@ async function runSmokeTest(win) {
           words === 'SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY' &&
           text.indexOf('PROFORMA INVOICE') >= 0 &&
           text.indexOf('Dump Truck') >= 0 &&
-          text.indexOf('Deposit 30%') >= 0 &&
-          text.indexOf('$432.00') >= 0 &&
+          text.indexOf('30% · $432.00') >= 0 &&
+          text.indexOf('70% · $1,008.00') >= 0 &&
           text.indexOf('毛利') < 0 &&
           text.indexOf('成本') < 0,
         total: model.total,
@@ -2197,6 +2225,67 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 真实 PI 的 xlsx 能被当成模板投喂（字段识别 + 文本抽取）
+  {
+    const sample = path.join(__dirname, '..', 'assets', 'templates', 'sample-pi-isuzu.xlsx');
+    try {
+      const parsed = await win.webContents.executeJavaScript(
+        `window.desktop.parseTemplateFile(${JSON.stringify(sample)})`
+      );
+      const fields = (parsed && parsed.fields) || {};
+      assertions.push({
+        name: 'tpl-parse-xlsx',
+        ok: Boolean(parsed && parsed.ok && parsed.chars > 200),
+        value: { chars: parsed && parsed.chars, fields: Object.keys(fields) },
+      });
+      console.log('[smoke] check tpl-parse-xlsx: ' + JSON.stringify({ ok: parsed && parsed.ok, chars: parsed && parsed.chars }));
+    } catch (error) {
+      assertions.push({ name: 'tpl-parse-xlsx', ok: false, error: String(error && error.message) });
+    }
+  }
+
+  // LOGO 必须出现在报价单 / PI / 出口单据抬头
+  await runCheck(
+    'brand-logo',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const lib = window.YanJieLogos;
+      if (!lib) return { ok: false, error: 'no logo module' };
+      window.__YJ_TEST__.activate('quote');
+      window.PIApp.setTab('quote');
+      await wait(250);
+      const quote = document.querySelector('#quotePaper .paper-logo');
+      window.PIApp.setTab('pi');
+      await wait(250);
+      const pi = document.querySelector('#piPaper .paper-logo');
+      window.PIApp.setTab('doc');
+      await wait(250);
+      const doc = document.querySelector('#docPaper .paper-logo');
+      return { ok: Boolean(quote && pi && doc), quote: Boolean(quote), pi: Boolean(pi), doc: Boolean(doc), id: lib.activeId() };
+    })()`
+  );
+
+  // 模板包必须能落盘（同事之间互传用）
+  {
+    const packName = 'smoke-template-pack.json';
+    try {
+      const res = await win.webContents.executeJavaScript(
+        `window.desktop.savePack({ name: ${JSON.stringify(packName)}, text: JSON.stringify({ app: 'YanJieDesk', kind: 'template-pack', version: 1, templates: [] }) })`
+      );
+      let ok = false;
+      let size = 0;
+      if (res && res.ok && res.path) {
+        ok = fs.existsSync(res.path);
+        size = ok ? fs.statSync(res.path).size : 0;
+        if (ok) fs.unlinkSync(res.path);
+      }
+      assertions.push({ name: 'tpl-pack-save', ok: Boolean(ok && size > 20), value: { path: res && res.path, size } });
+      console.log('[smoke] check tpl-pack-save: ' + JSON.stringify({ ok, size }));
+    } catch (error) {
+      assertions.push({ name: 'tpl-pack-save', ok: false, error: String(error && error.message) });
+    }
+  }
+
   // 导出目录必须默认就绪：设置页读得到、目录真实存在，导出不再依赖弹窗。
   await runCheck(
     'export-default-dir',
@@ -2224,6 +2313,236 @@ async function runSmokeTest(win) {
     assertions.push({ name: 'export-dir-exists', ok: Boolean(exists), value: { dir: value.dir, exists } });
     console.log('[smoke] check export-dir-exists: ' + JSON.stringify({ dir: value.dir, exists }));
   }
+
+  // 出口单据（POCIB 口径）：8 种出口方单据都要能按同一份 PI 数据出图。
+  await runCheck(
+    'export-docs-render',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.activate('quote');
+      window.PIApp.setData({
+        buyer: 'SMOKE BUYER LTD',
+        buyerAddress: '12 Marina Road, Lagos, Nigeria',
+        buyerContact: 'ADE',
+        buyerPhone: '+234 801 000 0000',
+        buyerEmail: 'buyer@example.com',
+        piNo: 'PI-SMOKE-0001',
+        date: '2026-12-02',
+        tradeTerm: 'CIF',
+        currency: 'USD',
+        portLoading: 'Qingdao, China',
+        portDestination: 'Lagos, Nigeria',
+        payment: '30% T/T deposit, balance before shipment',
+        delivery: 'Within 30 days after deposit',
+        packages: 4,
+        grossWeight: 12000,
+        volume: 28,
+        freight: 2500,
+        insurance: 110,
+        items: [{ description: 'Hot-rolled Steel Plate Q235B', spec: '3.0mm x 1500mm', hsCode: '7208.51', qty: 20, unit: '吨', unitPrice: 520 }],
+      });
+      window.PIApp.setTab('doc');
+      await new Promise(function (r) { setTimeout(r, 600); });
+
+      const expect = {
+        ci: 'COMMERCIAL INVOICE',
+        pl: 'PACKING LIST',
+        sc: 'SALES CONTRACT',
+        sa: 'SHIPPING ADVICE',
+        draft: 'BILL OF EXCHANGE',
+      };
+      const chips = document.querySelectorAll('#docChips [data-doc-id]');
+      const results = {};
+      let allOk = chips.length === 5;
+      for (const id of Object.keys(expect)) {
+        const ok = window.DocApp.setDoc(id);
+        await new Promise(function (r) { setTimeout(r, 60); });
+        const text = (document.getElementById('docPaper') || {}).innerText || '';
+        const hit = text.indexOf(expect[id]) >= 0 && text.indexOf('SMOKE BUYER LTD') >= 0;
+        results[id] = hit;
+        if (!ok || !hit) allOk = false;
+      }
+      const text = (document.getElementById('docPaper') || {}).innerText || '';
+      const computed = window.PIApp.getComputed();
+      const expected = Number(computed.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const totalOk = text.indexOf(expected) >= 0;
+      const brief = window.DocApp.briefText();
+      const briefOk = brief.indexOf('SHIPPER:') >= 0 && brief.indexOf('GOODS:') >= 0 && brief.indexOf('TOTAL:') >= 0 && brief.indexOf('PACKAGES:') >= 0;
+      return {
+        ok: allOk && chips.length === 5 && totalOk && briefOk,
+        chips: chips.length,
+        results: results,
+        total: totalOk,
+        expected: expected,
+        briefOk: briefOk,
+      };
+    })()`
+  );
+
+  {
+    const docDir = path.join(SMOKE_DIR, 'doc-exports');
+    const previousDir = process.env.YANJIE_TEST_EXPORT_DIR;
+    process.env.YANJIE_TEST_EXPORT_DIR = docDir;
+    try {
+      await win.webContents.executeJavaScript('window.DocApp.setDoc("ci")');
+      await delay(300);
+      const exported = await win.webContents.executeJavaScript('window.DocApp.exportPdf()');
+      await delay(600);
+      let files = [];
+      try {
+        files = fs.readdirSync(docDir).filter((name) => /\.pdf$/i.test(name));
+      } catch {
+        files = [];
+      }
+      const pdfOk = files.length > 0 && fs.statSync(path.join(docDir, files[0])).size > 4000;
+      assertions.push({
+        name: 'export-docs-pdf',
+        ok: Boolean(exported && pdfOk),
+        value: { exported, files: files.slice(0, 3), size: pdfOk ? fs.statSync(path.join(docDir, files[0])).size : 0 },
+      });
+      console.log('[smoke] check export-docs-pdf: ' + JSON.stringify({ exported, files: files.slice(0, 3) }));
+    } catch (error) {
+      assertions.push({ name: 'export-docs-pdf', ok: false, error: String(error && error.message) });
+    } finally {
+      if (previousDir === undefined) delete process.env.YANJIE_TEST_EXPORT_DIR;
+      else process.env.YANJIE_TEST_EXPORT_DIR = previousDir;
+    }
+  }
+
+  // 换模板不能丢数据
+  await runCheck(
+    'export-docs-template',
+    `(async function () {
+      window.PIApp.setTab('doc');
+      window.DocApp.setDoc('ci');
+      await new Promise(function (r) { setTimeout(r, 120); });
+      const before = (document.getElementById('docPaper') || {}).innerText || '';
+      window.YanJieTemplates.setActive('doc', 'ocean');
+      window.DocApp.render();
+      await new Promise(function (r) { setTimeout(r, 120); });
+      const paper = document.getElementById('docPaper');
+      const after = (paper || {}).innerText || '';
+      const tpl = paper ? paper.getAttribute('data-tpl') : null;
+      window.YanJieTemplates.setActive('doc', 'classic');
+      window.DocApp.render();
+      return {
+        ok: tpl === 'ocean' && before.length > 200 && after.indexOf('SMOKE BUYER LTD') >= 0 && after.indexOf('COMMERCIAL INVOICE') >= 0,
+        tpl: tpl,
+      };
+    })()`
+  );
+
+  // 单据链：后面的单据默认继承前面已填的字段，手工改过的固定，重新生成回到继承值。
+  await win.webContents.executeJavaScript(
+    `(function () {
+      window.PIApp.setTab('doc');
+      window.PIApp.setData({ buyer: 'SMOKE BUYER LTD', piNo: 'PI-SMOKE-0001', date: '2026-12-02' });
+    })()`
+  );
+  await delay(400);
+  await runCheck(
+    'export-docs-chain',
+    `(async function () {
+      const app = window.DocApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      app.setDoc('sc');
+      await wait(80);
+      app.setField('sc', 'contractNo', 'SC-CHAIN-001');
+      app.setDoc('ci');
+      await wait(80);
+      const inherited = app.getEffective().contractNo;
+      const inheritedSource = app.getSource('contractNo');
+
+      app.setField('ci', 'contractNo', 'CI-OVERRIDE-9');
+      const manualValue = app.getEffective().contractNo;
+      const manualSource = app.getSource('contractNo');
+
+      app.setDoc('sc');
+      await wait(60);
+      app.setField('sc', 'contractNo', 'SC-CHAIN-002');
+      app.setDoc('ci');
+      await wait(60);
+      const keepOverride = app.getEffective().contractNo;
+
+      app.regenerate('ci');
+      await wait(80);
+      const regenerated = app.getEffective().contractNo;
+      const regenSource = app.getSource('contractNo');
+
+      // 还原，别把测试数据留在用户目录
+      app.setDoc('sc');
+      app.regenerate('sc');
+      await wait(60);
+      return {
+        ok:
+          inherited === 'SC-CHAIN-001' &&
+          inheritedSource === '商业合同' &&
+          manualValue === 'CI-OVERRIDE-9' &&
+          manualSource === 'manual' &&
+          keepOverride === 'CI-OVERRIDE-9' &&
+          regenerated === 'SC-CHAIN-002' &&
+          regenSource === '商业合同',
+        inherited: inherited,
+        inheritedSource: inheritedSource,
+        manualValue: manualValue,
+        manualSource: manualSource,
+        keepOverride: keepOverride,
+        regenerated: regenerated,
+        regenSource: regenSource,
+      };
+    })()`
+  );
+
+  // 印章：默认盖上万驰公章，切换后单据签字处的图要跟着换
+  await runCheck(
+    'seal-active',
+    `(async function () {
+      const seals = window.YanJieSeals;
+      if (!seals) return { ok: false, error: 'no seal module' };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const activeId = seals.activeId();
+      const html = seals.html();
+
+      window.PIApp.setTab('pi');
+      await wait(300);
+      const piSeal = document.querySelector('#piPaper .paper-seal');
+
+      window.PIApp.setTab('doc');
+      await wait(300);
+      const docSeal = document.querySelector('#docPaper .paper-seal');
+
+      window.__YJ_TEST__.activate('quote');
+      window.PIApp.setTab('quote');
+      await wait(300);
+      const quoteSeal = document.querySelector('#quotePaper .paper-seal');
+
+      // 换一枚临时章，确认预览跟着换
+      const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const added = seals.add({ name: 'SMOKE SEAL', data: tiny });
+      if (added) seals.setActive(added.id);
+      window.DocApp.render();
+      await wait(250);
+      const switched = document.querySelector('#docPaper .paper-seal');
+      const switchedSrc = switched ? switched.getAttribute('src') : '';
+      const switchOk = switchedSrc === tiny;
+
+      // 还原
+      if (added) {
+        seals.setActive('wanchi');
+        seals.remove(added.id);
+      }
+      window.DocApp.render();
+
+      return {
+        ok: Boolean(activeId) && html.indexOf('data:image') >= 0 && Boolean(piSeal) && Boolean(docSeal) && Boolean(quoteSeal) && switchOk,
+        activeId: activeId,
+        pi: Boolean(piSeal),
+        doc: Boolean(docSeal),
+        quote: Boolean(quoteSeal),
+        switchOk: switchOk,
+      };
+    })()`
+  );
 
   const sampleCsv = path.join(SMOKE_DIR, 'sample-pi.csv');
   fs.writeFileSync(
@@ -2736,9 +3055,11 @@ async function readXlsxText(filePath) {
   }
   const sheet = readIf(path.join(unzipDir, 'xl', 'worksheets', 'sheet1.xml'));
   const cells = [];
-  const cellRe = /<c[^>]*?(?:t="([^"]*)")?[^>]*>([\s\S]*?)<\/c>/g;
+  // t 属性必须从开标签里单独取：写成可选组时，只要 <c> 还有别的属性就匹配不到，
+  // 结果所有单元格都被当成数字下标，把 sharedStrings 的索引原样吐出来。
+  const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
   while ((m = cellRe.exec(sheet)) !== null) {
-    const type = m[1];
+    const type = (m[1].match(/\bt="([^"]*)"/) || [])[1];
     const inner = m[2] || '';
     const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
     if (v == null) {

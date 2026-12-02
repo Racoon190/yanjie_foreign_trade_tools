@@ -1020,7 +1020,7 @@
     paperNode.innerHTML = `
       <header class="paper-header">
         <div class="paper-brand">
-          <div class="paper-mark">Q</div>
+          ${window.YanJieLogos ? window.YanJieLogos.html('Q') : '<div class="paper-mark">Q</div>'}
           <div>
             <strong>${escapeHtml(sellerName)}</strong>
             <span>${escapeHtml(sellerContact)}</span>
@@ -1077,8 +1077,9 @@
       ${notes ? `<div class="paper-notes">${notes}</div>` : ''}
 
       <footer class="paper-footer">
-        <div>
+        <div class="paper-sign" style="position:relative">
           <span>${escapeHtml(L.sellerSign)}</span>
+          ${window.YanJieSeals ? window.YanJieSeals.html() : ''}
           <i></i>
         </div>
         <div>
@@ -1250,6 +1251,7 @@
   .signature span { display: block; font-size: 8.5pt; color: #55655d; margin-bottom: 32px; }
   .signature i { display: block; border-top: 1px solid #9eaaa3; }
   .footer { border-top: 1px solid #e2e8e4; margin-top: 24px; padding-top: 8px; color: #97a29c; font-size: 7.5pt; display: flex; justify-content: space-between; }
+${window.YANJIE_PAPER_CSS || ''}
 </style>
 </head>
 <body>

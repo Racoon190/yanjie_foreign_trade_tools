@@ -11,6 +11,9 @@
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./chat.css" />
     <link rel="stylesheet" href="./quote.css" />
+    <link rel="stylesheet" href="./docs.css" />
+    <link rel="stylesheet" href="./seals.css" />
+    <link rel="stylesheet" href="./seals.css" />
   </head>
   <body data-tab="translate">
     <div class="app-shell">
@@ -417,7 +420,8 @@
                 <div class="quote-tabs" role="tablist" aria-label="报价与 PI">
                   <button class="quote-tab is-active" type="button" role="tab" data-quote-tab="quote" aria-selected="true">报价单</button>
                   <button class="quote-tab" type="button" role="tab" data-quote-tab="pi" aria-selected="false">PI 形式发票</button>
-                  <span class="quote-tab-note">报价单用于报价，PI 用于确认订单与收款，两者共用报价方与银行资料</span>
+                  <button class="quote-tab" type="button" role="tab" data-quote-tab="doc" aria-selected="false">出口单据</button>
+                  <span class="quote-tab-note">报价单用于报价，PI 用于确认订单与收款，出口单据按 POCIB 口径出全套单证；三者共用同一份成交数据</span>
                 </div>
                 <div class="quote-workspace" data-quote-pane="quote">
                   <div class="quote-form-pane">
@@ -952,6 +956,73 @@
                      </div>
                    </div>
                  </div>
+
+                 <div class="quote-workspace" data-quote-pane="doc" hidden>
+                   <div class="quote-form-pane">
+                     <div class="quote-scroll">
+                       <div class="quote-intro">
+                         <div>
+                           <span class="quote-kicker">EXPORT DOCUMENTS</span>
+                           <h2>出口单据</h2>
+                           <p>按纯出口商的最小闭环整理：商业发票、装箱单、商业合同，装船通知与汇票按需出。买家、货描、金额直接取 PI，只补单号与船期。</p>
+                         </div>
+                         <div class="quote-save-state" id="docSaveState">
+                           <span></span>
+                           已自动保存
+                         </div>
+                       </div>
+
+                       <div class="quote-metrics">
+                         <div class="quote-metric">
+                           <span>成交金额</span>
+                           <strong id="docMetricTotal">$0.00</strong>
+                           <small id="docMetricItems">0 行货描</small>
+                         </div>
+                         <div class="quote-metric is-accent">
+                           <span>可出单据</span>
+                           <strong id="docMetricDocs">5 种</strong>
+                           <small>均为出口方单据</small>
+                         </div>
+                         <div class="quote-metric">
+                           <span>数据来源</span>
+                           <strong>PI 页签</strong>
+                           <small>改 PI 这里自动同步</small>
+                         </div>
+                       </div>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">01</span>
+                           <div>
+                             <h3>选择单据</h3>
+                             <p>切换只换版式，已填数据不动</p>
+                           </div>
+                         </div>
+                         <div class="doc-chips" id="docChips"></div>
+                        <p class="doc-handoff-hint">提单、报关单、保险单、产地证由货代、报关行、保险公司、贸促会出具，我们不自己排版；点「复制交接资料」把托运人、收货人、通知人、货描、件重尺、船期一次复制给对应机构。</p>
+                       </section>
+
+                       <div id="docFormGrid"></div>
+                     </div>
+                   </div>
+
+                   <div class="quote-preview-pane">
+                     <div class="quote-preview-head">
+                       <span><i></i><b id="docPreviewLabel">实时预览</b></span>
+                       <div class="quote-preview-actions">
+                         <button class="quote-tpl-btn" id="docTplChange" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.open('doc')">更换模板</button>
+                         <button class="quote-tpl-btn" id="docTplAdd" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.add('doc')">添加模板</button>
+                         <button class="quote-tpl-btn" id="docRegen" type="button">从上游带出</button>
+                         <button class="quote-tpl-btn" id="docBrief" type="button">复制交接资料</button>
+                         <button class="quote-tpl-btn is-primary" id="docExport" type="button">导出 PDF</button>
+                         <span>A4</span>
+                       </div>
+                     </div>
+                     <div class="quote-paper-scroll">
+                       <article class="quote-paper" id="docPaperHost"></article>
+                     </div>
+                   </div>
+                 </div>
                </div>
             </div>
           </div>
@@ -967,7 +1038,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.10.0</span>
+            <span id="appVersion">v1.11.0</span>
           </div>
         </footer>
       </main>
@@ -1128,8 +1199,8 @@
             <header>
               <h3>Accio 通道</h3>
               <p>
-                连接本机 Accio Work 网关（默认 <code>127.0.0.1:4097</code>），把它的 MCP 工具目录开放给页签内的浏览器扩展。
-                填的是 Accio 的网关口令，只存本机；通道只开工具，不做模型计费。
+                连接本机 Accio Work 网关（默认 <code>127.0.0.1:4097</code>），把它的 MCP 工具目录开放给本机 MCP 客户端与下面的工具面板。
+                口令默认自动读取本机 Accio（每台电脑各读各自的，不用互相转发），也可手动粘贴覆盖；通道只开工具，不做模型计费。
               </p>
             </header>
             <div class="settings-grid">
@@ -1138,13 +1209,14 @@
                 <input id="settingsAccioGateway" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:4097" />
               </label>
               <label class="quote-field">
-                <span>访问口令 <small>Gateway Token</small></span>
-                <input id="settingsAccioToken" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Accio 网关口令" />
+                <span>访问口令 <small>留空＝自动读取本机 Accio</small></span>
+                <input id="settingsAccioToken" type="password" autocomplete="off" spellcheck="false" placeholder="留空即自动读取，也可手动粘贴覆盖" />
               </label>
             </div>
             <p class="settings-status" id="settingsAccioStatus"></p>
             <div class="settings-actions">
               <button class="ghost-btn" id="settingsAccioTest" type="button">检测通道</button>
+              <button class="ghost-btn" id="settingsAccioAuto" type="button">自动读取本机口令</button>
               <button class="ghost-btn" id="settingsAccioCopy" type="button">复制桥接地址</button>
               <button class="primary-btn" id="settingsAccioSave" type="button">保存通道</button>
             </div>
@@ -1226,6 +1298,45 @@
 
           <section class="settings-section">
             <header>
+              <h3>公司标识 LOGO</h3>
+              <p>单据抬头用这枚 LOGO。不同公司或部门各存一个，点「设为当前」切换。</p>
+            </header>
+            <div class="seal-grid" id="logoGrid"></div>
+            <p class="settings-status" id="logoStatus">LOGO 只存本机。</p>
+            <div class="settings-actions">
+              <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden />
+              <button class="ghost-btn" id="logoUpload" type="button">上传新 LOGO</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>印章</h3>
+              <p>单据签字处自动盖章。不同公司或部门各存一枚，点「设为当前」即可切换，改完立刻生效。</p>
+            </header>
+            <div class="seal-grid" id="sealGrid"></div>
+            <p class="settings-status" id="sealStatus">印章图片只存本机。</p>
+            <div class="settings-actions">
+              <input type="file" id="sealFile" accept="image/png,image/jpeg,image/webp" hidden />
+              <button class="ghost-btn" id="sealUpload" type="button">上传新印章</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>印章</h3>
+              <p>单据签字处自动盖章。不同公司或部门各存一枚，点「设为当前」即可切换，改完立刻生效。</p>
+            </header>
+            <div class="seal-grid" id="sealGrid"></div>
+            <p class="settings-status" id="sealStatus">印章图片只存本机。</p>
+            <div class="settings-actions">
+              <input type="file" id="sealFile" accept="image/png,image/jpeg,image/webp" hidden />
+              <button class="ghost-btn" id="sealUpload" type="button">上传新印章</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
               <h3>导出目录</h3>
               <p>报价单与 PI 的 PDF / Excel 直接存到这里，不再每次弹窗确认；换目录点「更改目录」。</p>
             </header>
@@ -1245,7 +1356,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.10.0</span>
+          <span id="settingsVersion">言界 1.11.0</span>
         </div>
       </div>
     </div>
@@ -1258,6 +1369,8 @@
             <p>模板只换外观，已填的客户、产品、金额都不会动。</p>
           </div>
           <div class="tpl-head-actions">
+            <button class="quote-tertiary-btn tpl-add-inline" id="tplImportPack" type="button">导入模板包</button>
+            <button class="quote-tertiary-btn tpl-add-inline" id="tplExportPack" type="button">导出模板包</button>
             <button class="quote-tertiary-btn tpl-add-inline" id="tplAddInline" type="button">＋ 添加模板</button>
             <button class="tpl-close" id="tplClose" type="button" aria-label="关闭">×</button>
           </div>
@@ -1304,9 +1417,16 @@
          放在前面会让 #tplModal / #tplClose / #tplAddModal 等全部取到 null。 -->
     <script src="./quote-i18n.js"></script>
     <script src="./templates.js"></script>
+    <script src="./paper-css.js"></script>
     <script src="./quote.js"></script>
     <script src="./pi.js"></script>
     <script src="./chat.js"></script>
+    <script src="./seal-builtin.js"></script>
+    <script src="./logos.js"></script>
+    <script src="./seals.js"></script>
+    <script src="./seal-builtin.js"></script>
+    <script src="./seals.js"></script>
+    <script src="./docs.js"></script>
     <script src="./app.js"></script>
 </body>
 </html>
