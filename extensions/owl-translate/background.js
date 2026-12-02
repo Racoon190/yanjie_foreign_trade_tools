@@ -20,9 +20,41 @@ const CACHE_PREFIX = 'owl:c:';
 const CACHE_LIMIT = 900;
 const mem = new Map();
 
+let remoteCache = { at: 0, data: null };
+
+/* 言界设置页写的配置挂在本地桥接上，这里定时拉一次覆盖本地，避免再开弹窗 */
+async function remoteSettings(baseUrl) {
+  if (Date.now() - remoteCache.at < 8000) return remoteCache.data;
+  try {
+    const res = await fetch((baseUrl || DEFAULTS.bridgeUrl).replace(/\/+$/, '') + '/v1/owl/settings');
+    if (!res.ok) throw new Error('remote_' + res.status);
+    const body = await res.json();
+    const data = (body && body.settings) || null;
+    remoteCache = { at: Date.now(), data };
+    if (data && data.clearAt) {
+      const stored = await chrome.storage.local.get('owl:clearAt');
+      if ((stored['owl:clearAt'] || 0) < data.clearAt) {
+        await cacheClear();
+        await chrome.storage.local.set({ 'owl:clearAt': data.clearAt });
+      }
+    }
+    return data;
+  } catch {
+    remoteCache = { at: Date.now(), data: null };
+    return null;
+  }
+}
+
 async function getSettings() {
   const got = await chrome.storage.local.get('owl:settings');
-  return Object.assign({}, DEFAULTS, got['owl:settings'] || {});
+  const local = Object.assign({}, DEFAULTS, got['owl:settings'] || {});
+  const remote = await remoteSettings(local.bridgeUrl);
+  if (!remote) return local;
+  const merged = Object.assign({}, local);
+  for (const key of ['enabled', 'autoIncoming', 'incomingTarget', 'outgoingTarget', 'engine', 'showOriginal', 'showLocalTime', 'outgoingAuto']) {
+    if (remote[key] !== undefined && remote[key] !== null) merged[key] = remote[key];
+  }
+  return merged;
 }
 
 async function setSettings(patch) {

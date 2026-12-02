@@ -662,6 +662,19 @@
     observe();
     // 给外部（言界冒烟测试 / 排查）一个可见标记：内容脚本已注入
     document.documentElement.dataset.owl = 'ready';
+    // owl:resync：言界设置页改完，这里 15 秒内自动套用
+    setInterval(async () => {
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'owl:getSettings' });
+        if (res && res.ok) {
+          settings = normalizeSettings(res.settings);
+          applySettings();
+        }
+      } catch (error) {
+        /* 后台忙时跳过 */
+      }
+    }, 15000);
+
     // WhatsApp 是长驻 SPA，定时兜底扫一遍新消息
     setInterval(() => {
       if (!settings.enabled) return;

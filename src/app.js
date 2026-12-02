@@ -157,6 +157,16 @@ const elements = {
   mcpAdd: document.getElementById('mcpAdd'),
   mcpExport: document.getElementById('mcpExport'),
   mcpSave: document.getElementById('mcpSave'),
+  owlEnabled: document.getElementById('owlEnabled'),
+  owlAutoIncoming: document.getElementById('owlAutoIncoming'),
+  owlShowOriginal: document.getElementById('owlShowOriginal'),
+  owlShowLocalTime: document.getElementById('owlShowLocalTime'),
+  owlIncomingTarget: document.getElementById('owlIncomingTarget'),
+  owlOutgoingTarget: document.getElementById('owlOutgoingTarget'),
+  owlEngine: document.getElementById('owlEngine'),
+  owlStatus: document.getElementById('owlStatus'),
+  owlClearCache: document.getElementById('owlClearCache'),
+  owlSaveSettings: document.getElementById('owlSaveSettings'),
   settingsAccioGateway: document.getElementById('settingsAccioGateway'),
   settingsAccioToken: document.getElementById('settingsAccioToken'),
   settingsAccioStatus: document.getElementById('settingsAccioStatus'),
@@ -1038,6 +1048,7 @@ async function openSettings() {
   renderMcpList();
   renderExtensions();
   renderAccioChannel();
+  renderOwlSettings();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
     const config = (await window.deepseekApi?.getConfig?.()) || {};
@@ -1184,7 +1195,9 @@ async function renderExtensions() {
               <strong>${escapeAttribute(item.name)}</strong>
               <span>v${escapeAttribute(item.version)} · ${escapeAttribute(item.id)}</span>
             </div>
-            <button class="ghost-btn extension-open" type="button" data-extension-open="${escapeAttribute(item.id)}">打开</button>
+            ${/猫头鹰/.test(item.name)
+              ? '<button class="ghost-btn extension-config" type="button" data-owl-config="1">在设置中配置</button>'
+              : `<button class="ghost-btn extension-open" type="button" data-extension-open="${escapeAttribute(item.id)}">打开</button>`}
           </div>`
         )
         .join('');
@@ -1499,6 +1512,64 @@ function saveTplFromForm() {
 
 window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind) };
 
+
+/* ---------------- 猫头鹰实时翻译设置 ---------------- */
+
+const OWL_LANGS = [
+  ['zh-CN', '中文（简体）'], ['zh-TW', '中文（繁體）'], ['en', 'English'], ['es', 'Español'],
+  ['fr', 'Français'], ['ru', 'Русский'], ['ar', 'العربية'], ['pt', 'Português'],
+  ['id', 'Bahasa Indonesia'], ['tr', 'Türkçe'], ['vi', 'Tiếng Việt'], ['ja', '日本語'],
+  ['ko', '한국어'], ['th', 'ไทย'], ['hi', 'हिन्दी'], ['fa', 'فارسی'],
+];
+
+async function renderOwlSettings() {
+  if (!elements.owlIncomingTarget) return;
+  const options = OWL_LANGS.map(([code, name]) => `<option value="${code}">${name}</option>`).join('');
+  if (elements.owlIncomingTarget.options.length < 2) elements.owlIncomingTarget.innerHTML = options;
+  if (elements.owlOutgoingTarget.options.length < 2) elements.owlOutgoingTarget.innerHTML = options;
+  try {
+    const res = await window.desktop?.owlSettingsGet?.();
+    const st = (res && res.settings) || {};
+    elements.owlEnabled.checked = st.enabled !== false;
+    elements.owlAutoIncoming.checked = st.autoIncoming !== false;
+    elements.owlShowOriginal.checked = st.showOriginal !== false;
+    elements.owlShowLocalTime.checked = st.showLocalTime !== false;
+    elements.owlIncomingTarget.value = st.incomingTarget || 'zh-CN';
+    elements.owlOutgoingTarget.value = st.outgoingTarget || 'en';
+    elements.owlEngine.value = st.engine || 'google';
+    setSettingsStatus(elements.owlStatus, '已从本机读取猫头鹰设置，改完点保存即可在 WhatsApp 页签生效。');
+  } catch (error) {
+    setSettingsStatus(elements.owlStatus, '读取设置失败：' + (error.message || error), 'error');
+  }
+}
+
+async function saveOwlSettings() {
+  const patch = {
+    enabled: elements.owlEnabled.checked,
+    autoIncoming: elements.owlAutoIncoming.checked,
+    showOriginal: elements.owlShowOriginal.checked,
+    showLocalTime: elements.owlShowLocalTime.checked,
+    incomingTarget: elements.owlIncomingTarget.value,
+    outgoingTarget: elements.owlOutgoingTarget.value,
+    engine: elements.owlEngine.value,
+  };
+  try {
+    await window.desktop.owlSettingsSet(patch);
+    setSettingsStatus(elements.owlStatus, '已保存。WhatsApp 页签里的猫头鹰会在 15 秒内自动套用。', 'ok');
+  } catch (error) {
+    setSettingsStatus(elements.owlStatus, '保存失败：' + (error.message || error), 'error');
+  }
+}
+
+async function clearOwlCache() {
+  try {
+    await window.desktop.owlSettingsSet({ clearAt: Date.now() });
+    setSettingsStatus(elements.owlStatus, '已通知插件清空翻译缓存。', 'ok');
+  } catch (error) {
+    setSettingsStatus(elements.owlStatus, '清空失败：' + (error.message || error), 'error');
+  }
+}
+
 function loadMcpServers() {
   const stored = readJson(MCP_SERVERS_KEY, null);
   state.mcpServers = Array.isArray(stored) ? stored : [];
@@ -1795,6 +1866,8 @@ function bindUi() {
   });
   elements.tplSave?.addEventListener('click', saveTplFromForm);
 
+  elements.owlSaveSettings?.addEventListener('click', saveOwlSettings);
+  elements.owlClearCache?.addEventListener('click', clearOwlCache);
   elements.settingsAccioSave?.addEventListener('click', saveAccioChannelSettings);
   elements.accioToolLoad?.addEventListener('click', loadAccioTools);
   elements.accioRun?.addEventListener('click', runAccioTool);

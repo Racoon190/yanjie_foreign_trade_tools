@@ -1693,6 +1693,9 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('owl:settings:get', () => ({ ok: true, settings: accioBridge.getOwlSettings() }));
+  ipcMain.handle('owl:settings:set', (_event, patch) => ({ ok: true, settings: accioBridge.setOwlSettings(patch || {}) }));
+
   ipcMain.handle('accio:status', () => accioBridge.status());
 
   ipcMain.handle('accio:configure', async (_event, patch) => {
@@ -2423,6 +2426,25 @@ async function runSmokeTest(win) {
     'utf8'
   );
 
+  // 猫头鹰设置：在言界设置页里改，扩展从桥接读到（不再单独弹窗）
+  await runCheck(
+    'owl-settings-sync',
+    `(async function () {
+      const saved = await window.desktop.owlSettingsSet({ outgoingTarget: 'en', showLocalTime: false, engine: 'google' });
+      const got = await window.desktop.owlSettingsGet();
+      const status = await window.desktop.accioStatus();
+      const res = await fetch('http://127.0.0.1:' + status.port + '/v1/owl/settings');
+      const body = await res.json();
+      const ok = Boolean(
+        saved && saved.ok &&
+        got && got.settings && got.settings.outgoingTarget === 'en' && got.settings.showLocalTime === false &&
+        body && body.ok && body.settings && body.settings.outgoingTarget === 'en' && body.settings.showLocalTime === false
+      );
+      await window.desktop.owlSettingsSet({ showLocalTime: true });
+      return { ok: ok, saved: saved && saved.settings, bridge: body && body.settings, port: status.port };
+    })()`
+  );
+
   // 模板：切换只换外观，数据与合计不能变；投喂文件要能解析出单据字段
   const tplScript = `(async function () {
     const api = window.__YJ_TEST__;
@@ -2854,6 +2876,7 @@ app.whenReady().then(async () => {
 
   // 本地通道：只绑 127.0.0.1，给页签里的扩展用；失败不影响主流程
   try {
+    accioBridge.setOwlFile(path.join(app.getPath('userData'), 'owl-settings.json'));
     const bridge = await accioBridge.start({});
     console.log('[accio-bridge] ' + JSON.stringify(bridge));
   } catch (error) {

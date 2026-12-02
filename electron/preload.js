@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('desktop', {
   openExtensionsDir: () => ipcRenderer.invoke('app:open-extensions-dir'),
   probeWebview: (host) => ipcRenderer.invoke('webview:probe', host),
   parseTemplateFile: (filePath) => ipcRenderer.invoke('template:parse', filePath),
+  owlSettingsGet: () => ipcRenderer.invoke('owl:settings:get'),
+  owlSettingsSet: (patch) => ipcRenderer.invoke('owl:settings:set', patch),
   accioStatus: () => ipcRenderer.invoke('accio:status'),
   accioConfigure: (patch) => ipcRenderer.invoke('accio:configure', patch),
   onExtensionsChanged: (callback) => subscribe('extensions:changed', callback),

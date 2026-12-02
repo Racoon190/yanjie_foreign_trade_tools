@@ -1303,6 +1303,44 @@
             </div>
           </section>
 
+
+          <section class="settings-section" id="owlSettingsSection">
+            <header>
+              <h3>猫头鹰实时翻译</h3>
+              <p>
+                WhatsApp 页签里的翻译插件在这里配置，改完即生效，不再单独弹窗。
+                翻译走 Google（免费），桥接只负责工具通道。
+              </p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field">
+                <span>收到消息译成</span>
+                <select id="owlIncomingTarget"><option value="zh-CN">中文（简体）</option></select>
+              </label>
+              <label class="quote-field">
+                <span>我要发出译成</span>
+                <select id="owlOutgoingTarget"><option value="en">English</option></select>
+              </label>
+              <label class="quote-field">
+                <span>翻译引擎</span>
+                <select id="owlEngine">
+                  <option value="google">Google 翻译（免费）</option>
+                  <option value="accio">本地桥接（言界）</option>
+                </select>
+              </label>
+            </div>
+            <div class="owl-switch-row">
+              <label><input type="checkbox" id="owlEnabled" /> 启用插件</label>
+              <label><input type="checkbox" id="owlAutoIncoming" /> 来消息自动翻译</label>
+              <label><input type="checkbox" id="owlShowOriginal" /> 保留原文可折叠</label>
+              <label><input type="checkbox" id="owlShowLocalTime" /> 显示客户当地时间</label>
+            </div>
+            <p class="settings-status" id="owlStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="owlClearCache" type="button">清空翻译缓存</button>
+              <button class="primary-btn" id="owlSaveSettings" type="button">保存猫头鹰设置</button>
+            </div>
+          </section>
           <section class="settings-section">
             <header>
               <h3>浏览器扩展</h3>
