@@ -30,3 +30,8 @@ deepseek-config.json
 # 冒烟测试产物与本地安装锁文件
 smoke/
 package-lock.json
+
+# 第三方扩展本体不进仓库（体积大且属厂商版权），只保留说明
+extensions/*
+!extensions/README.md
+_ext/

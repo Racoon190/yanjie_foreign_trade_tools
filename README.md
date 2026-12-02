@@ -2,7 +2,7 @@
 
 把 [Google 翻译](https://translate.google.com/)、[DeepSeek](https://platform.deepseek.com/)、[Wise 实时汇率换算](https://wise.com/zh-cn/currency-converter/) 和 [World Clock 世界时间](https://world-clock.app/zh/) 装进一个桌面工作台，并内置可导出中英双语报价单的报价计算器。
 
-> 源码版本 **v1.7.0**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
+> 源码版本 **v1.8.0**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
 
 ## 下载
 
@@ -69,7 +69,7 @@ cd157331218de74fe5dafa28d61d4304626cd75d949dd03c59d815ec1a6faa67
   - 「复制摘要」一键复制纯文本报价要点，方便发 WhatsApp / 邮件。
   - 「报价库」本地保存最多 30 份报价版本，可载入或删除。
   - 报价草稿自动保存。
-- 六个工作台保持独立状态，切换时不刷新；DeepSeek 网页版与 LinkedIn 按需加载，不占带宽。
+- 七个工作台保持独立状态，切换时不刷新；DeepSeek 网页版、LinkedIn 与 WhatsApp 按需加载，不占带宽。
 - **侧边栏拖拽排序**：按住的导航项可直接上下拖动，顺序保存在本机，Ctrl + 1 … 6 跟随新顺序。
 - **设置（Ctrl + ,）**：DeepSeek API Key、MCP 服务清单（含端点连通性检测与 JSON 导出）、报价方信息（中英文名、联系人、电话、邮箱、中英文地址）集中在一处；报价方信息保存后立即应用到报价单。
 - 持久化 Cookie / 登录状态 / 缩放比例；下载文件自动保存到系统「下载」文件夹。
