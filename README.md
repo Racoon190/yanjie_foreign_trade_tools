@@ -5,12 +5,12 @@
 > 源码版本 **v1.9.1**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
 ## 下载
 
-前往 [**Releases · v1.9.0**](https://github.com/Racoon190/yanjie_foreign_trade_tools/releases/tag/v1.9.0)，两个包任选：
+前往 [**Releases · v1.9.1**](https://github.com/Racoon190/yanjie_foreign_trade_tools/releases/tag/v1.9.1)，两个包任选：
 
 | 文件 | 体积 | SHA256 |
 | --- | --- | --- |
-| `YanJie-Desk-1.9.0-setup.exe` | 128.8 MB | 见 Release 页面 `SHA256SUMS.txt` |
-| `YanJie-Desk-1.9.0-portable.exe` | 112.7 MB | 同上 |
+| `YanJie-Desk-1.9.1-setup.exe` | 128.9 MB | `6eab8a4cdec056548b8a140fb754f0345bf593220c221d8524a4f4191bf785c5` |
+| `YanJie-Desk-1.9.1-portable.exe` | 112.7 MB | `d0faeed056e5430c08e52295a71eae04fba799d7d90632cdad71aa50690713c1` |
 
 - **安装包**：可选安装目录，自动创建桌面与开始菜单快捷方式，卸载时保留用户数据。
 - **便携版**：免安装，双击即用；数据同样落在 `%APPDATA%\YanJieDesk`。
