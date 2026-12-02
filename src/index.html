@@ -101,34 +101,6 @@
             <span class="nav-active-dot" aria-hidden="true"></span>
           </button>
 
-          <button class="nav-item" type="button" data-tab="social">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="currentColor" opacity="0.12" />
-                <path d="M13.1 20.2v-6.4h2.1l.35-2.5H13.1V9.7c0-.72.2-1.2 1.25-1.2h1.3V6.3c-.22-.03-.98-.1-1.86-.1-1.85 0-3.12 1.13-3.12 3.2v1.9H8.7v2.5h1.97v6.4z" fill="currentColor" />
-              </svg>
-            </span>
-            <span class="nav-text">
-              <span class="nav-title">社媒</span>
-              <span class="nav-sub">Facebook · LinkedIn</span>
-            </span>
-            <span class="nav-active-dot" aria-hidden="true"></span>
-          </button>
-
-          <button class="nav-item" type="button" data-tab="whatsapp">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="currentColor" opacity="0.12" />
-                <path d="M8.1 18.4l.5-2.4a6.3 6.3 0 113.1 1.1c-.9 0-1.7-.2-2.4-.6l-1.2.6z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M10.6 9.5c-.3 0-.6.2-.7.5-.2.5 0 1.2.4 1.8.4.7 1.1 1.4 1.9 1.8.6.3 1.3.5 1.7.3.3-.2.5-.6.4-.9l-.2-.4-1-.5-.5.5c-.4-.2-.8-.5-1.1-.9-.3-.3-.5-.7-.6-1l.5-.5-.4-.9z" fill="currentColor" />
-              </svg>
-            </span>
-            <span class="nav-text">
-              <span class="nav-title">WhatsApp</span>
-              <span class="nav-sub">客户会话 · 内嵌登录</span>
-            </span>
-            <span class="nav-active-dot" aria-hidden="true"></span>
-          </button>
         </nav>
 
         <div class="sidebar-spacer"></div>
@@ -323,119 +295,6 @@
                     </div>
                     <p class="state-kicker">CONNECTION INTERRUPTED</p>
                     <h2>世界时间暂时无法打开</h2>
-                    <p class="state-note error-detail">请检查网络连接后重试。</p>
-                    <div class="error-actions">
-                      <button class="primary-btn retry-button" type="button">重新连接</button>
-                      <button class="ghost-btn external-fallback" type="button">在浏览器中打开</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="view" data-view="whatsapp">
-                <webview
-                  id="webview-whatsapp"
-                  class="webview"
-                  partition="persist:yanjie"
-                  allowpopups
-                  webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
-                ></webview>
-                <div class="view-state" data-state="loading" data-view-state="whatsapp">
-                  <div class="loading-panel">
-                    <div class="loading-orb">
-                      <span class="orbit orbit-one"></span>
-                      <span class="orbit orbit-two"></span>
-                      <img src="../assets/icon-512.png" alt="" />
-                    </div>
-                    <p class="state-kicker">正在连接 WhatsApp</p>
-                    <h2>打开 WhatsApp 工作台</h2>
-                    <p class="state-note">首次使用扫一次二维码，之后会话与登录态都保留在本机</p>
-                    <div class="loading-dots"><i></i><i></i><i></i></div>
-                  </div>
-                  <div class="error-panel">
-                    <div class="error-icon">
-                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-                    </div>
-                    <p class="state-kicker">CONNECTION INTERRUPTED</p>
-                    <h2>WhatsApp 暂时无法打开</h2>
-                    <p class="state-note error-detail">请检查网络连接后重试。</p>
-                    <div class="error-actions">
-                      <button class="primary-btn retry-button" type="button">重新连接</button>
-                      <button class="ghost-btn external-fallback" type="button">在浏览器中打开</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="view" data-view="social">
-                <div class="social-tabs" role="tablist" aria-label="社媒平台">
-                  <button class="social-tab is-active" type="button" role="tab" data-social-tab="facebook" aria-selected="true">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="currentColor" opacity="0.12" /><path d="M13.1 20.2v-6.4h2.1l.35-2.5H13.1V9.7c0-.72.2-1.2 1.25-1.2h1.3V6.3c-.22-.03-.98-.1-1.86-.1-1.85 0-3.12 1.13-3.12 3.2v1.9H8.7v2.5h1.97v6.4z" fill="currentColor" /></svg>
-                    Facebook
-                  </button>
-                  <button class="social-tab" type="button" role="tab" data-social-tab="linkedin" aria-selected="false">
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="currentColor" opacity="0.12" /><path d="M8 10.2v6.1M8 7.6v.1M11.9 16.3v-3.4c0-1.1.7-1.9 1.8-1.9s1.8.8 1.8 1.9v3.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
-                    LinkedIn
-                  </button>
-                  <span class="social-tab-note">登录一次，会话与其它工作台共用</span>
-                </div>
-                <webview
-                  id="webview-social"
-                  class="webview is-social-active"
-                  partition="persist:yanjie"
-                  allowpopups
-                  webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
-                ></webview>
-                <webview
-                  id="webview-linkedin"
-                  class="webview"
-                  partition="persist:yanjie"
-                  allowpopups
-                  webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
-                ></webview>
-                <div class="view-state" data-state="loading" data-view-state="social">
-                  <div class="loading-panel">
-                    <div class="loading-orb">
-                      <span class="orbit orbit-one"></span>
-                      <span class="orbit orbit-two"></span>
-                      <img src="../assets/icon-512.png" alt="" />
-                    </div>
-                    <p class="state-kicker">正在连接 Facebook</p>
-                    <h2>打开社媒工作台</h2>
-                    <p class="state-note">登录一次即可保持会话，主页、消息、广告后台通用</p>
-                    <div class="loading-dots"><i></i><i></i><i></i></div>
-                  </div>
-                  <div class="error-panel">
-                    <div class="error-icon">
-                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-                    </div>
-                    <p class="state-kicker">CONNECTION INTERRUPTED</p>
-                    <h2 class="social-error-title">Facebook 暂时无法打开</h2>
-                    <p class="state-note error-detail">请检查网络连接后重试。</p>
-                    <div class="error-actions">
-                      <button class="primary-btn retry-button" type="button">重新连接</button>
-                      <button class="ghost-btn external-fallback" type="button">在浏览器中打开</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="view-state" data-state="loading" data-view-state="linkedin">
-                  <div class="loading-panel">
-                    <div class="loading-orb">
-                      <span class="orbit orbit-one"></span>
-                      <span class="orbit orbit-two"></span>
-                      <img src="../assets/icon-512.png" alt="" />
-                    </div>
-                    <p class="state-kicker">正在连接 LinkedIn</p>
-                    <h2>打开领英工作台</h2>
-                    <p class="state-note">首次载入会稍慢，之后保持登录状态</p>
-                    <div class="loading-dots"><i></i><i></i><i></i></div>
-                  </div>
-                  <div class="error-panel">
-                    <div class="error-icon">
-                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
-                    </div>
-                    <p class="state-kicker">CONNECTION INTERRUPTED</p>
-                    <h2>LinkedIn 暂时无法打开</h2>
                     <p class="state-note error-detail">请检查网络连接后重试。</p>
                     <div class="error-actions">
                       <button class="primary-btn retry-button" type="button">重新连接</button>
@@ -1106,7 +965,7 @@
             <span id="loadStatus">已连接</span>
           </div>
           <div class="status-right">
-            <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
+            <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
             <span id="appVersion">v1.10.0</span>
           </div>
@@ -1128,7 +987,7 @@
         <h2 id="helpTitle">键盘快捷键</h2>
         <p class="modal-intro">像使用浏览器一样使用言界。快捷键在网页内同样有效。</p>
          <div class="shortcut-list">
-           <div class="shortcut-row"><span>切换七个工作台（顺序可拖拽调整）</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd><em>·</em><kbd>6</kbd><em>·</em><kbd>7</kbd></span></div>
+           <div class="shortcut-row"><span>切换五个工作台（顺序可拖拽调整）</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd></span></div>
            <div class="shortcut-row"><span>打开设置（API Key / MCP / 报价方）</span><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
            <div class="shortcut-row"><span>重新加载当前页面</span><span class="keys"><kbd>Ctrl</kbd><kbd>R</kbd></span></div>
           <div class="shortcut-row"><span>后退 / 前进</span><span class="keys"><kbd>Alt</kbd><kbd>←</kbd><em>/</em><kbd>→</kbd></span></div>
@@ -1304,57 +1163,6 @@
           </section>
 
 
-          <section class="settings-section" id="owlSettingsSection">
-            <header>
-              <h3>猫头鹰实时翻译</h3>
-              <p>
-                WhatsApp 页签里的翻译插件在这里配置，改完即生效，不再单独弹窗。
-                翻译走 Google（免费），桥接只负责工具通道。
-              </p>
-            </header>
-            <div class="settings-grid">
-              <label class="quote-field">
-                <span>收到消息译成</span>
-                <select id="owlIncomingTarget"><option value="zh-CN">中文（简体）</option></select>
-              </label>
-              <label class="quote-field">
-                <span>我要发出译成</span>
-                <select id="owlOutgoingTarget"><option value="en">English</option></select>
-              </label>
-              <label class="quote-field">
-                <span>翻译引擎</span>
-                <select id="owlEngine">
-                  <option value="google">Google 翻译（免费）</option>
-                  <option value="accio">本地桥接（言界）</option>
-                </select>
-              </label>
-            </div>
-            <div class="owl-switch-row">
-              <label><input type="checkbox" id="owlEnabled" /> 启用插件</label>
-              <label><input type="checkbox" id="owlAutoIncoming" /> 来消息自动翻译</label>
-              <label><input type="checkbox" id="owlShowOriginal" /> 保留原文可折叠</label>
-              <label><input type="checkbox" id="owlShowLocalTime" /> 显示客户当地时间</label>
-            </div>
-            <p class="settings-status" id="owlStatus"></p>
-            <div class="settings-actions">
-              <button class="ghost-btn" id="owlClearCache" type="button">清空翻译缓存</button>
-              <button class="primary-btn" id="owlSaveSettings" type="button">保存猫头鹰设置</button>
-            </div>
-          </section>
-          <section class="settings-section">
-            <header>
-              <h3>浏览器扩展</h3>
-              <p>装进内置浏览器（Facebook / LinkedIn / WhatsApp）的 Chrome 扩展，挂在与页面共用的 <code>persist:yanjie</code> 会话上；重启应用后生效。</p>
-            </header>
-            <div class="extension-list" id="extensionList"></div>
-            <p class="settings-status" id="extensionStatus"></p>
-            <div class="settings-actions">
-              <button class="ghost-btn" id="extensionRefresh" type="button">重新读取</button>
-              <button class="ghost-btn" id="extensionOpenDir" type="button">打开扩展目录</button>
-              <button class="ghost-btn" id="extensionProbe" type="button">检测页面注入</button>
-            </div>
-          </section>
-
           <section class="settings-section">
             <header>
               <h3>报价方信息</h3>
@@ -1415,6 +1223,24 @@
               <button class="primary-btn" id="settingsSaveSeller" type="button">保存并应用到报价单</button>
             </div>
           </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>导出目录</h3>
+              <p>报价单与 PI 的 PDF / Excel 直接存到这里，不再每次弹窗确认；换目录点「更改目录」。</p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field quote-span-2">
+                <span>当前目录</span>
+                <input id="settingsExportDir" type="text" readonly />
+              </label>
+            </div>
+            <p class="settings-status" id="settingsExportStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="settingsExportOpen" type="button">打开目录</button>
+              <button class="primary-btn" id="settingsExportChoose" type="button">更改目录</button>
+            </div>
+          </section>
         </div>
 
         <div class="modal-foot">
@@ -1424,13 +1250,6 @@
       </div>
     </div>
 
-    <script src="./quote-i18n.js"></script>
-    <script src="./templates.js"></script>
-    <script src="./quote.js"></script>
-    <script src="./pi.js"></script>
-    <script src="./chat.js"></script>
-    <script src="./app.js"></script>
-  
     <div class="modal-backdrop" id="tplModal" hidden>
       <div class="modal tpl-modal" role="dialog" aria-modal="true">
         <header class="tpl-head">
@@ -1438,7 +1257,10 @@
             <h3 id="tplModalTitle">更换单据模板</h3>
             <p>模板只换外观，已填的客户、产品、金额都不会动。</p>
           </div>
-          <button class="tpl-close" id="tplClose" type="button" aria-label="关闭">×</button>
+          <div class="tpl-head-actions">
+            <button class="quote-tertiary-btn tpl-add-inline" id="tplAddInline" type="button">＋ 添加模板</button>
+            <button class="tpl-close" id="tplClose" type="button" aria-label="关闭">×</button>
+          </div>
         </header>
         <div class="tpl-grid" id="tplGrid"></div>
       </div>
@@ -1477,6 +1299,15 @@
         </div>
       </div>
     </div>
+
+    <!-- 脚本必须放在所有弹窗之后：app.js 在解析期就 getElementById 缓存节点，
+         放在前面会让 #tplModal / #tplClose / #tplAddModal 等全部取到 null。 -->
+    <script src="./quote-i18n.js"></script>
+    <script src="./templates.js"></script>
+    <script src="./quote.js"></script>
+    <script src="./pi.js"></script>
+    <script src="./chat.js"></script>
+    <script src="./app.js"></script>
 </body>
 </html>
 

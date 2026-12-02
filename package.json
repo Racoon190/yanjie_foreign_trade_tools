@@ -1,7 +1,7 @@
 {
   "name": "yanjie-desktop",
-  "version": "1.10.0",
-  "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间、报价单、社媒与 WhatsApp 的一体化桌面工作台",
+  "version": "1.10.1",
+  "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间与报价单/PI 的一体化本地工具",
   "main": "electron/main.js",
   "author": "YanJie",
   "license": "MIT",
@@ -54,16 +54,6 @@
       "artifactName": "YanJie-Desk-${version}-portable.exe",
       "requestExecutionLevel": "user"
     },
-    "extraResources": [
-      {
-        "from": "extensions",
-        "to": "extensions",
-        "filter": [
-          "**/*",
-          "!README.md"
-        ]
-      }
-    ],
     "nsis": {
       "oneClick": false,
       "perMachine": false,

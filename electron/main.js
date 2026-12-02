@@ -15,7 +15,7 @@ const {
   webContents,
 } = require('electron');
 const path = require('node:path');
-const { loadExtensions, extensionRoots } = require('./extensions');
+
 const accioBridge = require('./accio-bridge');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
@@ -42,41 +42,7 @@ const ALLOWED_WEBVIEW_HOSTS = new Set([
   'wise.com',
   'world-clock.app',
   'chat.deepseek.com',
-  'facebook.com',
-  'messenger.com',
-  'linkedin.com',
-  'licdn.com',
-  'whatsapp.com',
-  'whatsapp.net',
 ]);
-
-// 这几个站点的登录页会主动发起通行密钥（WebAuthn）请求，必须在页面里挡掉，
-// 否则未签名的构建会弹出 Windows 安全中心的「请将安全密钥插入 USB 端口」。
-const PASSKEY_HOST_RE = /(^|\.)(facebook\.com|messenger\.com|meta\.com|instagram\.com)$/i;
-const PASSKEY_GUARD_SCRIPT = `(() => {
-  try {
-    const creds = navigator.credentials;
-    if (!creds) return 'no-credentials';
-    if (creds.__yanjieGuarded) return 'already';
-    const reject = () => Promise.reject(
-      new DOMException('Passkeys are disabled inside YanJie Desk', 'NotAllowedError')
-    );
-    try { Object.defineProperty(creds, 'get', { value: reject, configurable: true, writable: true }); }
-    catch { creds.get = reject; }
-    try { Object.defineProperty(creds, 'create', { value: reject, configurable: true, writable: true }); }
-    catch { creds.create = reject; }
-    try {
-      if (window.PublicKeyCredential) {
-        PublicKeyCredential.isConditionalMediationAvailable = () => Promise.resolve(false);
-        PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
-      }
-    } catch {}
-    Object.defineProperty(creds, '__yanjieGuarded', { value: true, configurable: true });
-    return 'guarded';
-  } catch (error) {
-    return 'error:' + (error && error.message);
-  }
-})();`;
 
 function hostMatchesAllowed(hostname) {
   const host = String(hostname || '').toLowerCase();
@@ -133,7 +99,6 @@ const USER_AGENT =
   `(KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
 
 let mainWindow = null;
-let extensionState = { loaded: [], failed: [], skipped: [], roots: [] };
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -235,48 +200,6 @@ function setGuestSecurity(contents) {
   contents.on('will-redirect', (event, url) => {
     if (!isHttpUrl(url)) event.preventDefault();
   });
-
-  /*
-   * Facebook / Meta / Instagram login pages proactively ask for a passkey via
-   * WebAuthn (including silent "conditional mediation" autofill right after the
-   * page loads). Windows only trusts signed applications for that request, so an
-   * unsigned build pops the system dialog
-   * 「Windows 安全中心 · 确保这是你本人 · 请将安全密钥插入 USB 端口」.
-   *
-   * Guard rules:
-   *   1. patch every frame in the subtree, not just the main frame — Meta calls
-   *      WebAuthn from an accounts.meta.com iframe;
-   *   2. kill conditional mediation as well, otherwise the page can start a
-   *      passkey request before the user clicks anything;
-   *   3. re-apply on load, frame load, in-page navigation and load stop, because
-   *      each of those can bring a fresh JS context.
-   * The page then falls back to its normal password flow.
-   */
-  const applyPasskeyGuard = () => {
-    if (!PASSKEY_HOST_RE.test(safeHostname(contents.getURL()))) return;
-    let frames = [];
-    try {
-      frames = contents.mainFrame?.framesInSubtree || [];
-    } catch {
-      frames = [];
-    }
-    if (!frames.length) {
-      if (!contents.isDestroyed?.()) contents.executeJavaScript(PASSKEY_GUARD_SCRIPT, true).catch(() => {});
-      return;
-    }
-    for (const frame of frames) {
-      try {
-        if (frame.isDestroyed?.()) continue;
-        frame.executeJavaScript(PASSKEY_GUARD_SCRIPT, true).catch(() => {});
-      } catch {
-        /* Frame detached between enumeration and execution. */
-      }
-    }
-  };
-
-  for (const eventName of ['dom-ready', 'did-frame-finish-load', 'did-navigate-in-page', 'did-stop-loading']) {
-    contents.on(eventName, applyPasskeyGuard);
-  }
 }
 
 function safeHostname(value) {
@@ -541,7 +464,41 @@ function uniqueFilePath(directory, filename) {
   return target;
 }
 
-let lastExportDirectory = null;
+/* 导出目录：默认固定一个文件夹，导单据不再每次弹窗确认。
+ * 目录写在 <userData>/export-settings.json，可在设置 →「导出目录」里改。 */
+let exportDirectory = null;
+
+function exportSettingsFile() {
+  return path.join(app.getPath('userData'), 'export-settings.json');
+}
+
+function defaultExportDirectory() {
+  return path.join(app.getPath('documents'), '言界单据');
+}
+
+function loadExportDirectory() {
+  if (exportDirectory) return exportDirectory;
+  try {
+    const raw = JSON.parse(fs.readFileSync(exportSettingsFile(), 'utf8'));
+    if (raw && typeof raw.dir === 'string' && raw.dir.trim()) exportDirectory = raw.dir;
+  } catch {
+    /* 没有配置文件就用默认目录 */
+  }
+  if (!exportDirectory) exportDirectory = defaultExportDirectory();
+  return exportDirectory;
+}
+
+function setExportDirectory(dir) {
+  const target = path.resolve(String(dir || ''));
+  fs.mkdirSync(target, { recursive: true });
+  exportDirectory = target;
+  try {
+    fs.writeFileSync(exportSettingsFile(), JSON.stringify({ dir: target }, null, 2), 'utf8');
+  } catch {
+    /* 记不住也不影响本次导出 */
+  }
+  return exportDirectory;
+}
 
 async function chooseQuoteExportDirectory(title) {
   const testDirectory = process.env.YANJIE_TEST_EXPORT_DIR;
@@ -551,15 +508,24 @@ async function chooseQuoteExportDirectory(title) {
     return directory;
   }
 
+  // 默认静默写固定目录；只有目录不可写时才退回系统选择框。
+  try {
+    const directory = loadExportDirectory();
+    fs.mkdirSync(directory, { recursive: true });
+    fs.accessSync(directory, fs.constants.W_OK);
+    return directory;
+  } catch (error) {
+    console.error('[export] default directory unusable:', error && error.message);
+  }
+
   const result = await dialog.showOpenDialog(mainWindow, {
     title,
-    defaultPath: lastExportDirectory || app.getPath('documents'),
+    defaultPath: loadExportDirectory() || app.getPath('documents'),
     properties: ['openDirectory', 'createDirectory'],
     buttonLabel: '保存到此文件夹',
   });
   if (result.canceled || !result.filePaths[0]) return null;
-  lastExportDirectory = result.filePaths[0];
-  return lastExportDirectory;
+  return setExportDirectory(result.filePaths[0]);
 }
 
 async function exportQuotePdf(event, payload) {
@@ -1605,77 +1571,6 @@ function registerIpc() {
     }
   });
 
-  // 扩展的弹窗/设置页必须用 chrome-extension:// 打开，否则拿不到扩展存储、也就无法登录。
-  ipcMain.handle('extensions:open-ui', async (_event, id) => {
-    const target = extensionState.loaded.find((item) => item.id === id) || extensionState.loaded[0];
-    if (!target) return { ok: false, message: '没有已加载的扩展' };
-    let manifest = {};
-    try {
-      manifest = JSON.parse(fs.readFileSync(path.join(target.directory, 'manifest.json'), 'utf8'));
-    } catch (error) {
-      return { ok: false, message: '读取 manifest 失败：' + error.message };
-    }
-    const rawPage =
-      (manifest.action && manifest.action.default_popup) ||
-      manifest.options_page ||
-      (manifest.options_ui && manifest.options_ui.page) ||
-      'index.html';
-    const page = String(rawPage).replace(/^\.?\//, '');
-    const url = 'chrome-extension://' + target.id + '/' + page;
-    const win = new BrowserWindow({
-      width: 520,
-      height: 700,
-      parent: mainWindow || undefined,
-      autoHideMenuBar: true,
-      title: target.name,
-      webPreferences: {
-        partition: 'persist:yanjie',
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
-    try {
-      await win.loadURL(url);
-      return { ok: true, url };
-    } catch (error) {
-      return { ok: false, message: error.message, url };
-    }
-  });
-
-  ipcMain.handle('webview:probe', async (_event, host) => {
-    const pattern = /whatsapp.com$/.test(String(host || '')) ? /web\.whatsapp\.com/ : null;
-    if (!pattern) return { ok: false, message: 'unsupported host' };
-    const target = webContents.getAllWebContents().find((wc) => pattern.test(wc.getURL()));
-    if (!target) return { ok: false, message: '页签未加载' };
-    try {
-      const value = await target.executeJavaScript(
-        `(function () {
-          var all = document.querySelectorAll('*');
-          var hosts = 0;
-          for (var i = 0; i < all.length; i += 1) { if (all[i].shadowRoot) hosts += 1; }
-          var scripts = Array.prototype.slice
-            .call(document.querySelectorAll('script[src^="chrome-extension://"]'))
-            .map(function (s) { return s.src; });
-          var marks = Array.prototype.slice
-            .call(document.querySelectorAll('[id*="okki"],[class*="okki"],[id*="xiaoman"],[class*="xiaoman"]'))
-            .slice(0, 5)
-            .map(function (el) { return el.id || el.className; });
-          return {
-            url: location.href,
-            shadowHosts: hosts,
-            owlBar: !!document.querySelector('.owl-bar'),
-            extScripts: scripts.slice(0, 5),
-            markers: marks,
-          };
-        })()`
-      );
-      return { ok: true, value };
-    } catch (error) {
-      return { ok: false, message: String(error && error.message) };
-    }
-  });
-
   ipcMain.handle('template:parse', async (_event, filePath) => {
     try {
       if (!filePath || !fs.existsSync(filePath)) return { ok: false, message: '文件不存在' };
@@ -1693,9 +1588,6 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('owl:settings:get', () => ({ ok: true, settings: accioBridge.getOwlSettings() }));
-  ipcMain.handle('owl:settings:set', (_event, patch) => ({ ok: true, settings: accioBridge.setOwlSettings(patch || {}) }));
-
   ipcMain.handle('accio:status', () => accioBridge.status());
 
   ipcMain.handle('accio:configure', async (_event, patch) => {
@@ -1704,26 +1596,6 @@ function registerIpc() {
       mainWindow.webContents.send('accio:changed', result);
     }
     return result;
-  });
-
-  ipcMain.handle('app:extensions', () => ({
-    loaded: extensionState.loaded,
-    failed: extensionState.failed,
-    skipped: extensionState.skipped,
-    roots: extensionRoots(),
-  }));
-
-  ipcMain.handle('app:open-extensions-dir', async () => {
-    const roots = extensionRoots();
-    const target = roots.find((root) => {
-      try {
-        return fs.statSync(root).isDirectory();
-      } catch {
-        return false;
-      }
-    }) || app.getPath('userData');
-    const error = await shell.openPath(target);
-    return { ok: !error, path: target, message: error || '' };
   });
 
   ipcMain.handle('translate:texts', (_event, texts, target) => translateTexts(texts, target || 'en'));
@@ -1760,6 +1632,42 @@ function registerIpc() {
 
   ipcMain.handle('quote:export-pdf', exportQuotePdf);
   ipcMain.handle('quote:export-excel', exportQuoteExcel);
+
+  ipcMain.handle('export:dir:get', () => {
+    const dir = loadExportDirectory();
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      /* 目录暂时不可写也不阻塞设置页展示 */
+    }
+    return { dir };
+  });
+
+  ipcMain.handle('export:dir:choose', async () => {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: '选择单据导出文件夹',
+      defaultPath: loadExportDirectory(),
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: '使用此文件夹',
+    });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true, dir: loadExportDirectory() };
+    try {
+      return { dir: setExportDirectory(result.filePaths[0]) };
+    } catch (error) {
+      return { dir: loadExportDirectory(), message: String((error && error.message) || error) };
+    }
+  });
+
+  ipcMain.handle('export:dir:open', async () => {
+    const dir = loadExportDirectory();
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      /* 交给 openPath 报错 */
+    }
+    const error = await shell.openPath(dir);
+    return { ok: !error, path: dir, message: error || '' };
+  });
 
   ipcMain.on('menu:webview', (event, params = {}) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
@@ -1956,7 +1864,7 @@ async function runSmokeTest(win) {
     `(function () {
       const api = window.__YJ_TEST__;
       const before = api.stats().navOrder;
-      const next = ['whatsapp', 'quote', 'social', 'chat', 'time', 'currency', 'translate'];
+      const next = ['quote', 'chat', 'time', 'currency', 'translate'];
       api.setNavOrder(next);
       const after = api.stats().navOrder;
       const dom = api.domNavOrder();
@@ -1971,113 +1879,10 @@ async function runSmokeTest(win) {
     'nav-reorder-restore',
     `(function () {
       const api = window.__YJ_TEST__;
-      api.setNavOrder(['translate', 'currency', 'time', 'chat', 'quote', 'social', 'whatsapp']);
+      api.setNavOrder(['translate', 'currency', 'time', 'chat', 'quote']);
       return { ok: api.stats().navOrder[0] === 'translate', order: api.stats().navOrder };
     })()`
   );
-
-  await runCheck(
-    'social-tab-switch',
-    `(function () {
-      const api = window.__YJ_TEST__;
-      api.activate('social');
-      api.setSocialTab('linkedin');
-      return { ok: api.stats().socialTab === 'linkedin', tab: api.stats().socialTab };
-    })()`
-  );
-  await delay(9000);
-  await runCheck(
-    'social-linkedin-loaded',
-    `(function () {
-      const api = window.__YJ_TEST__;
-      const guest = api.stats().guests.find(function (entry) { return entry.key === 'linkedin'; });
-      const active = document.querySelector('#webview-linkedin');
-      const visible = Boolean(active && active.classList.contains('is-social-active'));
-      return {
-        ok: Boolean(guest && guest.webContentsId && visible),
-        visible: visible,
-        guest: guest || null,
-      };
-    })()`
-  );
-
-  // WhatsApp 工作台：激活后应真正拉起 web.whatsapp.com。
-  await runCheck(
-    'whatsapp-tab',
-    `(function () {
-      const api = window.__YJ_TEST__;
-      api.activate('whatsapp');
-      return { ok: api.stats().active === 'whatsapp', active: api.stats().active };
-    })()`
-  );
-  await delay(9000);
-  await runCheck(
-    'whatsapp-loaded',
-    `(function () {
-      const guest = window.__YJ_TEST__.stats().guests.find(function (entry) { return entry.key === 'whatsapp'; });
-      const url = guest ? guest.url : '';
-      return { ok: Boolean(guest && guest.webContentsId && /web\.whatsapp\.com/.test(url)), url: url, guest: guest || null };
-    })()`
-  );
-
-  // 扩展必须真的挂到 webview 用的会话上，而不是只写进了配置。
-  try {
-    const extSession = session.fromPartition('persist:yanjie');
-    const list =
-      (extSession.extensions && extSession.extensions.getAllExtensions
-        ? extSession.extensions.getAllExtensions()
-        : extSession.getAllExtensions()) || [];
-    const names = list.map((item) => ({ name: item.name, version: item.version, id: item.id }));
-    assertions.push({
-      name: 'extensions-loaded',
-      ok: names.some((item) => item.name === '小满助手'),
-      value: names,
-    });
-    console.log('[smoke] check extensions-loaded: ' + JSON.stringify(names));
-  } catch (error) {
-    assertions.push({ name: 'extensions-loaded', ok: false, error: error.message });
-  }
-
-  // 通行密钥守卫自检：把同一段脚本注入 LinkedIn 页，确认 navigator.credentials
-  // 被覆盖且立即拒绝，从而不会走到 Windows 安全中心的系统弹窗。
-  let guardTarget = null;
-  try {
-    const lookup = await runCheck(
-      'passkey-guard-target',
-      `(function () {
-        const guest = window.__YJ_TEST__.stats().guests.find(function (entry) { return entry.key === 'linkedin'; });
-        return { ok: Boolean(guest && guest.webContentsId), id: guest ? guest.webContentsId : null };
-      })()`
-    );
-    if (lookup.ok) guardTarget = webContents.fromId(lookup.value.id);
-  } catch (error) {
-    console.error('[smoke] passkey guard lookup failed:', error.message);
-  }
-  if (guardTarget && !guardTarget.isDestroyed()) {
-    await guardTarget.executeJavaScript(PASSKEY_GUARD_SCRIPT, true);
-    const guardState = await guardTarget.executeJavaScript(
-      `(async () => {
-        const guarded = Boolean(navigator.credentials && navigator.credentials.__yanjieGuarded);
-        const mediation = await PublicKeyCredential.isConditionalMediationAvailable().catch(() => true);
-        let rejected = false;
-        try {
-          await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1, 2, 3]), timeout: 800 } });
-        } catch (error) {
-          rejected = error && error.name === 'NotAllowedError';
-        }
-        return { guarded: guarded, mediation: mediation, rejected: rejected };
-      })()`,
-      true
-    );
-    assertions.push({
-      name: 'passkey-guard',
-      ok: guardState.guarded === true && guardState.rejected === true && guardState.mediation === false,
-      value: guardState,
-    });
-    console.log('[smoke] check passkey-guard: ' + JSON.stringify(guardState));
-  } else {
-    assertions.push({ name: 'passkey-guard', ok: false, error: 'linkedin guest not available' });
-  }
 
   await runCheck(
     'settings-modal',
@@ -2377,23 +2182,6 @@ async function runSmokeTest(win) {
     console.error('[smoke] PI screenshot failed:', error.message);
   }
 
-  // 扩展弹窗必须真的能用 chrome-extension:// 打开（小满的登录入口在这里）。
-  await runCheck(
-    'extension-ui',
-    `(async function () {
-      const info = await window.desktop.getExtensions();
-      const target = (info.loaded || [])[0];
-      if (!target) return { ok: false, error: 'no extension loaded' };
-      const result = await window.desktop.openExtensionUi(target.id);
-      return {
-        ok: Boolean(result && result.ok && /^chrome-extension:\\/\\//.test(result.url || '')),
-        id: target.id,
-        url: result && result.url,
-        message: result && result.message,
-      };
-    })()`
-  );
-
   await runCheck(
     'quote-export-files',
     `(async function () {
@@ -2408,6 +2196,34 @@ async function runSmokeTest(win) {
       };
     })()`
   );
+
+  // 导出目录必须默认就绪：设置页读得到、目录真实存在，导出不再依赖弹窗。
+  await runCheck(
+    'export-default-dir',
+    `(async function () {
+      const info = await window.desktop.getExportDir();
+      const dir = (info && info.dir) || '';
+      window.__YJ_TEST__.openSettings();
+      await new Promise(function (r) { setTimeout(r, 500); });
+      const field = document.getElementById('settingsExportDir');
+      const shown = field ? field.value : '';
+      const rowVisible = Boolean(field && field.offsetParent !== null);
+      window.__YJ_TEST__.closeSettings();
+      return { ok: Boolean(dir) && rowVisible && shown === dir, dir: dir, shown: shown, rowVisible: rowVisible };
+    })()`
+  );
+  {
+    const record = assertions[assertions.length - 1];
+    const value = record.value || {};
+    let exists = false;
+    try {
+      exists = fs.statSync(value.dir).isDirectory();
+    } catch {
+      exists = false;
+    }
+    assertions.push({ name: 'export-dir-exists', ok: Boolean(exists), value: { dir: value.dir, exists } });
+    console.log('[smoke] check export-dir-exists: ' + JSON.stringify({ dir: value.dir, exists }));
+  }
 
   const sampleCsv = path.join(SMOKE_DIR, 'sample-pi.csv');
   fs.writeFileSync(
@@ -2427,24 +2243,6 @@ async function runSmokeTest(win) {
   );
 
   // 猫头鹰设置：在言界设置页里改，扩展从桥接读到（不再单独弹窗）
-  await runCheck(
-    'owl-settings-sync',
-    `(async function () {
-      const saved = await window.desktop.owlSettingsSet({ outgoingTarget: 'en', showLocalTime: false, engine: 'google' });
-      const got = await window.desktop.owlSettingsGet();
-      const status = await window.desktop.accioStatus();
-      const res = await fetch('http://127.0.0.1:' + status.port + '/v1/owl/settings');
-      const body = await res.json();
-      const ok = Boolean(
-        saved && saved.ok &&
-        got && got.settings && got.settings.outgoingTarget === 'en' && got.settings.showLocalTime === false &&
-        body && body.ok && body.settings && body.settings.outgoingTarget === 'en' && body.settings.showLocalTime === false
-      );
-      await window.desktop.owlSettingsSet({ showLocalTime: true });
-      return { ok: ok, saved: saved && saved.settings, bridge: body && body.settings, port: status.port };
-    })()`
-  );
-
   // 模板：切换只换外观，数据与合计不能变；投喂文件要能解析出单据字段
   const tplScript = `(async function () {
     const api = window.__YJ_TEST__;
@@ -2482,6 +2280,141 @@ async function runSmokeTest(win) {
     };
   })()`;
   await runCheck('doc-templates', tplScript);
+
+  // 模板弹窗必须能被真实鼠标点开、点关。element.click() 会绕过命中测试，
+  // 之前 ✕ 与「添加模板」点了没反应就是这样漏掉的，这里改用 sendInputEvent 打真实坐标。
+  try {
+    const tplClick = async (selector) => {
+      const rect = await win.webContents.executeJavaScript(
+        `(function () {
+          var el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return null;
+          var r = el.getBoundingClientRect();
+          if (!r.width || !r.height) return { missing: true };
+          var cx = Math.round(r.x + r.width / 2);
+          var cy = Math.round(r.y + r.height / 2);
+          var top = document.elementFromPoint(cx, cy);
+          return {
+            x: cx, y: cy,
+            hit: Boolean(top && (top === el || el.contains(top))),
+            top: top ? (top.id || String(top.className)) : '',
+          };
+        })()`
+      );
+      if (!rect || rect.missing || !rect.hit) return { ok: false, rect };
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+      await delay(550);
+      return { ok: true, rect };
+    };
+    const tplOpen = () =>
+      win.webContents.executeJavaScript(
+        `(function () {
+          var modal = document.getElementById('tplModal');
+          var add = document.getElementById('tplAddModal');
+          return {
+            open: modal ? !modal.hidden : null,
+            add: add ? !add.hidden : null,
+            cards: document.querySelectorAll('#tplGrid .tpl-card').length,
+          };
+        })()`
+      );
+
+    await win.webContents.executeJavaScript(
+      `(function () {
+        window.__YJ_TEST__.activate('quote');
+        var tab = document.querySelector('[data-quote-tab="pi"]');
+        if (tab) tab.click();
+      })()`
+    );
+    await delay(700);
+
+    const open1 = await tplClick('#piTplChange');
+    const s1 = await tplOpen();
+    const close1 = await tplClick('#tplClose');
+    const s2 = await tplOpen();
+    const open2 = await tplClick('#piTplAdd');
+    const s3 = await tplOpen();
+    const close2 = await tplClick('#tplAddClose');
+    const s4 = await tplOpen();
+
+    assertions.push({
+      name: 'tpl-realclick',
+      ok: Boolean(
+        open1.ok && s1.open && s1.cards >= 4 &&
+        close1.ok && s2.open === false &&
+        open2.ok && s3.add === true &&
+        close2.ok && s4.add === false
+      ),
+      value: { open1, s1, close1, s2, open2, s3, close2, s4 },
+    });
+    console.log('[smoke] check tpl-realclick: ' + JSON.stringify({ s1, s2, s3, s4 }));
+  } catch (error) {
+    assertions.push({ name: 'tpl-realclick', ok: false, error: String(error && error.message) });
+  }
+
+  // 添加模板的完整链路：投喂文件 → 出表单 → 保存并应用 → 存进模板库且立刻生效。
+  // 跑完把测试模板删掉，不给真实用户目录留垃圾。
+  await runCheck(
+    'tpl-add-save',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      const lib = window.YanJieTemplates;
+      if (!lib) return { ok: false, error: 'no template library' };
+      api.activate('quote');
+      await new Promise(function (r) { setTimeout(r, 400); });
+      const piTab = document.querySelector('[data-quote-tab="pi"]');
+      if (piTab) piTab.click();
+      await new Promise(function (r) { setTimeout(r, 400); });
+
+      const prevPi = lib.activeFor('pi');
+      const beforeTotal = lib.all().length;
+
+      document.getElementById('piTplAdd').click();
+      await new Promise(function (r) { setTimeout(r, 300); });
+      const addOpened = !document.getElementById('tplAddModal').hidden;
+
+      const input = document.getElementById('tplFile');
+      const file = new File(['PROFORMA INVOICE\\nBuyer: SMOKE BUYER\\nTotal: USD 1200'], 'smoke-pi.csv', { type: 'text/csv' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(function (r) { setTimeout(r, 900); });
+      const formOpened = !document.getElementById('tplForm').hidden;
+
+      document.getElementById('tplName').value = 'SMOKE TPL';
+      document.getElementById('tplAccent').value = '#1f6feb';
+      document.getElementById('tplTable').value = 'grid';
+      document.getElementById('tplSave').click();
+      await new Promise(function (r) { setTimeout(r, 700); });
+
+      const afterTotal = lib.all().length;
+      const created = lib.all().filter(function (t) { return t.name === 'SMOKE TPL'; })[0] || null;
+      const paper = document.getElementById('piPaper');
+      const applied = Boolean(created) && paper.getAttribute('data-tpl') === created.id;
+      const closed = document.getElementById('tplAddModal').hidden;
+
+      if (created) {
+        lib.removeTemplate(created.id);
+        lib.setActive('pi', prevPi === created.id ? 'classic' : prevPi);
+      }
+      const restored = lib.all().length === beforeTotal;
+
+      return {
+        ok: addOpened && formOpened && Boolean(created) && afterTotal === beforeTotal + 1 && applied && closed && restored,
+        addOpened: addOpened,
+        formOpened: formOpened,
+        created: Boolean(created),
+        beforeTotal: beforeTotal,
+        afterTotal: afterTotal,
+        applied: applied,
+        closed: closed,
+        restored: restored,
+      };
+    })()`
+  );
 
   // PI 业务逻辑：CIF 必须分列运费与保险，合计 = 货值 + 运费 + 保险；显示开关要能裁剪条款
   await runCheck(
@@ -2667,51 +2600,6 @@ async function runSmokeTest(win) {
     })()`
   );
 
-  // 猫头鹰插件必须随包加载，并且能在 WhatsApp 页签里注入
-  await runCheck(
-    'owl-extension',
-    `(async function () {
-      const info = await window.desktop.getExtensions();
-      const loaded = info.loaded || [];
-      const owl = loaded.find(function (item) { return /猫头鹰/.test(item.name); });
-      const failed = (info.failed || []).filter(function (item) { return /owl-translate/.test(item.directory || ''); });
-      return {
-        ok: Boolean(owl) && failed.length === 0,
-        names: loaded.map(function (item) { return item.name; }),
-        owl: owl || null,
-        failed: failed,
-      };
-    })()`
-  );
-
-  // 猫头鹰内容脚本要真的注入到 WhatsApp 页面里（不只看扩展有没有加载）
-  try {
-    await win.webContents.executeJavaScript(`window.__YJ_TEST__.activate('whatsapp')`);
-    await delay(6000);
-    const target = webContents
-      .getAllWebContents()
-      .find((wc) => /web\.whatsapp\.com/.test(wc.getURL()));
-    if (!target) {
-      assertions.push({ name: 'owl-content-script', ok: false, error: 'whatsapp webview not found' });
-    } else {
-      // 内容脚本跑在隔离世界，变量读不到；只看它写进 DOM 的标记与元素
-      const value = await target.executeJavaScript(
-        `(function () {
-          return {
-            ok: document.documentElement.dataset.owl === 'ready',
-            bar: !!document.querySelector('.owl-bar'),
-            tag: document.documentElement.dataset.owl || '',
-            url: location.href,
-          };
-        })()`
-      );
-      assertions.push({ name: 'owl-content-script', ok: Boolean(value && value.ok), value });
-      console.log('[smoke] check owl-content-script: ' + JSON.stringify(value));
-    }
-  } catch (error) {
-    assertions.push({ name: 'owl-content-script', ok: false, error: String(error && error.message) });
-  }
-
   // Accio 通道桥接必须起来；HTTP 从主进程直接打，避免渲染进程 CSP 干扰
   try {
     const st = accioBridge.status();
@@ -2874,29 +2762,12 @@ app.whenReady().then(async () => {
   registerDeepseekIpc();
   createWindow();
 
-  // 本地通道：只绑 127.0.0.1，给页签里的扩展用；失败不影响主流程
+  // 本地通道：只绑 127.0.0.1，把 Accio 的 MCP 工具目录开放给本机的 MCP 客户端；失败不影响主流程
   try {
-    accioBridge.setOwlFile(path.join(app.getPath('userData'), 'owl-settings.json'));
     const bridge = await accioBridge.start({});
     console.log('[accio-bridge] ' + JSON.stringify(bridge));
   } catch (error) {
     console.error('[accio-bridge] start failed:', error && error.message);
-  }
-
-  // 扩展必须挂在 webview 用的那个会话上（persist:yanjie），装完再让页面去加载。
-  try {
-    extensionState = await loadExtensions(session.fromPartition('persist:yanjie'));
-    console.log(
-      '[extensions] loaded ' +
-        extensionState.loaded.length +
-        (extensionState.failed.length ? ', failed ' + extensionState.failed.length : '')
-    );
-    if (extensionState.failed.length) console.log('[extensions] failures ' + JSON.stringify(extensionState.failed));
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('extensions:changed', extensionState.loaded);
-    }
-  } catch (error) {
-    console.error('[extensions] load crashed:', error && error.message);
   }
 
   app.on('activate', () => {

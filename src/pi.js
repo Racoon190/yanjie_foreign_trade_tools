@@ -25,8 +25,13 @@
     CNY: { symbol: '¥', words: 'CHINESE YUAN' },
   };
 
-  const UNITS = ['台', '辆', '套', '件', '个', '吨', '米', '批'];
-  const UNIT_EN = { 台: 'unit', 辆: 'unit', 套: 'set', 件: 'pc', 个: 'pc', 吨: 'ton', 米: 'm', 批: 'lot' };
+  // 产品行是通用的：重卡、随车吊、钢材、厢房、配件都走同一套字段。
+  const UNITS = ['台', '辆', '套', '件', '个', '只', '组', '吨', '米', '平方米', '立方米', '张', '根', '卷', '箱', '托', '批'];
+  const UNIT_EN = {
+    台: 'unit', 辆: 'unit', 套: 'set', 件: 'pc', 个: 'pc', 只: 'pc', 组: 'set',
+    吨: 'ton', 米: 'm', 平方米: 'sqm', 立方米: 'cbm', 张: 'sheet', 根: 'pc',
+    卷: 'roll', 箱: 'case', 托: 'pallet', 批: 'lot',
+  };
 
   const TERM_NOTES = {
     EXW: '工厂交货：PI 不含内陆运输、报关、海运与保险，由买方自理。',
@@ -271,7 +276,7 @@
       spec: data.spec || '',
       hsCode: data.hsCode || '',
       qty: data.qty ?? 1,
-      unit: data.unit || '台',
+      unit: data.unit || '件',
       unitPrice: data.unitPrice ?? 0,
     };
   }
@@ -501,7 +506,7 @@
     return `
       <div class="quote-item" data-item-id="${item.id}">
         <div class="quote-item-top">
-          <input class="quote-item-name" data-item-field="description" value="${escapeHtml(item.description)}" placeholder="产品型号 / 名称，例如 HOWO 6×4 自卸车" autocomplete="off" />
+          <input class="quote-item-name" data-item-field="description" value="${escapeHtml(item.description)}" placeholder="产品名称 / 型号，例如 热轧钢板 Q235B、活动厢房 6×3m" autocomplete="off" />
           <label class="quote-mini-field">
             <span>数量</span>
             <input data-item-field="qty" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(item.qty)}" />
@@ -514,11 +519,11 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
           </button>
         </div>
-        <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="配置 / 规格：发动机、驱动形式、货箱、轮胎……">${escapeHtml(item.spec)}</textarea>
+        <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="规格 / 材质 / 尺寸：如 Q235B、6000×1500×3mm；厢房 6×3m 彩钢板含门窗……">${escapeHtml(item.spec)}</textarea>
         <div class="quote-item-bottom">
           <label class="quote-mini-field quote-hs-field">
             <span>HS 编码</span>
-            <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="8704.23" />
+            <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="如 7208.51 / 9406.00，可留空" />
           </label>
           <label class="quote-field quote-item-price">
             <span>单价 <small>${escapeHtml(piState.currency)}</small></span>
@@ -1105,7 +1110,11 @@ ${buildPaperHtml(language)}
     try {
       const result = await window.desktop.exportQuotePdf({ documents });
       if (result?.canceled) return result;
-      notify(`已导出 PI PDF（${result.files?.length || 0} 个文件）`);
+      const folder = String(result.files?.[0]?.path || '').replace(/[\\/][^\\/]+$/, '');
+      const folderName = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : '';
+      notify(`已导出 PI PDF（${result.files?.length || 0} 个文件${folderName ? ' → ' + folderName : ''}）`, {
+        duration: 4600,
+      });
       return result;
     } catch (error) {
       notify(error.message || '导出失败');

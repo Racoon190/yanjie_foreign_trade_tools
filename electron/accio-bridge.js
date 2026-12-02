@@ -8,8 +8,8 @@
  *   GET  /mcp/proxy/tools          —— 工具目录（实测 1450 个）
  *   GET  /mcp/proxy/search?keyword —— 按关键词找工具
  *   POST /mcp/proxy                —— 调用工具 {name, arguments}
- * 本模块把这套能力包装成一个只绑回环地址的小 HTTP 服务，供页签里的浏览器扩展
- * （猫头鹰实时翻译 / 小满助手等）调用。
+ * 本模块把这套能力包装成一个只绑回环地址的小 HTTP 服务，供本机的 MCP 客户端
+ * 以及言界自己的「Accio 通道」面板调用。
  *
  * 必须说清的事实：这套通道开放的是「MCP 工具」，不是「模型推理」。
  * Accio 没有对外提供可用积分结算的通用 LLM 接口，因此 /v1/translate 会明确
@@ -21,22 +21,6 @@ const fs = require('fs');
 
 const DEFAULT_PORT = 47821;
 const MAX_PORT_TRIES = 6;
-
-// 猫头鹰扩展的设置：言界设置页写，扩展轮询读取，避免再开独立窗口
-const OWL_KEYS = ['enabled', 'autoIncoming', 'incomingTarget', 'outgoingTarget', 'engine', 'bridgeUrl', 'showOriginal', 'showLocalTime', 'outgoingAuto', 'clearAt'];
-const OWL_DEFAULTS = {
-  enabled: true,
-  autoIncoming: true,
-  incomingTarget: 'zh-CN',
-  outgoingTarget: 'en',
-  engine: 'google',
-  bridgeUrl: 'http://127.0.0.1:47821',
-  showOriginal: true,
-  showLocalTime: true,
-  outgoingAuto: true,
-};
-let owlSettings = { ...OWL_DEFAULTS };
-let owlFile = null;
 
 const state = {
   gatewayUrl: 'http://127.0.0.1:4097',
@@ -54,36 +38,6 @@ function authHeader() {
 
 function gatewayBase() {
   return String(state.gatewayUrl || '').replace(/\/+$/, '');
-}
-
-function setOwlFile(filePath) {
-  owlFile = filePath;
-  try {
-    if (fs.existsSync(filePath)) {
-      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      for (const key of OWL_KEYS) {
-        if (raw && raw[key] !== undefined) owlSettings[key] = raw[key];
-      }
-    }
-  } catch {
-    /* 读不到就用默认值 */
-  }
-}
-
-function getOwlSettings() {
-  return { ...owlSettings };
-}
-
-function setOwlSettings(patch) {
-  for (const key of OWL_KEYS) {
-    if (patch && patch[key] !== undefined) owlSettings[key] = patch[key];
-  }
-  try {
-    if (owlFile) fs.writeFileSync(owlFile, JSON.stringify(owlSettings, null, 2), 'utf8');
-  } catch {
-    /* 落盘失败不影响本次生效 */
-  }
-  return { ...owlSettings };
 }
 
 async function gwFetch(pathname, options = {}) {
@@ -182,24 +136,6 @@ async function handler(req, res) {
     res.writeHead(204);
     res.end();
     return;
-  }
-
-  if (route === '/v1/owl/settings') {
-    if (req.method === 'GET') {
-      json(res, 200, { ok: true, settings: getOwlSettings() });
-      return;
-    }
-    if (req.method === 'POST' || req.method === 'PUT') {
-      let body;
-      try {
-        body = await readBody(req);
-      } catch (error) {
-        json(res, 400, { ok: false, reason: 'BAD_BODY' });
-        return;
-      }
-      json(res, 200, { ok: true, settings: setOwlSettings(body || {}) });
-      return;
-    }
   }
 
   if (req.method === 'GET' && route === '/health') {
@@ -337,4 +273,4 @@ function stop() {
   }
 }
 
-module.exports = { start, stop, configure, status, probe, getOwlSettings, setOwlSettings, setOwlFile };
+module.exports = { start, stop, configure, status, probe };

@@ -25,34 +25,6 @@ const MODULES = {
     url: 'https://world-clock.app/zh/',
     webviewId: 'webview-time',
   },
-  social: {
-    title: '社媒运营',
-    eyebrow: 'SOCIAL DESK',
-    subtitle: 'Facebook 主页 · 消息 · 广告后台',
-    host: 'facebook.com',
-    url: 'https://www.facebook.com/',
-    webviewId: 'webview-social',
-    subTabs: ['social', 'linkedin'],
-  },
-  whatsapp: {
-    title: 'WhatsApp',
-    eyebrow: 'WHATSAPP DESK',
-    subtitle: '客户会话 · 二维码登录 · 与社媒共用会话',
-    host: 'web.whatsapp.com',
-    url: 'https://web.whatsapp.com/',
-    webviewId: 'webview-whatsapp',
-    lazy: true,
-  },
-  // 社媒的第二个页签：不作为独立侧边栏工作台，只挂在内置浏览器里。
-  linkedin: {
-    title: '社媒运营',
-    eyebrow: 'SOCIAL DESK',
-    subtitle: 'LinkedIn 动态 · 人脉 · 消息',
-    host: 'linkedin.com',
-    url: 'https://www.linkedin.com/',
-    webviewId: 'webview-linkedin',
-    parent: 'social',
-  },
   chat: {
     title: 'DeepSeek',
     eyebrow: 'DEEPSEEK CHAT',
@@ -73,11 +45,11 @@ const MODULES = {
   },
 };
 
-const DEFAULT_TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote', 'social', 'whatsapp'];
-// 侧边栏顺序可在界面上拖拽调整，顺序会写进本地存储；Ctrl + 1…6 跟随当前顺序。
+const DEFAULT_TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote'];
+// 侧边栏顺序可在界面上拖拽调整，顺序会写进本地存储；Ctrl + 1…5 跟随当前顺序。
 let TAB_ORDER = DEFAULT_TAB_ORDER.slice();
-// 有页面但没有侧边栏入口的内部工作台（社媒的 LinkedIn 页签）。
-const EXTRA_GUEST_KEYS = ['linkedin'];
+// 全部工作台都有侧边栏入口，不再有隐藏页签。
+const EXTRA_GUEST_KEYS = [];
 const NAV_ORDER_KEY = 'yanjie:nav:order:v1';
 const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
 const MCP_SERVERS_KEY = 'yanjie:mcp:servers:v1';
@@ -92,7 +64,6 @@ const state = {
   toastTimer: null,
   initialized: false,
   tabHistory: [],
-  socialTab: 'facebook',
   mcpServers: [],
 };
 
@@ -126,7 +97,6 @@ const elements = {
   helpModal: document.getElementById('helpModal'),
   helpClose: document.getElementById('helpClose'),
   nav: document.querySelector('.nav'),
-  socialTabs: Array.from(document.querySelectorAll('[data-social-tab]')),
   settingsButton: document.getElementById('settingsButton'),
   settingsModal: document.getElementById('yanjieSettingsModal'),
   settingsClose: document.getElementById('settingsClose'),
@@ -152,21 +122,15 @@ const elements = {
   settingsBankAddress: document.getElementById('settingsBankAddress'),
   settingsSellerStatus: document.getElementById('settingsSellerStatus'),
   settingsSaveSeller: document.getElementById('settingsSaveSeller'),
+  settingsExportDir: document.getElementById('settingsExportDir'),
+  settingsExportStatus: document.getElementById('settingsExportStatus'),
+  settingsExportOpen: document.getElementById('settingsExportOpen'),
+  settingsExportChoose: document.getElementById('settingsExportChoose'),
   mcpList: document.getElementById('mcpList'),
   mcpStatus: document.getElementById('mcpStatus'),
   mcpAdd: document.getElementById('mcpAdd'),
   mcpExport: document.getElementById('mcpExport'),
   mcpSave: document.getElementById('mcpSave'),
-  owlEnabled: document.getElementById('owlEnabled'),
-  owlAutoIncoming: document.getElementById('owlAutoIncoming'),
-  owlShowOriginal: document.getElementById('owlShowOriginal'),
-  owlShowLocalTime: document.getElementById('owlShowLocalTime'),
-  owlIncomingTarget: document.getElementById('owlIncomingTarget'),
-  owlOutgoingTarget: document.getElementById('owlOutgoingTarget'),
-  owlEngine: document.getElementById('owlEngine'),
-  owlStatus: document.getElementById('owlStatus'),
-  owlClearCache: document.getElementById('owlClearCache'),
-  owlSaveSettings: document.getElementById('owlSaveSettings'),
   settingsAccioGateway: document.getElementById('settingsAccioGateway'),
   settingsAccioToken: document.getElementById('settingsAccioToken'),
   settingsAccioStatus: document.getElementById('settingsAccioStatus'),
@@ -179,7 +143,6 @@ const elements = {
   accioArgs: document.getElementById('accioArgs'),
   accioRun: document.getElementById('accioRun'),
   accioResult: document.getElementById('accioResult'),
-  extensionList: document.getElementById('extensionList'),
   quoteTplChange: document.getElementById('quoteTplChange'),
   quoteTplAdd: document.getElementById('quoteTplAdd'),
   piTplChange: document.getElementById('piTplChange'),
@@ -199,10 +162,6 @@ const elements = {
   tplParseNote: document.getElementById('tplParseNote'),
   tplSave: document.getElementById('tplSave'),
   tplCancel: document.getElementById('tplCancel'),
-  extensionStatus: document.getElementById('extensionStatus'),
-  extensionRefresh: document.getElementById('extensionRefresh'),
-  extensionOpenDir: document.getElementById('extensionOpenDir'),
-  extensionProbe: document.getElementById('extensionProbe'),
   toast: document.getElementById('toast'),
   toastText: document.getElementById('toastText'),
   topbar: document.querySelector('.topbar'),
@@ -254,14 +213,8 @@ function currentModule() {
   return state.modules[state.activeTab];
 }
 
-/* 社媒有两个页面（Facebook / LinkedIn），其余工作台只有一个页面。
- * 所有「当前页面」相关的操作都走 activeGuest()，避免两套逻辑分叉。 */
-function socialGuestKey() {
-  return state.socialTab === 'linkedin' ? 'linkedin' : 'social';
-}
-
+// 每个页签只有一个页面，当前页签就是当前 guest。
 function activeGuestKey() {
-  if (state.activeTab === 'social') return socialGuestKey();
   return state.activeTab;
 }
 
@@ -429,10 +382,6 @@ function updateTabUi() {
     view.classList.toggle('is-active', view.dataset.view === state.activeTab);
   }
 
-  if (state.activeTab === 'social') {
-    applySocialTab(state.socialTab, { activate: false });
-  }
-
   const moduleState = activeGuest();
   if (!moduleState || moduleState.native) {
     updateProgress();
@@ -453,9 +402,6 @@ function updateTabUi() {
     ensureWebview('chat');
   }
 
-  // WhatsApp 按需加载：不点就不建立连接，避免无谓占用。
-  if (state.activeTab === 'whatsapp') ensureWebview('whatsapp');
-
   if (moduleState.everLoaded) {
     setViewState(moduleState.key, 'none');
   } else if (moduleState.failed) {
@@ -467,53 +413,6 @@ function updateTabUi() {
   updateProgress();
   updateNavigationButtons();
   updateStatusBar();
-}
-
-/* 社媒页签切换：只切可见的 webview，不重建页面，登录态与滚动位置都保留。 */
-function applySocialTab(tab, options = {}) {
-  const next = tab === 'linkedin' ? 'linkedin' : 'facebook';
-  state.socialTab = next;
-  const activeKey = next === 'linkedin' ? 'linkedin' : 'social';
-  const idleKey = next === 'linkedin' ? 'social' : 'linkedin';
-
-  for (const button of elements.socialTabs) {
-    const on = button.dataset.socialTab === next;
-    button.classList.toggle('is-active', on);
-    button.setAttribute('aria-selected', on ? 'true' : 'false');
-  }
-
-  const activeView = elements.webviews[activeKey];
-  const idleView = elements.webviews[idleKey];
-  if (activeView) activeView.classList.add('is-social-active');
-  if (idleView) idleView.classList.remove('is-social-active');
-
-  const activeState = elements.states[activeKey];
-  const idleState = elements.states[idleKey];
-  if (idleState) idleState.dataset.state = 'none';
-  if (activeState) {
-    const guest = state.modules[activeKey];
-    if (guest?.everLoaded) activeState.dataset.state = 'none';
-    else if (guest?.failed) activeState.dataset.state = 'error';
-    else activeState.dataset.state = 'loading';
-  }
-  if (next === 'linkedin') {
-    const title = document.querySelector('[data-view="social"] .social-error-title');
-    if (title) title.textContent = 'LinkedIn 暂时无法打开';
-  }
-
-  if (options.activate === false) return;
-  if (state.activeTab !== 'social') {
-    activateTab('social');
-    return;
-  }
-  ensureWebview(activeKey);
-  updateProgress();
-  updateNavigationButtons();
-  updateStatusBar();
-}
-
-function setSocialTab(tab) {
-  applySocialTab(tab, { activate: true });
 }
 
 function activateTab(key) {
@@ -1046,9 +945,8 @@ async function openSettings() {
   elements.settingsModal.hidden = false;
   fillSellerForm();
   renderMcpList();
-  renderExtensions();
   renderAccioChannel();
-  renderOwlSettings();
+  renderExportDir();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
     const config = (await window.deepseekApi?.getConfig?.()) || {};
@@ -1149,6 +1047,46 @@ function fillSellerForm() {
   setSettingsStatus(elements.settingsSellerStatus, '');
 }
 
+/* ---------------- 导出目录 ---------------- */
+
+async function renderExportDir() {
+  if (!elements.settingsExportDir) return;
+  try {
+    const res = await window.desktop?.getExportDir?.();
+    if (elements.settingsExportDir) elements.settingsExportDir.value = (res && res.dir) || '';
+    setSettingsStatus(elements.settingsExportStatus, '导出的 PDF / Excel 直接存进这个文件夹，不再弹窗确认。');
+  } catch (error) {
+    setSettingsStatus(elements.settingsExportStatus, '读取导出目录失败：' + (error.message || error), 'error');
+  }
+}
+
+async function chooseExportDir() {
+  try {
+    const res = await window.desktop?.chooseExportDir?.();
+    if (res && res.dir && elements.settingsExportDir) elements.settingsExportDir.value = res.dir;
+    setSettingsStatus(
+      elements.settingsExportStatus,
+      res && res.canceled ? '已取消，保持原目录。' : '已切换导出目录：' + ((res && res.dir) || ''),
+      res && res.canceled ? '' : 'ok'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsExportStatus, '切换失败：' + (error.message || error), 'error');
+  }
+}
+
+async function openExportDir() {
+  try {
+    const res = await window.desktop?.openExportDir?.();
+    setSettingsStatus(
+      elements.settingsExportStatus,
+      res && res.ok ? '已打开 ' + res.path : (res && res.message) || '无法打开目录',
+      res && res.ok ? 'ok' : 'error'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsExportStatus, '打开失败：' + (error.message || error), 'error');
+  }
+}
+
 function saveSellerSettings() {
   const profile = {
     company: elements.settingsSellerCompany.value.trim(),
@@ -1174,44 +1112,6 @@ function saveSellerSettings() {
     applied === false ? '已保存，报价页未就绪，重新打开报价页后生效。' : '已保存并应用到报价单。',
     applied === false ? '' : 'ok'
   );
-}
-
-async function renderExtensions() {
-  if (!elements.extensionList) return;
-  setSettingsStatus(elements.extensionStatus, '正在读取…');
-  try {
-    const info = await window.desktop.getExtensions();
-    const loaded = info?.loaded || [];
-    const failed = info?.failed || [];
-    if (!loaded.length && !failed.length) {
-      elements.extensionList.innerHTML =
-        '<div class="mcp-empty">还没有装扩展。把解包后的扩展目录放进下面这个目录，重启应用即生效。</div>';
-    } else {
-      elements.extensionList.innerHTML = loaded
-        .map(
-          (item) => `
-          <div class="extension-row">
-            <div class="extension-meta">
-              <strong>${escapeAttribute(item.name)}</strong>
-              <span>v${escapeAttribute(item.version)} · ${escapeAttribute(item.id)}</span>
-            </div>
-            ${/猫头鹰/.test(item.name)
-              ? '<button class="ghost-btn extension-config" type="button" data-owl-config="1">在设置中配置</button>'
-              : `<button class="ghost-btn extension-open" type="button" data-extension-open="${escapeAttribute(item.id)}">打开</button>`}
-          </div>`
-        )
-        .join('');
-    }
-    setSettingsStatus(
-      elements.extensionStatus,
-      failed.length
-        ? `已加载 ${loaded.length} 个，${failed.length} 个失败：${failed.map((item) => item.message).join('；')}`
-        : `已加载 ${loaded.length} 个扩展`,
-      failed.length ? 'error' : 'ok'
-    );
-  } catch (error) {
-    setSettingsStatus(elements.extensionStatus, error.message || '读取扩展失败', 'error');
-  }
 }
 
 /* ---------------- Accio 通道 ---------------- */
@@ -1448,6 +1348,7 @@ function renderTplGrid(kind) {
 
 function openTplModal(kind) {
   tplKind = kind;
+  resolveTplDom();
   const modal = elements.tplModal || document.getElementById('tplModal');
   const title = elements.tplModalTitle || document.getElementById('tplModalTitle');
   if (!window.YanJieTemplates || !modal) {
@@ -1465,6 +1366,7 @@ function openTplModal(kind) {
 
 function openTplAdd(kind) {
   tplKind = kind;
+  resolveTplDom();
   tplSourceName = '';
   if (elements.tplForm) elements.tplForm.hidden = true;
   if (elements.tplParseNote) elements.tplParseNote.textContent = '';
@@ -1512,63 +1414,6 @@ function saveTplFromForm() {
 
 window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind) };
 
-
-/* ---------------- 猫头鹰实时翻译设置 ---------------- */
-
-const OWL_LANGS = [
-  ['zh-CN', '中文（简体）'], ['zh-TW', '中文（繁體）'], ['en', 'English'], ['es', 'Español'],
-  ['fr', 'Français'], ['ru', 'Русский'], ['ar', 'العربية'], ['pt', 'Português'],
-  ['id', 'Bahasa Indonesia'], ['tr', 'Türkçe'], ['vi', 'Tiếng Việt'], ['ja', '日本語'],
-  ['ko', '한국어'], ['th', 'ไทย'], ['hi', 'हिन्दी'], ['fa', 'فارسی'],
-];
-
-async function renderOwlSettings() {
-  if (!elements.owlIncomingTarget) return;
-  const options = OWL_LANGS.map(([code, name]) => `<option value="${code}">${name}</option>`).join('');
-  if (elements.owlIncomingTarget.options.length < 2) elements.owlIncomingTarget.innerHTML = options;
-  if (elements.owlOutgoingTarget.options.length < 2) elements.owlOutgoingTarget.innerHTML = options;
-  try {
-    const res = await window.desktop?.owlSettingsGet?.();
-    const st = (res && res.settings) || {};
-    elements.owlEnabled.checked = st.enabled !== false;
-    elements.owlAutoIncoming.checked = st.autoIncoming !== false;
-    elements.owlShowOriginal.checked = st.showOriginal !== false;
-    elements.owlShowLocalTime.checked = st.showLocalTime !== false;
-    elements.owlIncomingTarget.value = st.incomingTarget || 'zh-CN';
-    elements.owlOutgoingTarget.value = st.outgoingTarget || 'en';
-    elements.owlEngine.value = st.engine || 'google';
-    setSettingsStatus(elements.owlStatus, '已从本机读取猫头鹰设置，改完点保存即可在 WhatsApp 页签生效。');
-  } catch (error) {
-    setSettingsStatus(elements.owlStatus, '读取设置失败：' + (error.message || error), 'error');
-  }
-}
-
-async function saveOwlSettings() {
-  const patch = {
-    enabled: elements.owlEnabled.checked,
-    autoIncoming: elements.owlAutoIncoming.checked,
-    showOriginal: elements.owlShowOriginal.checked,
-    showLocalTime: elements.owlShowLocalTime.checked,
-    incomingTarget: elements.owlIncomingTarget.value,
-    outgoingTarget: elements.owlOutgoingTarget.value,
-    engine: elements.owlEngine.value,
-  };
-  try {
-    await window.desktop.owlSettingsSet(patch);
-    setSettingsStatus(elements.owlStatus, '已保存。WhatsApp 页签里的猫头鹰会在 15 秒内自动套用。', 'ok');
-  } catch (error) {
-    setSettingsStatus(elements.owlStatus, '保存失败：' + (error.message || error), 'error');
-  }
-}
-
-async function clearOwlCache() {
-  try {
-    await window.desktop.owlSettingsSet({ clearAt: Date.now() });
-    setSettingsStatus(elements.owlStatus, '已通知插件清空翻译缓存。', 'ok');
-  } catch (error) {
-    setSettingsStatus(elements.owlStatus, '清空失败：' + (error.message || error), 'error');
-  }
-}
 
 function loadMcpServers() {
   const stored = readJson(MCP_SERVERS_KEY, null);
@@ -1716,7 +1561,29 @@ function refreshWindowState() {
   });
 }
 
+/* 单据模板弹窗的节点全部在 body 末尾。若脚本顺序变动、或页面被重新装配，
+ * 解析期缓存下来的引用会是 null，导致 ✕ 与「添加模板」点了毫无反应。
+ * 绑定监听前和每次打开前都从 DOM 重新取一次，避免再踩同一个坑。 */
+const TPL_DOM_IDS = [
+  'tplModal', 'tplModalTitle', 'tplGrid', 'tplClose',
+  'tplAddModal', 'tplAddClose', 'tplDrop', 'tplFile', 'tplForm',
+  'tplName', 'tplAccent', 'tplTable', 'tplParseNote', 'tplSave', 'tplCancel',
+  'quoteTplChange', 'quoteTplAdd', 'piTplChange', 'piTplAdd', 'tplAddInline',
+];
+
+function resolveTplDom() {
+  for (const id of TPL_DOM_IDS) {
+    const node = document.getElementById(id);
+    if (node) elements[id] = node;
+  }
+  if (elements.tplModal) {
+    const inner = elements.tplModal.querySelector('.tpl-modal');
+    if (inner) elements.tplDialog = inner;
+  }
+}
+
 function bindUi() {
+  resolveTplDom();
   for (const item of elements.navItems) {
     item.addEventListener('click', () => {
       activateTab(item.dataset.tab);
@@ -1768,10 +1635,6 @@ function bindUi() {
 
   bindNavDrag();
 
-  for (const button of elements.socialTabs) {
-    button.addEventListener('click', () => setSocialTab(button.dataset.socialTab));
-  }
-
   // 报价工作台的两个页签：报价单 / PI 形式发票
   for (const button of document.querySelectorAll('[data-quote-tab]')) {
     button.addEventListener('click', () => {
@@ -1787,6 +1650,8 @@ function bindUi() {
   elements.settingsSaveKey?.addEventListener('click', saveApiSettings);
   elements.settingsTestKey?.addEventListener('click', testApiSettings);
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
+  elements.settingsExportChoose?.addEventListener('click', chooseExportDir);
+  elements.settingsExportOpen?.addEventListener('click', openExportDir);
   elements.mcpAdd?.addEventListener('click', addMcpServer);
   elements.mcpSave?.addEventListener('click', saveMcpServers);
   elements.mcpExport?.addEventListener('click', copyMcpJson);
@@ -1823,6 +1688,10 @@ function bindUi() {
   elements.quoteTplAdd?.addEventListener('click', () => openTplAdd('quote'));
   elements.piTplAdd?.addEventListener('click', () => openTplAdd('pi'));
   elements.tplClose?.addEventListener('click', () => { elements.tplModal.hidden = true; });
+  elements.tplAddInline?.addEventListener('click', () => {
+    elements.tplModal.hidden = true;
+    openTplAdd(tplKind);
+  });
   elements.tplModal?.addEventListener('click', (event) => {
     if (event.target === elements.tplModal) elements.tplModal.hidden = true;
   });
@@ -1866,8 +1735,6 @@ function bindUi() {
   });
   elements.tplSave?.addEventListener('click', saveTplFromForm);
 
-  elements.owlSaveSettings?.addEventListener('click', saveOwlSettings);
-  elements.owlClearCache?.addEventListener('click', clearOwlCache);
   elements.settingsAccioSave?.addEventListener('click', saveAccioChannelSettings);
   elements.accioToolLoad?.addEventListener('click', loadAccioTools);
   elements.accioRun?.addEventListener('click', runAccioTool);
@@ -1886,50 +1753,7 @@ function bindUi() {
     const info = await window.desktop?.accioStatus?.();
     const url = `http://127.0.0.1:${(info && info.port) || 47821}`;
     await window.desktop.copyText?.(url);
-    setSettingsStatus(elements.settingsAccioStatus, `桥接地址已复制：${url}（扩展里填这个）`, 'ok');
-  });
-  elements.extensionRefresh?.addEventListener('click', renderExtensions);
-  elements.extensionList?.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-extension-open]');
-    if (!button) return;
-    const result = await window.desktop.openExtensionUi?.(button.dataset.extensionOpen);
-    setSettingsStatus(
-      elements.extensionStatus,
-      result?.ok ? '已打开扩展界面，登录后回到 WhatsApp 页签即可看到面板。' : result?.message || '无法打开扩展界面',
-      result?.ok ? 'ok' : 'error'
-    );
-  });
-  elements.extensionProbe?.addEventListener('click', async () => {
-    setSettingsStatus(elements.extensionStatus, '正在检测 WhatsApp 页签的注入情况…');
-    try {
-      const res = await window.desktop.probeWebview('web.whatsapp.com');
-      if (!res || !res.ok) {
-        setSettingsStatus(elements.extensionStatus, '检测失败：' + ((res && res.message) || '未知'), 'error');
-        return;
-      }
-      const v = res.value || {};
-      const parts = [
-        `猫头鹰状态栏 ${v.owlBar ? '在' : '不在'}`,
-        `Shadow DOM 宿主 ${v.shadowHosts || 0} 个`,
-        `扩展注入脚本 ${(v.extScripts || []).length} 个`,
-        (v.markers || []).length ? `小满标记 ${(v.markers || []).join('/')}` : '未见小满标记',
-      ];
-      setSettingsStatus(elements.extensionStatus, parts.join(' · '), 'ok');
-    } catch (error) {
-      setSettingsStatus(elements.extensionStatus, error.message || '检测失败', 'error');
-    }
-  });
-
-  elements.extensionOpenDir?.addEventListener('click', async () => {
-    const result = await window.desktop.openExtensionsDir?.();
-    setSettingsStatus(
-      elements.extensionStatus,
-      result?.ok ? `已打开 ${result.path}` : result?.message || '无法打开目录',
-      result?.ok ? '' : 'error'
-    );
-  });
-  window.desktop.onExtensionsChanged?.(() => {
-    if (elements.settingsModal && !elements.settingsModal.hidden) renderExtensions();
+    setSettingsStatus(elements.settingsAccioStatus, `桥接地址已复制：${url}（MCP 客户端填这个）`, 'ok');
   });
   elements.mcpList?.addEventListener('click', (event) => {
     const remove = event.target.closest('[data-mcp-remove]');
@@ -2045,8 +1869,6 @@ async function bootstrap() {
   startModule('translate', 0);
   startModule('currency', 450);
   startModule('time', 900);
-  // 冒烟测试不预加载 Facebook：登录页会触发 Windows 通行密钥系统弹窗。
-  if (!info?.smoke) startModule('social', 1350);
   // DeepSeek starts lazily: API mode needs no page load, web mode loads on demand.
   if (window.ChatApp?.getMode?.() === 'web') startModule('chat', 1200);
 
@@ -2063,8 +1885,7 @@ async function bootstrap() {
       applyNavOrder(order, { persist: true });
       return TAB_ORDER.slice();
     },
-    setSocialTab,
-    openSettings,
+      openSettings,
     closeSettings,
   };
   loadMcpServers();
@@ -2091,7 +1912,6 @@ window.__YJ_TEST__ = {
     return state.activeTab;
   },
   zoomActive: (delta) => zoomActive(delta),
-  setSocialTab,
   navOrder: () => TAB_ORDER.slice(),
   domNavOrder: () => currentNavOrder(),
   setNavOrder: (order) => {
@@ -2115,7 +1935,6 @@ window.__YJ_TEST__ = {
   },
   stats: () => ({
     active: state.activeTab,
-    socialTab: state.socialTab,
     navOrder: TAB_ORDER.slice(),
     online: state.online,
     chatMode: window.ChatApp?.getMode?.() || null,
@@ -2143,7 +1962,7 @@ window.__YJ_TEST__ = {
         };
       })(),
     },
-    guests: [...TAB_ORDER, ...EXTRA_GUEST_KEYS].map((key) => {
+    guests: TAB_ORDER.map((key) => {
       const moduleState = state.modules[key];
       let url = '';
       let webContentsId = null;

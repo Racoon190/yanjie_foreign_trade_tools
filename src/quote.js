@@ -98,6 +98,11 @@
     卷: 'roll',
     只: 'pc',
     组: 'set',
+    张: 'sheet',
+    根: 'pc',
+    托: 'pallet',
+    平方米: 'sqm',
+    立方米: 'cbm',
   };
   let itemCounter = 0;
   let previewLanguage = 'zh';
@@ -160,7 +165,7 @@
       name: typeof data.name === 'string' ? data.name : '',
       spec: typeof data.spec === 'string' ? data.spec : '',
       qty: Math.max(0, numberOr(data.qty, 1)),
-      unit: typeof data.unit === 'string' && data.unit ? data.unit : '台',
+      unit: typeof data.unit === 'string' && data.unit ? data.unit : '件',
       costCny: Math.max(0, numberOr(data.costCny, 0)),
       mode: data.mode === 'price' ? 'price' : 'cost',
       price: Math.max(0, numberOr(data.price, 0)),
@@ -203,7 +208,7 @@
       payment: '30% T/T 定金，余款发货前付清',
       delivery: '收到定金后 30 天内',
       notes: '',
-      items: [newItem({ qty: 1, unit: '台' })],
+      items: [newItem({ qty: 1, unit: '件' })],
     };
   }
 
@@ -213,7 +218,7 @@
     const items =
       Array.isArray(saved.items) && saved.items.length
         ? saved.items.map((item) => newItem(item))
-        : [newItem({ qty: 1, unit: '台' })];
+        : [newItem({ qty: 1, unit: '件' })];
     return {
       ...base,
       ...saved,
@@ -501,7 +506,7 @@
   }
 
   function displayUnit(unit, language = previewLanguage, qty = 1) {
-    if (language !== 'en') return unit || '台';
+    if (language !== 'en') return unit || '件';
     const text = String(unit || '').trim();
     const translated = UNIT_EN[text] || text || 'unit';
     if (numberOr(qty, 1) === 1) return translated;
@@ -786,7 +791,7 @@
     return `
       <div class="quote-item${isPriceMode ? ' is-price-mode' : ''}" data-id="${escapeHtml(item.id)}">
         <div class="quote-item-top">
-          <input class="quote-item-name" data-item-field="name" value="${escapeHtml(item.name)}" placeholder="产品型号 / 名称，例如 HOWO 6×4 自卸车" autocomplete="off" />
+          <input class="quote-item-name" data-item-field="name" value="${escapeHtml(item.name)}" placeholder="产品名称 / 型号，例如 热轧钢板 Q235B、活动厢房 6×3m" autocomplete="off" />
           <label class="quote-mini-field">
             <span>数量</span>
             <input data-item-field="qty" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(item.qty)}" />
@@ -799,7 +804,7 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
           </button>
         </div>
-        <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="配置 / 规格：发动机、驱动形式、货箱、轮胎……">${escapeHtml(item.spec)}</textarea>
+        <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="规格 / 材质 / 尺寸：如 Q235B、6000×1500×3mm；厢房 6×3m 彩钢板含门窗……">${escapeHtml(item.spec)}</textarea>
         <div class="quote-item-bottom">
           <div class="quote-item-mode" role="group" aria-label="定价方式">
             <button type="button" data-item-mode="cost" class="${isPriceMode ? '' : 'is-active'}">成本加成</button>
@@ -1378,7 +1383,7 @@
       const result = await window.desktop.exportQuotePdf({ documents });
       if (result && result.ok) {
         const scope = quoteState.exportScope === 'both' ? '中英两版' : quoteState.exportScope === 'zh' ? '中文版' : '英文版';
-        notify(`已导出${scope} PDF（${result.files.length} 个文件）`, {
+        notify(`已导出${scope} PDF（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
         });
         rememberExport(result.files);
@@ -1410,7 +1415,7 @@
       const result = await window.desktop.exportQuoteExcel({ documents });
       if (result && result.ok) {
         const scope = quoteState.exportScope === 'both' ? '中英两版' : quoteState.exportScope === 'zh' ? '中文版' : '英文版';
-        notify(`已导出${scope} Excel（${result.files.length} 个文件）`, {
+        notify(`已导出${scope} Excel（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
         });
         rememberExport(result.files);
@@ -1424,6 +1429,15 @@
     } finally {
       setExportBusy(false);
     }
+  }
+
+  // 导出目录固定后，提示里带上文件夹名，避免「文件去哪了」。
+  function exportFolderHint(files) {
+    const first = Array.isArray(files) ? files[0] : null;
+    if (!first || !first.path) return '';
+    const folder = String(first.path).replace(/[\\/][^\\/]+$/, '');
+    const name = folder.split(/[\\/]/).filter(Boolean).pop();
+    return name ? ` → ${name}` : '';
   }
 
   function rememberExport(files) {
@@ -1661,7 +1675,7 @@
   }
 
   function addItem() {
-    quoteState.items.push(newItem({ qty: 1, unit: '台' }));
+    quoteState.items.push(newItem({ qty: 1, unit: '件' }));
     renderItems();
     renderComputed();
     scheduleSave();
@@ -1673,7 +1687,7 @@
   function removeItem(id) {
     quoteState.items = quoteState.items.filter((item) => item.id !== id);
     if (!quoteState.items.length) {
-      quoteState.items.push(newItem({ qty: 1, unit: '台' }));
+      quoteState.items.push(newItem({ qty: 1, unit: '件' }));
     }
     renderItems();
     renderComputed();
