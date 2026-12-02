@@ -35,3 +35,6 @@ package-lock.json
 extensions/*
 !extensions/README.md
 _ext/
+
+# 冒烟测试产物（任意目录名）
+smoke*/
