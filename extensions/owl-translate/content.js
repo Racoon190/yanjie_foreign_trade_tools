@@ -8,6 +8,7 @@
   if (window.__OWL_LOADED__) return;
   window.__OWL_LOADED__ = true;
 
+  const CLK = globalThis.__OWL_CLOCK__ || { lookup: () => null, timeIn: () => '', offsetIn: () => '', dayDiff: () => 0 };
   const G = globalThis.__OWL_GLOSSARY__ || { protect: (t) => ({ text: t, slots: [] }), restore: (t) => t, pinChinese: (t) => t };
 
   const LANGS = [
@@ -35,12 +36,23 @@
   let settings = {
     enabled: true,
     autoIncoming: true,
-    target: 'zh-CN',
+    incomingTarget: 'zh-CN', // 客户发来的消息译成这个（你的阅读语言）
+    outgoingTarget: 'en',    // 你要发出去的内容译成这个（客户语言）
     engine: 'google',
     bridgeUrl: 'http://127.0.0.1:47821',
     showOriginal: true,
-    outgoingAuto: false
+    outgoingAuto: true,
+    showLocalTime: true
   };
+
+  function normalizeSettings(raw) {
+    const next = Object.assign({}, settings, raw || {});
+    // 兼容旧版只有 target 的配置
+    if (raw && raw.target && !raw.incomingTarget) next.incomingTarget = raw.target;
+    if (!next.incomingTarget) next.incomingTarget = 'zh-CN';
+    if (!next.outgoingTarget) next.outgoingTarget = 'en';
+    return next;
+  }
 
   const stats = { translated: 0, failed: 0, lastError: '', engine: 'google' };
   const inflight = new Set();
@@ -155,14 +167,14 @@
     if (!settings.enabled) return;
     const text = messageText(node);
     if (!text) return;
-    if (shouldSkip(text, settings.target)) return;
-    const key = `${settings.target}|${text}`;
+    if (shouldSkip(text, settings.incomingTarget)) return;
+    const key = `${settings.incomingTarget}|${text}`;
     if (node.dataset.owlKey === key && node.querySelector('.owl-block')) return;
     if (inflight.has(node)) return;
     inflight.add(node);
     node.classList.add('owl-busy');
     try {
-      const [out] = await requestTranslate([text], settings.target);
+      const [out] = await requestTranslate([text], settings.incomingTarget);
       if (!out || out === text) return;
       let block = node.querySelector('.owl-block');
       if (!block) {
@@ -227,34 +239,232 @@
     return document.querySelector('#main footer div[contenteditable="true"]');
   }
 
+
+  /* ---------------- 客户当地时间 ---------------- */
+
+  function chatNumber() {
+    const rows = document.querySelectorAll('#main div.message-in[data-id], #main div.message-out[data-id]');
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const id = rows[i].getAttribute('data-id') || '';
+      if (id.indexOf('@g.us') >= 0) return ''; // 群聊没有单一国家
+      const m = id.match(/(\d{7,15})@c\.us/);
+      if (m) return m[1];
+    }
+    return '';
+  }
+
+  function ensureClock() {
+    let node = document.querySelector('.owl-clock');
+    if (node) return node;
+    const main = document.querySelector('#main');
+    if (!main) return null;
+    node = el('div', 'owl-clock');
+    node.setAttribute('title', '按客户号码的国家码换算，时区数据来自系统 IANA 库');
+    main.appendChild(node);
+    return node;
+  }
+
+  function renderClock() {
+    const node = ensureClock();
+    if (!node) return;
+    if (!settings.showLocalTime) {
+      node.hidden = true;
+      return;
+    }
+    const info = CLK.lookup(chatNumber());
+    if (!info) {
+      node.hidden = true;
+      return;
+    }
+    const time = CLK.timeIn(info[2]);
+    const offset = CLK.offsetIn(info[2]);
+    const diff = CLK.dayDiff(info[2]);
+    const day = diff > 0 ? ' · 明天' : diff < 0 ? ' · 昨天' : '';
+    node.hidden = false;
+    node.textContent = info[0] + ' ' + info[1] + ' 当地时间 ' + time + day + (offset ? ' (' + offset + ')' : '');
+  }
+
+  function bindClock() {
+    renderClock();
+    setInterval(renderClock, 15000);
+    document.addEventListener('click', () => setTimeout(renderClock, 250), true);
+  }
+
   function buildBar() {
     if (document.querySelector('.owl-bar')) return;
-    const footer = document.querySelector('#main footer');
-    if (!footer) return;
-    const bar = el('div', 'owl-bar');
-    bar.innerHTML = `
-      <span class="owl-brand">🦉 猫头鹰</span>
-      <label class="owl-field"><span>译成</span><select class="owl-lang"></select></label>
-      <label class="owl-switch"><input type="checkbox" class="owl-auto"><i></i><span>自动翻译</span></label>
-      <button type="button" class="owl-act owl-send-tr">译输入框</button>
-      <button type="button" class="owl-act owl-gear" title="设置">⚙</button>
+    const main = document.querySelector('#main');
+    if (!main) return;
+    // 缩略块：右上角一枚小胶囊，点开才是完整设置
+    const chip = el('div', 'owl-bar');
+    chip.innerHTML = '<button type="button" class="owl-chip" title="猫头鹰实时翻译"><span class="owl-chip-ico">🦉</span><span class="owl-chip-text">猫头鹰</span><i class="owl-dot"></i></button>';
+    main.appendChild(chip);
+    chip.querySelector('.owl-chip').addEventListener('click', togglePanel);
+    buildPanel(main);
+    bindComposerPreview();
+    watchSendButton();
+    bindClock();
+    renderStatus();
+  }
+
+  function buildPanel(main) {
+    if (document.querySelector('.owl-panel')) return;
+    const panel = el('div', 'owl-panel');
+    panel.hidden = true;
+    panel.innerHTML = `
+      <div class="owl-panel-head">🦉 猫头鹰实时翻译 <span class="owl-ver">v1.1.0</span></div>
+      <label class="owl-field"><span>收到译成</span><select class="owl-lang owl-lang-in"></select></label>
+      <label class="owl-field"><span>发出译成</span><select class="owl-lang owl-lang-out"></select></label>
+      <label class="owl-switch"><input type="checkbox" class="owl-auto"><i></i><span>自动翻译来消息</span></label>
+      <label class="owl-switch"><input type="checkbox" class="owl-clock-switch"><i></i><span>显示客户当地时间</span></label>
+      <div class="owl-panel-actions">
+        <button type="button" class="owl-act owl-send-tr">中文→目标</button>
+        <button type="button" class="owl-act owl-gear" title="更多设置">⚙</button>
+      </div>
+      <p class="owl-tip">有译文时发送键变紫：Enter 发译文，Alt+Enter 发原文。</p>
       <span class="owl-bar-note"></span>
     `;
-    const select = bar.querySelector('.owl-lang');
-    select.innerHTML = LANGS.map(
-      ([code, name]) => `<option value="${code}">${name}</option>`
-    ).join('');
-    select.value = settings.target;
-    select.addEventListener('change', () => {
-      patchSettings({ target: select.value });
-    });
-    const auto = bar.querySelector('.owl-auto');
+    const options = LANGS.map(function (item) { return '<option value="' + item[0] + '">' + item[1] + '</option>'; }).join('');
+    const inSel = panel.querySelector('.owl-lang-in');
+    const outSel = panel.querySelector('.owl-lang-out');
+    inSel.innerHTML = options;
+    outSel.innerHTML = options;
+    inSel.value = settings.incomingTarget;
+    outSel.value = settings.outgoingTarget;
+    inSel.addEventListener('change', function () { patchSettings({ incomingTarget: inSel.value }); });
+    outSel.addEventListener('change', function () { patchSettings({ outgoingTarget: outSel.value }); });
+    const auto = panel.querySelector('.owl-auto');
     auto.checked = settings.autoIncoming;
-    auto.addEventListener('change', () => patchSettings({ autoIncoming: auto.checked }));
-    bar.querySelector('.owl-send-tr').addEventListener('click', translateComposer);
-    bar.querySelector('.owl-gear').addEventListener('click', toggleMenu);
-    footer.appendChild(bar);
-    renderStatus();
+    auto.addEventListener('change', function () { patchSettings({ autoIncoming: auto.checked }); });
+    const clockSwitch = panel.querySelector('.owl-clock-switch');
+    clockSwitch.checked = settings.showLocalTime !== false;
+    clockSwitch.addEventListener('change', function () { patchSettings({ showLocalTime: clockSwitch.checked }); });
+    panel.querySelector('.owl-send-tr').addEventListener('click', translateComposer);
+    panel.querySelector('.owl-gear').addEventListener('click', toggleMenu);
+    main.appendChild(panel);
+  }
+
+  function togglePanel(event) {
+    if (event) event.stopPropagation();
+    const panel = document.querySelector('.owl-panel');
+    if (panel) panel.hidden = !panel.hidden;
+  }
+
+  /* 发出方向：有译文时把 WhatsApp 发送键染紫，并接管 Enter / Alt+Enter */
+  let previewTimer = null;
+  let previewText = '';
+
+  function previewNode() {
+    let node = document.querySelector('.owl-send-preview');
+    if (node) return node;
+    const main = document.querySelector('#main');
+    if (!main) return null;
+    node = el('div', 'owl-send-preview');
+    node.hidden = true;
+    node.innerHTML = '<span class="owl-pv-label">译文</span><span class="owl-pv-text"></span><button type="button" class="owl-pv-apply">替换</button>';
+    node.querySelector('.owl-pv-apply').addEventListener('click', function (event) {
+      event.preventDefault();
+      applyPreview();
+    });
+    main.appendChild(node);
+    return node;
+  }
+
+  function sendButton() {
+    const icon = document.querySelector('#main footer span[data-icon="send"], #main footer span[data-icon="send-filled"]');
+    if (icon) return icon.closest('button');
+    const byLabel = document.querySelector('#main footer button[aria-label*="发送"], #main footer button[aria-label*="Send"]');
+    return byLabel || null;
+  }
+
+  function markSendState() {
+    const btn = sendButton();
+    if (!btn) return;
+    const ready = Boolean(previewText) && hasCjk(composer() ? composer().innerText : '');
+    btn.classList.toggle('owl-send-ready', ready);
+    if (ready) btn.setAttribute('title', 'Enter 发送译文 · Alt+Enter 发送原文');
+    else btn.removeAttribute('title');
+  }
+
+  function watchSendButton() {
+    setInterval(markSendState, 800);
+    document.addEventListener('input', markSendState, true);
+  }
+
+  function applyPreview() {
+    if (!previewText) return false;
+    const box = composer();
+    if (!box) return false;
+    box.focus();
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand('insertText', false, previewText);
+    box.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    return true;
+  }
+
+  function bindComposerPreview() {
+    const box = composer();
+    if (!box || box.dataset.owlBound) return;
+    box.dataset.owlBound = '1';
+    box.addEventListener('input', function () {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(runPreview, 700);
+    });
+    box.addEventListener('keydown', function (event) {
+      if (!settings.enabled) return;
+      if (event.key !== 'Enter' || event.isComposing) return;
+      if (event.altKey) return; // Alt+Enter：走 WhatsApp 默认，发原文
+      if (event.shiftKey) return;
+      const text = box.innerText.trim();
+      if (!text || !hasCjk(text) || !previewText) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const translated = previewText;
+      if (applyPreview()) {
+        setTimeout(function () {
+          const btn = sendButton();
+          if (btn) btn.click();
+          previewText = translated ? '' : '';
+          const node = document.querySelector('.owl-send-preview');
+          if (node) node.hidden = true;
+          markSendState();
+        }, 40);
+      }
+    }, true);
+  }
+
+  async function runPreview() {
+    if (!settings.enabled) return;
+    const box = composer();
+    if (!box) return;
+    const text = box.innerText.trim();
+    const node = previewNode();
+    if (!node) return;
+    if (!text || !hasCjk(text) || settings.outgoingTarget.indexOf('zh') === 0) {
+      node.hidden = true;
+      previewText = '';
+      markSendState();
+      return;
+    }
+    try {
+      const res = await requestTranslate([text], settings.outgoingTarget);
+      const out = res && res[0];
+      if (!out || out === text) {
+        node.hidden = true;
+        previewText = '';
+      } else {
+        previewText = out;
+        node.hidden = false;
+        node.querySelector('.owl-pv-text').textContent = out;
+      }
+    } catch (err) {
+      node.hidden = true;
+      previewText = '';
+    }
+    markSendState();
   }
 
   async function translateComposer() {
@@ -262,13 +472,14 @@
     if (!box) return;
     const text = box.innerText.trim();
     if (!text) return;
+    const target = settings.outgoingTarget || 'en';
     const btn = document.querySelector('.owl-send-tr');
     if (btn) {
       btn.disabled = true;
       btn.textContent = '翻译中…';
     }
     try {
-      const [out] = await requestTranslate([text], settings.target);
+      const [out] = await requestTranslate([text], target);
       if (out) {
         box.focus();
         const sel = window.getSelection();
@@ -287,7 +498,7 @@
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = '译输入框';
+        btn.textContent = '中文→目标';
       }
     }
   }
@@ -348,20 +559,26 @@
   async function patchSettings(patch) {
     const res = await chrome.runtime.sendMessage({ type: 'owl:setSettings', patch });
     if (res && res.ok) {
-      settings = res.settings;
+      settings = normalizeSettings(res.settings);
       applySettings();
     }
   }
 
   function applySettings() {
     document.documentElement.classList.toggle('owl-off', !settings.enabled);
-    const bar = document.querySelector('.owl-bar');
-    if (bar) {
-      const select = bar.querySelector('.owl-lang');
-      if (select && select.value !== settings.target) select.value = settings.target;
-      const auto = bar.querySelector('.owl-auto');
+    const panel = document.querySelector('.owl-panel');
+    if (panel) {
+      const inSel = panel.querySelector('.owl-lang-in');
+      const outSel = panel.querySelector('.owl-lang-out');
+      if (inSel && inSel.value !== settings.incomingTarget) inSel.value = settings.incomingTarget;
+      if (outSel && outSel.value !== settings.outgoingTarget) outSel.value = settings.outgoingTarget;
+      const auto = panel.querySelector('.owl-auto');
       if (auto) auto.checked = settings.autoIncoming;
+      const clockSwitch = panel.querySelector('.owl-clock-switch');
+      if (clockSwitch) clockSwitch.checked = settings.showLocalTime !== false;
     }
+    bindComposerPreview();
+    markSendState();
     if (settings.enabled) scan(document);
   }
 
@@ -435,7 +652,7 @@
   async function boot() {
     try {
       const res = await chrome.runtime.sendMessage({ type: 'owl:getSettings' });
-      if (res && res.ok) settings = res.settings;
+      if (res && res.ok) settings = normalizeSettings(res.settings);
     } catch (err) {
       /* 后台未就绪时用默认值 */
     }
@@ -450,6 +667,7 @@
       if (!settings.enabled) return;
       buildBar();
       scan(document);
+      renderClock();
     }, 4000);
     window.__OWL__ = { settings, stats, scan, translateNode, translateComposer };
   }

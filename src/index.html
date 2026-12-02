@@ -800,6 +800,8 @@
                     <div class="quote-preview-head">
                       <span><i></i><b id="quotePreviewLabel">实时预览</b></span>
                       <div class="quote-preview-actions">
+                         <button class="quote-tpl-btn" id="quoteTplChange" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.open('quote')">更换模板</button>
+                         <button class="quote-tpl-btn" id="quoteTplAdd" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.add('quote')">添加模板</button>
                          <div class="quote-lang-toggle" id="quoteLangToggle">
                            <button type="button" data-quote-lang="zh" class="is-active">中文</button>
                            <button type="button" data-quote-lang="en">English</button>
@@ -918,6 +920,14 @@
                              <span>目的港</span>
                              <input id="piPortDestination" type="text" placeholder="Lagos, Nigeria" autocomplete="off" />
                            </label>
+                           <label class="quote-field pi-freight-field">
+                             <span>运费 FREIGHT</span>
+                             <input id="piFreight" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
+                           </label>
+                           <label class="quote-field pi-freight-field">
+                             <span>保险费 INSURANCE</span>
+                             <input id="piInsurance" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
+                           </label>
                          </div>
                        </section>
 
@@ -1019,6 +1029,14 @@
                              <textarea id="piRemarks" rows="2" placeholder="包装、随机文件、备件等补充说明"></textarea>
                            </label>
                          </div>
+                           <div class="pi-show-row">
+                             <span class="pi-show-title">单据显示项</span>
+                             <label><input type="checkbox" data-pi-show="showPacking" /> 包装与装运</label>
+                             <label><input type="checkbox" data-pi-show="showPayment" /> 付款与条款</label>
+                             <label><input type="checkbox" data-pi-show="showDocs" /> 随货单据</label>
+                             <label><input type="checkbox" data-pi-show="showWarranty" /> 质保</label>
+                             <label><input type="checkbox" data-pi-show="showRemarks" /> 备注</label>
+                           </div>
                        </section>
 
                        <section class="quote-section">
@@ -1060,6 +1078,8 @@
                      <div class="quote-preview-head">
                        <span><i></i><b id="piPreviewLabel">实时预览</b></span>
                        <div class="quote-preview-actions">
+                         <button class="quote-tpl-btn" id="piTplChange" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.open('pi')">更换模板</button>
+                         <button class="quote-tpl-btn" id="piTplAdd" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.add('pi')">添加模板</button>
                          <div class="quote-lang-toggle" id="piLangToggle">
                            <button type="button" data-pi-lang="zh" class="is-active">中文</button>
                            <button type="button" data-pi-lang="en">English</button>
@@ -1269,6 +1289,18 @@
               <button class="ghost-btn" id="settingsAccioCopy" type="button">复制桥接地址</button>
               <button class="primary-btn" id="settingsAccioSave" type="button">保存通道</button>
             </div>
+            <div class="accio-tools">
+              <div class="accio-tools-bar">
+                <input id="accioToolSearch" type="text" spellcheck="false" placeholder="搜索 Accio 工具，如 translate、exchange、search" />
+                <button class="ghost-btn" id="accioToolLoad" type="button">载入工具</button>
+              </div>
+              <div class="accio-tool-list" id="accioToolList"></div>
+              <div class="accio-call">
+                <textarea id="accioArgs" rows="3" spellcheck="false" placeholder='工具参数（JSON），例如 {"keyword":"dump truck"}'></textarea>
+                <button class="primary-btn" id="accioRun" type="button">调用工具</button>
+              </div>
+              <pre class="accio-result" id="accioResult" hidden></pre>
+            </div>
           </section>
 
           <section class="settings-section">
@@ -1281,6 +1313,7 @@
             <div class="settings-actions">
               <button class="ghost-btn" id="extensionRefresh" type="button">重新读取</button>
               <button class="ghost-btn" id="extensionOpenDir" type="button">打开扩展目录</button>
+              <button class="ghost-btn" id="extensionProbe" type="button">检测页面注入</button>
             </div>
           </section>
 
@@ -1354,10 +1387,58 @@
     </div>
 
     <script src="./quote-i18n.js"></script>
+    <script src="./templates.js"></script>
     <script src="./quote.js"></script>
     <script src="./pi.js"></script>
     <script src="./chat.js"></script>
     <script src="./app.js"></script>
-  </body>
+  
+    <div class="modal-backdrop" id="tplModal" hidden>
+      <div class="modal tpl-modal" role="dialog" aria-modal="true">
+        <header class="tpl-head">
+          <div>
+            <h3 id="tplModalTitle">更换单据模板</h3>
+            <p>模板只换外观，已填的客户、产品、金额都不会动。</p>
+          </div>
+          <button class="tpl-close" id="tplClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="tpl-grid" id="tplGrid"></div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="tplAddModal" hidden>
+      <div class="modal tpl-add-modal" role="dialog" aria-modal="true">
+        <header class="tpl-head">
+          <div>
+            <h3>添加模板</h3>
+            <p>投喂 PDF / Excel / CSV，已填写的单据也能用；解析出字段后存成言界模板。</p>
+          </div>
+          <button class="tpl-close" id="tplAddClose" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="tpl-drop" id="tplDrop">
+          <span class="tpl-plus">+</span>
+          <b>点击选择，或把文件拖到这里</b>
+          <small>支持 .pdf .xlsx .xls .csv .txt</small>
+          <input type="file" id="tplFile" accept=".pdf,.xlsx,.xls,.csv,.txt" hidden />
+        </div>
+        <div class="tpl-form" id="tplForm" hidden>
+          <div class="tpl-form-row">
+            <label>模板名称 <input id="tplName" type="text" autocomplete="off" /></label>
+            <label>主色 <input id="tplAccent" type="color" value="#12352c" /></label>
+            <label>表格 <select id="tplTable">
+              <option value="head">色块表头</option>
+              <option value="rule">细线</option>
+              <option value="grid">全网格</option>
+            </select></label>
+          </div>
+          <p class="tpl-note" id="tplParseNote"></p>
+          <div class="tpl-form-actions">
+            <button class="quote-tertiary-btn" id="tplCancel" type="button">取消</button>
+            <button class="quote-primary-btn" id="tplSave" type="button">保存并应用</button>
+          </div>
+        </div>
+      </div>
+    </div>
+</body>
 </html>
 

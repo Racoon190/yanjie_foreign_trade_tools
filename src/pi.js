@@ -36,6 +36,26 @@
     DDP: '完税后交货：含海运、保险、关税与目的港费用。',
   };
 
+  // Incoterms 2020：卖方是否承担主运费 / 保险（决定 PI 上要不要分列这两行）
+  const TERM_INCLUDES = {
+    EXW: { freight: false, insurance: false },
+    FCA: { freight: false, insurance: false },
+    FAS: { freight: false, insurance: false },
+    FOB: { freight: false, insurance: false },
+    CFR: { freight: true, insurance: false },
+    CPT: { freight: true, insurance: false },
+    CIF: { freight: true, insurance: true },
+    CIP: { freight: true, insurance: true },
+    DAP: { freight: true, insurance: false },
+    DPU: { freight: true, insurance: false },
+    DDP: { freight: true, insurance: true },
+  };
+
+  function termIncludes(term) {
+    const key = String(term || 'FOB').toUpperCase();
+    return TERM_INCLUDES[key] || { freight: false, insurance: false };
+  }
+
   const LABELS = {
     zh: {
       title: '形式发票',
@@ -56,8 +76,11 @@
       unit: '单位',
       unitPrice: '单价',
       amount: '金额',
-      subtotal: '小计',
+      subtotal: '货值小计',
+      freight: '运费',
+      insurance: '保险费',
       total: '合计',
+      cifNote: 'CIF 价含海运费与保险费',
       inWords: '金额大写',
       payment: '付款方式',
       deposit: '定金',
@@ -109,8 +132,11 @@
       unit: 'Unit',
       unitPrice: 'Unit price',
       amount: 'Amount',
-      subtotal: 'Subtotal',
+      subtotal: 'Goods value',
+      freight: 'Freight',
+      insurance: 'Insurance',
       total: 'TOTAL',
+      cifNote: 'CIF includes freight and insurance',
       inWords: 'Amount in words',
       payment: 'Payment terms',
       deposit: 'Deposit',
@@ -282,6 +308,13 @@
       payment: '30% T/T 定金，余款发货前付清',
       delivery: '收到定金后 30 天内',
       bankCharge: 'All bank charges outside the seller’s bank are for the buyer’s account.',
+      freight: 0,
+      insurance: 0,
+      showPacking: true,
+      showPayment: true,
+      showDocs: true,
+      showWarranty: true,
+      showRemarks: true,
       documents: defaultDocuments('FOB'),
       warranty: '12 个月或 20,000 公里，以先到为准',
       remarks: '',
@@ -340,13 +373,19 @@
       return { ...item, qty, unitPrice, amount: round2(qty * unitPrice) };
     });
     const subtotal = round2(items.reduce((sum, item) => sum + item.amount, 0));
-    const total = subtotal;
+    const includes = termIncludes(piState.tradeTerm);
+    const freight = includes.freight ? round2(Math.max(0, numberOr(piState.freight, 0))) : 0;
+    const insurance = includes.insurance ? round2(Math.max(0, numberOr(piState.insurance, 0))) : 0;
+    const total = round2(subtotal + freight + insurance);
     const depositPct = Math.min(100, Math.max(0, numberOr(piState.depositPct, 0)));
     const deposit = round2((total * depositPct) / 100);
     const balance = round2(total - deposit);
     return {
       items,
       subtotal,
+      freight,
+      insurance,
+      includes,
       total,
       depositPct,
       deposit,
@@ -382,6 +421,9 @@
       termHint: $('piTermHint'),
       portLoading: $('piPortLoading'),
       portDestination: $('piPortDestination'),
+      freight: $('piFreight'),
+      insurance: $('piInsurance'),
+      showFlags: Array.from(document.querySelectorAll('[data-pi-show]')),
       items: $('piItems'),
       addItem: $('piAddItem'),
       packages: $('piPackages'),
@@ -433,6 +475,11 @@
     els.tradeTerm.value = piState.tradeTerm;
     els.portLoading.value = piState.portLoading;
     els.portDestination.value = piState.portDestination;
+    if (els.freight) els.freight.value = piState.freight || '';
+    if (els.insurance) els.insurance.value = piState.insurance || '';
+    for (const input of els.showFlags || []) {
+      input.checked = piState[input.dataset.piShow] !== false;
+    }
     els.packages.value = piState.packages;
     els.grossWeight.value = piState.grossWeight;
     els.volume.value = piState.volume;
@@ -600,16 +647,30 @@
       .join('  ·  ');
 
     const notes = [
-      `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>`,
-      `<p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>`,
-      `<p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>`,
-      `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>`,
-      `<p><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>`,
-      packing ? `<p><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : '',
-      docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : '',
-      piState.bankCharge ? `<p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>` : '',
-      piState.warranty ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>` : '',
-      piState.remarks ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>` : '',
+      piState.showPayment
+        ? `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>`
+        : '',
+      piState.showPayment
+        ? `<p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>`
+        : '',
+      piState.showPayment
+        ? `<p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>`
+        : '',
+      piState.showPayment
+        ? `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>`
+        : '',
+      piState.showPacking ? `<p class="paper-row-packing"><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>` : '',
+      piState.showPacking && packing ? `<p class="paper-row-packing"><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : '',
+      piState.showDocs && docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : '',
+      piState.showPayment && piState.bankCharge
+        ? `<p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>`
+        : '',
+      piState.showWarranty && piState.warranty
+        ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>`
+        : '',
+      piState.showRemarks && piState.remarks
+        ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>`
+        : '',
     ]
       .filter(Boolean)
       .join('');
@@ -664,8 +725,10 @@
 
       <div class="paper-total-box">
         <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal, currency)}</strong></div>
+        ${model.freight > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.freight)}</span><strong>${formatMoney(model.freight, currency)}</strong></div>` : ''}
+        ${model.insurance > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.insurance)}</span><strong>${formatMoney(model.insurance, currency)}</strong></div>` : ''}
         <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total, currency)}</strong></div>
-        <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}</small>
+        <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
       </div>
 
       <div class="paper-words">
@@ -694,8 +757,12 @@
   }
 
   function renderPreview() {
-    if (!elementCache?.paper) return;
-    elementCache.paper.innerHTML = buildPaperHtml(previewLanguage);
+    // 每次都重新取节点：模板缩略图/重排后缓存的节点可能已脱离文档
+    const paperNode = document.getElementById('piPaper') || (elementCache && elementCache.paper);
+    if (!paperNode) return;
+    if (elementCache && elementCache.paper !== paperNode) elementCache.paper = paperNode;
+    paperNode.innerHTML = buildPaperHtml(previewLanguage);
+    paperNode.setAttribute('data-hide-packing', piState.showPacking === false ? '1' : '0');
     for (const button of elementCache.langButtons) {
       button.classList.toggle('is-active', button.dataset.piLang === previewLanguage);
     }
@@ -748,6 +815,17 @@
     els.metricBalance.textContent = formatMoney(model.balance, piState.currency);
     els.metricBalanceNote.textContent = `${round2(100 - model.depositPct)}%`;
     if (els.termHint) els.termHint.textContent = TERM_NOTES[model.tradeTerm] || '';
+    const inc = model.includes || { freight: false, insurance: false };
+    if (els.freight) {
+      els.freight.disabled = !inc.freight;
+      els.freight.closest('.quote-field')?.classList.toggle('is-excluded', !inc.freight);
+      els.freight.placeholder = inc.freight ? '0.00' : '该术语不含运费';
+    }
+    if (els.insurance) {
+      els.insurance.disabled = !inc.insurance;
+      els.insurance.closest('.quote-field')?.classList.toggle('is-excluded', !inc.insurance);
+      els.insurance.placeholder = inc.insurance ? '0.00' : '该术语不含保险';
+    }
     els.libraryCount.textContent = String(readLibrary().length);
     window.QuoteI18n?.prefetch?.(
       [
@@ -1002,6 +1080,13 @@ ${buildPaperHtml(language)}
     );
     if (!validItems.length) problems.push('至少一行产品（品名、数量、单价）');
     if (!String(piState.payment || '').trim()) problems.push('付款方式');
+    const includes = termIncludes(piState.tradeTerm);
+    if (includes.freight && numberOr(piState.freight, 0) <= 0) {
+      problems.push(`${String(piState.tradeTerm).toUpperCase()} 的运费（FREIGHT）`);
+    }
+    if (includes.insurance && numberOr(piState.insurance, 0) <= 0) {
+      problems.push(`${String(piState.tradeTerm).toUpperCase()} 的保险费（INSURANCE）`);
+    }
     return problems;
   }
 
@@ -1078,8 +1163,10 @@ ${buildPaperHtml(language)}
       [els.grossWeight, 'grossWeight', 0, 0, 999999],
       [els.volume, 'volume', 0, 0, 9999],
       [els.depositPct, 'depositPct', 30, 0, 100],
+      [els.freight, 'freight', 0, 0, 9999999],
+      [els.insurance, 'insurance', 0, 0, 9999999],
     ];
-    for (const [node, key, min, max] of numberBindings) {
+    for (const [node, key, _default, min, max] of numberBindings) {
       if (!node) continue;
       node.addEventListener('input', () => {
         const value = Math.min(max, Math.max(min, numberOr(node.value, min)));
@@ -1095,6 +1182,22 @@ ${buildPaperHtml(language)}
         piState[key] = node.value;
         if (key === 'currency') renderItems();
         if (key === 'tradeTerm' && !piState.documents) piState.documents = defaultDocuments(node.value);
+        renderComputed();
+        scheduleSave();
+      });
+    }
+
+    // owl-free-pi-show-delegate：直接委托到 document，避免元素重建后监听丢失
+    document.addEventListener('change', (event) => {
+      const input = event.target && event.target.closest ? event.target.closest('[data-pi-show]') : null;
+      if (!input) return;
+      piState[input.dataset.piShow] = input.checked;
+      renderComputed();
+      scheduleSave();
+    });
+    for (const input of els.showFlags || []) {
+      input.addEventListener('change', () => {
+        piState[input.dataset.piShow] = input.checked;
         renderComputed();
         scheduleSave();
       });
@@ -1255,6 +1358,8 @@ ${buildPaperHtml(language)}
   }
 
   /* ---------------- 对外接口 ---------------- */
+
+  window.__YJ_PI__ = { state: () => piState, render: () => renderPreview() };
 
   window.PIApp = {
     init,

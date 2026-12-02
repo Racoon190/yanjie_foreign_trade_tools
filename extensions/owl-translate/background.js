@@ -7,10 +7,12 @@
 const DEFAULTS = {
   enabled: true,
   autoIncoming: true,
-  target: 'zh-CN',
+  incomingTarget: 'zh-CN',
+  outgoingTarget: 'en',
   engine: 'google',
   bridgeUrl: 'http://127.0.0.1:47821',
   showOriginal: true,
+  showLocalTime: true,
   outgoingAuto: false
 };
 
@@ -231,8 +233,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
           respond({ ok: true, removed: await cacheClear() });
           break;
         case 'owl:bridgeHealth': {
-          const h = await bridgeHealth(msg.bridgeUrl);
-          respond({ ok: true, ...h });
+          try {
+            const h = await bridgeHealth(msg.bridgeUrl);
+            respond({ ok: true, ...h });
+          } catch (error) {
+            respond({ ok: false, error: String((error && error.message) || error) });
+          }
           break;
         }
         default:

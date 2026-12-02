@@ -96,127 +96,6 @@
   opacity: 0.85;
 }
 
-/* 输入框上方的状态条 */
-.owl-bar {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 78px;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border: 1px solid rgba(17, 27, 33, 0.08);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 4px 14px rgba(11, 20, 26, 0.1);
-  font-size: 12px;
-  color: #3b4a54;
-  backdrop-filter: blur(6px);
-}
-
-.owl-brand {
-  font-weight: 600;
-  color: #111b21;
-  white-space: nowrap;
-}
-
-.owl-field {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.owl-field select,
-.owl-engine,
-.owl-bridge {
-  border: 1px solid rgba(17, 27, 33, 0.14);
-  border-radius: 6px;
-  background: #fff;
-  color: #111b21;
-  font-size: 12px;
-  padding: 2px 6px;
-}
-
-.owl-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.owl-switch input {
-  display: none;
-}
-
-.owl-switch i {
-  width: 30px;
-  height: 16px;
-  border-radius: 999px;
-  background: #cfd6dd;
-  position: relative;
-  transition: background 0.16s ease;
-}
-
-.owl-switch i::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.16s ease;
-}
-
-.owl-switch input:checked + i {
-  background: #f6a21b;
-}
-
-.owl-switch input:checked + i::after {
-  transform: translateX(14px);
-}
-
-.owl-act {
-  border: 1px solid rgba(17, 27, 33, 0.14);
-  border-radius: 6px;
-  background: #f7f8fa;
-  color: #3b4a54;
-  font-size: 12px;
-  padding: 3px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.owl-act:hover:not(:disabled) {
-  background: #eef1f4;
-}
-
-.owl-act:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.owl-gear {
-  padding: 3px 6px;
-}
-
-.owl-bar-note {
-  margin-left: auto;
-  font-size: 11px;
-  color: #8696a0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.owl-bar-note.is-warn {
-  color: #b54708;
-}
 
 /* 设置面板 */
 .owl-menu {
@@ -297,5 +176,201 @@
 html.owl-off .owl-bar,
 html.owl-off .owl-tr,
 html.owl-off .owl-block {
+  display: none !important;
+}
+
+
+/* 发出方向：输入框译文预览 */
+.owl-send-preview {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 44px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(246, 162, 27, 0.45);
+  border-radius: 10px;
+  background: #fffaf0;
+  box-shadow: 0 4px 14px rgba(11, 20, 26, 0.08);
+  font-size: 12px;
+  color: #4a3b1c;
+}
+
+.owl-send-preview[hidden] {
+  display: none !important;
+}
+
+.owl-pv-label {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.owl-pv-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.owl-pv-apply {
+  flex: 0 0 auto;
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  border-radius: 6px;
+  background: #fff;
+  color: #b45309;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+
+/* ---------------- v1.1.0 缩略块 ---------------- */
+
+.owl-bar {
+  position: absolute;
+  top: 8px;
+  right: 60px;
+  left: auto;
+  bottom: auto;
+  z-index: 7;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.owl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(17, 27, 33, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(11, 20, 26, 0.12);
+  font-size: 12px;
+  color: #3b4a54;
+  cursor: pointer;
+}
+
+.owl-chip:hover {
+  background: #fff;
+  color: #111b21;
+}
+
+.owl-chip-ico {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.owl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.owl-dot.is-off {
+  background: #cbd5d1;
+}
+
+.owl-panel {
+  position: absolute;
+  top: 40px;
+  right: 16px;
+  z-index: 2147483000;
+  width: 268px;
+  padding: 12px 14px 10px;
+  border: 1px solid rgba(17, 27, 33, 0.1);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(11, 20, 26, 0.16);
+  font-size: 12.5px;
+  color: #111b21;
+}
+
+.owl-panel[hidden] {
+  display: none !important;
+}
+
+.owl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.owl-panel .owl-field,
+.owl-panel .owl-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.owl-panel-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.owl-tip {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(17, 27, 33, 0.08);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8696a0;
+}
+
+/* 有译文待发时，WhatsApp 发送键变紫 */
+#main footer button.owl-send-ready,
+#main footer button.owl-send-ready:hover {
+  background: #7c3aed !important;
+  color: #fff !important;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.18);
+}
+
+#main footer button.owl-send-ready span[data-icon] {
+  color: #fff !important;
+}
+
+/* 译文预览贴输入框上沿 */
+.owl-send-preview {
+  bottom: 72px;
+}
+
+
+/* 客户当地时间：贴在聊天头部下方 */
+.owl-clock {
+  position: absolute;
+  top: 62px;
+  left: 18px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid rgba(17, 27, 33, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  font-size: 11.5px;
+  color: #3b4a54;
+  box-shadow: 0 1px 3px rgba(11, 20, 26, 0.08);
+  pointer-events: none;
+}
+
+.owl-clock[hidden] {
   display: none !important;
 }

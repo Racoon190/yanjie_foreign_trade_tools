@@ -1642,3 +1642,282 @@ body[data-tab="quote"] .status-light {
   font-size: 6px;
   line-height: 1.5;
 }
+
+
+/* ---------------- PI：价格构成与单据显示项 ---------------- */
+.quote-field.is-excluded span {
+  color: #9aa6a0;
+}
+
+.quote-field.is-excluded input {
+  background: #f3f5f4;
+  color: #9aa6a0;
+  cursor: not-allowed;
+}
+
+.pi-show-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #fbfcfb;
+  font-size: 12.5px;
+  color: #3b4a54;
+}
+
+.pi-show-title {
+  font-weight: 600;
+  color: #111b21;
+}
+
+.pi-show-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+
+/* ---------------- 单据模板 ---------------- */
+.quote-tpl-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 7px;
+  background: #fff;
+  color: #3b4a54;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quote-tpl-btn:hover {
+  border-color: #12352c;
+  color: #12352c;
+}
+
+.tpl-modal {
+  width: min(860px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px 22px;
+}
+
+.tpl-add-modal {
+  width: min(620px, 92vw);
+  padding: 20px 22px 22px;
+}
+
+.tpl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.tpl-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.tpl-head p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: #7b8783;
+}
+
+.tpl-close {
+  border: 0;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  color: #8696a0;
+  cursor: pointer;
+}
+
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.tpl-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(17, 27, 33, 0.1);
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tpl-card:hover {
+  border-color: #b9c6d6;
+}
+
+.tpl-card.is-active {
+  border-color: #12352c;
+  box-shadow: 0 0 0 2px rgba(18, 53, 44, 0.12);
+}
+
+.tpl-thumb {
+  position: relative;
+  height: 168px;
+  overflow: hidden;
+  border: 1px solid rgba(17, 27, 33, 0.06);
+  border-radius: 8px;
+  background: #f4f6f5;
+}
+
+.tpl-thumb-paper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 210mm;
+  min-height: 297mm;
+  transform: scale(0.33);
+  transform-origin: top left;
+  box-shadow: none !important;
+  padding: 12mm !important;
+}
+
+.tpl-meta strong {
+  display: block;
+  font-size: 12.5px;
+  color: #12211c;
+}
+
+.tpl-meta span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #8696a0;
+}
+
+.tpl-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 7px;
+  border: 1px solid rgba(217, 45, 32, 0.3);
+  border-radius: 6px;
+  background: #fff;
+  color: #b42318;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.tpl-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 34px 20px;
+  border: 1.5px dashed rgba(18, 53, 44, 0.28);
+  border-radius: 14px;
+  background: #f7faf8;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.tpl-drop:hover,
+.tpl-drop.is-over {
+  border-color: #12352c;
+  background: #eef5f1;
+}
+
+.tpl-plus {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #12352c;
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.tpl-drop b {
+  font-size: 13px;
+  color: #12211c;
+}
+
+.tpl-drop small {
+  font-size: 11px;
+  color: #8696a0;
+}
+
+.tpl-form {
+  margin-top: 16px;
+}
+
+.tpl-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tpl-form-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #6b7c76;
+}
+
+.tpl-form-row input[type='text'] {
+  height: 30px;
+  min-width: 160px;
+  padding: 0 9px;
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 7px;
+}
+
+.tpl-form-row input[type='color'] {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 7px;
+  background: #fff;
+}
+
+.tpl-form-row select {
+  height: 30px;
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 7px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.tpl-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: #8696a0;
+}
+
+.tpl-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+
+/* 单据显示项：包装与装运 */
+.quote-paper[data-hide-packing="1"] .paper-row-packing {
+  display: none !important;
+}

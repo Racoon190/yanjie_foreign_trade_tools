@@ -24,15 +24,17 @@ function send(msg) {
 }
 
 async function load() {
-  const target = $('target');
-  target.innerHTML = LANGS.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  const options = LANGS.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  $('incomingTarget').innerHTML = options;
+  $('outgoingTarget').innerHTML = options;
 
   const res = await send({ type: 'owl:getSettings' });
   const s = (res && res.settings) || {};
   $('enabled').checked = s.enabled !== false;
   $('auto').checked = s.autoIncoming !== false;
   $('orig').checked = s.showOriginal !== false;
-  target.value = s.target || 'zh-CN';
+  $('incomingTarget').value = s.incomingTarget || s.target || 'zh-CN';
+  $('outgoingTarget').value = s.outgoingTarget || 'en';
   $('engine').value = s.engine || 'google';
   $('bridge').value = s.bridgeUrl || 'http://127.0.0.1:47821';
 
@@ -47,7 +49,8 @@ function patch(part) {
 $('enabled').addEventListener('change', (e) => patch({ enabled: e.target.checked }));
 $('auto').addEventListener('change', (e) => patch({ autoIncoming: e.target.checked }));
 $('orig').addEventListener('change', (e) => patch({ showOriginal: e.target.checked }));
-$('target').addEventListener('change', (e) => patch({ target: e.target.value }));
+$('incomingTarget').addEventListener('change', (e) => patch({ incomingTarget: e.target.value }));
+$('outgoingTarget').addEventListener('change', (e) => patch({ outgoingTarget: e.target.value }));
 $('engine').addEventListener('change', (e) => patch({ engine: e.target.value }));
 $('bridge').addEventListener('change', (e) => patch({ bridgeUrl: e.target.value.trim() }));
 
@@ -58,8 +61,10 @@ $('ping').addEventListener('click', async () => {
   if (res && res.ok) {
     const tools = res.data && res.data.gateway && res.data.gateway.tools;
     note.textContent = `桥接可用${tools ? ` · Accio 工具 ${tools}` : ''}。翻译仍走 Google，桥接负责工具通道。`;
+  } else if (res && res.status) {
+    note.textContent = `桥接有响应但状态异常：HTTP ${res.status}`;
   } else {
-    note.textContent = '桥接未启动：先打开言界（YanJie Desk），或在言界设置里启动 Accio 通道。';
+    note.textContent = `桥接连不上（${(res && res.error) || '网络被拦截'}）。确认言界在运行，端口 47821 可访问。`;
   }
 });
 

@@ -1643,6 +1643,56 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('webview:probe', async (_event, host) => {
+    const pattern = /whatsapp.com$/.test(String(host || '')) ? /web\.whatsapp\.com/ : null;
+    if (!pattern) return { ok: false, message: 'unsupported host' };
+    const target = webContents.getAllWebContents().find((wc) => pattern.test(wc.getURL()));
+    if (!target) return { ok: false, message: '页签未加载' };
+    try {
+      const value = await target.executeJavaScript(
+        `(function () {
+          var all = document.querySelectorAll('*');
+          var hosts = 0;
+          for (var i = 0; i < all.length; i += 1) { if (all[i].shadowRoot) hosts += 1; }
+          var scripts = Array.prototype.slice
+            .call(document.querySelectorAll('script[src^="chrome-extension://"]'))
+            .map(function (s) { return s.src; });
+          var marks = Array.prototype.slice
+            .call(document.querySelectorAll('[id*="okki"],[class*="okki"],[id*="xiaoman"],[class*="xiaoman"]'))
+            .slice(0, 5)
+            .map(function (el) { return el.id || el.className; });
+          return {
+            url: location.href,
+            shadowHosts: hosts,
+            owlBar: !!document.querySelector('.owl-bar'),
+            extScripts: scripts.slice(0, 5),
+            markers: marks,
+          };
+        })()`
+      );
+      return { ok: true, value };
+    } catch (error) {
+      return { ok: false, message: String(error && error.message) };
+    }
+  });
+
+  ipcMain.handle('template:parse', async (_event, filePath) => {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) return { ok: false, message: '文件不存在' };
+      const ext = path.extname(filePath).toLowerCase();
+      const name = path.basename(filePath, ext);
+      let text = '';
+      if (ext === '.csv' || ext === '.txt') text = fs.readFileSync(filePath, 'utf8');
+      else if (ext === '.xlsx') text = await readXlsxText(filePath);
+      else if (ext === '.pdf') text = readPdfText(filePath);
+      else if (ext === '.xls') return { ok: false, message: '旧版 .xls 需要先另存为 .xlsx' };
+      else return { ok: false, message: '暂不支持 ' + ext };
+      return { ok: true, chars: text.length, text: text.slice(0, 4000), fields: detectDocFields(text), name };
+    } catch (error) {
+      return { ok: false, message: String((error && error.message) || error) };
+    }
+  });
+
   ipcMain.handle('accio:status', () => accioBridge.status());
 
   ipcMain.handle('accio:configure', async (_event, patch) => {
@@ -2356,6 +2406,175 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  const sampleCsv = path.join(SMOKE_DIR, 'sample-pi.csv');
+  fs.writeFileSync(
+    sampleCsv,
+    [
+      'PROFORMA INVOICE',
+      'PI No.: PI-2026-8899',
+      'Buyer: ACME TRADING LTD',
+      'Seller: Shandong Wanchi Group',
+      'Trade term: CIF Lagos',
+      'Port of loading: Qingdao, China',
+      'Packing: 2 units / GW 5000 KGS / 80 CBM',
+      'Total: USD 52,000.00',
+      'Payment terms: 30% T/T deposit',
+    ].join('\n'),
+    'utf8'
+  );
+
+  // 模板：切换只换外观，数据与合计不能变；投喂文件要能解析出单据字段
+  const tplScript = `(async function () {
+    const api = window.__YJ_TEST__;
+    api.closeSettings();
+    api.activate('quote');
+    await new Promise(function (r) { setTimeout(r, 400); });
+    const paper = document.getElementById('quotePaper');
+    const beforeTotal = (paper.querySelector('.paper-total-row.is-grand') || {}).textContent || '';
+    const beforeBuyer = (paper.querySelector('.paper-meta strong') || {}).textContent || '';
+    document.getElementById('quoteTplChange').click();
+    await new Promise(function (r) { setTimeout(r, 350); });
+    const cards = document.querySelectorAll('#tplGrid .tpl-card');
+    const modalOpen = !document.getElementById('tplModal').hidden;
+    const ocean = Array.from(cards).find(function (c) { return c.dataset.tplId === 'ocean'; });
+    if (ocean) ocean.click();
+    await new Promise(function (r) { setTimeout(r, 500); });
+    const afterTotal = (paper.querySelector('.paper-total-row.is-grand') || {}).textContent || '';
+    const afterBuyer = (paper.querySelector('.paper-meta strong') || {}).textContent || '';
+    const applied = paper.getAttribute('data-tpl') === 'ocean';
+    const th = paper.querySelector('.paper-table thead th');
+    const headColor = th ? getComputedStyle(th).backgroundColor : '';
+    const parsed = await window.desktop.parseTemplateFile(${JSON.stringify(sampleCsv)});
+    const parseOk = Boolean(parsed && parsed.ok && (parsed.fields || []).length >= 4);
+    return {
+      ok: cards.length >= 4 && modalOpen && applied && beforeTotal === afterTotal && beforeBuyer === afterBuyer && parseOk,
+      cards: cards.length,
+      modalOpen: modalOpen,
+      applied: applied,
+      totalKept: beforeTotal === afterTotal,
+      buyerKept: beforeBuyer === afterBuyer,
+      headColor: headColor,
+      parseOk: parseOk,
+      fields: (parsed && parsed.fields) || [],
+      chars: parsed && parsed.chars,
+    };
+  })()`;
+  await runCheck('doc-templates', tplScript);
+
+  // PI 业务逻辑：CIF 必须分列运费与保险，合计 = 货值 + 运费 + 保险；显示开关要能裁剪条款
+  await runCheck(
+    'pi-cif-breakdown',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.closeSettings();
+      api.activate('quote');
+      await new Promise(function (r) { setTimeout(r, 400); });
+      document.querySelector('[data-quote-tab="pi"]').click();
+      await new Promise(function (r) { setTimeout(r, 400); });
+      const enBtn = document.querySelector('[data-pi-lang="en"]');
+      if (enBtn) enBtn.click();
+
+      function setValue(id, value, evt) {
+        const node = document.getElementById(id);
+        node.value = value;
+        node.dispatchEvent(new Event(evt || 'input', { bubbles: true }));
+      }
+      function money(text) {
+        const num = String(text).replace(/[^0-9.]/g, '');
+        return num ? parseFloat(num) : 0;
+      }
+      function rows() {
+        return Array.from(document.querySelectorAll('#piPaper .paper-total-row')).map(function (row) {
+          return {
+            label: row.children[0].textContent.trim(),
+            value: money(row.children[1].textContent),
+            grand: row.classList.contains('is-grand'),
+          };
+        });
+      }
+
+      setValue('piBuyer', 'CIF Test Buyer Ltd');
+      setValue('piPortDestination', 'Lagos, Nigeria');
+      setValue('piTradeTerm', 'CIF', 'change');
+      await new Promise(function (r) { setTimeout(r, 250); });
+
+      const freightInput = document.getElementById('piFreight');
+      const insuranceInput = document.getElementById('piInsurance');
+      const enabledOnCif = !freightInput.disabled && !insuranceInput.disabled;
+
+      const row = document.querySelector('#piItems .quote-item');
+      const desc = row.querySelector('[data-item-field="description"]');
+      desc.value = 'HOWO 371 dump truck 6x4';
+      desc.dispatchEvent(new Event('input', { bubbles: true }));
+      const qty = row.querySelector('[data-item-field="qty"]');
+      qty.value = '2';
+      qty.dispatchEvent(new Event('input', { bubbles: true }));
+      const price = row.querySelector('[data-item-field="unitPrice"]');
+      price.value = '1000';
+      price.dispatchEvent(new Event('input', { bubbles: true }));
+      setValue('piFreight', '1200');
+      setValue('piInsurance', '300');
+      await new Promise(function (r) { setTimeout(r, 700); });
+
+      const list = rows();
+      const subtotalRow = list.find(function (x) { return /Goods value|货值/i.test(x.label); });
+      const freightRow = list.find(function (x) { return /Freight|运费/i.test(x.label); });
+      const insRow = list.find(function (x) { return /Insurance|保险/i.test(x.label); });
+      const grandRow = list.find(function (x) { return x.grand; });
+      const subtotal = subtotalRow ? subtotalRow.value : 0;
+      const grand = grandRow ? grandRow.value : 0;
+      const mathOk = Boolean(freightRow && insRow && subtotal === 2000 && grand === 3500);
+
+      // FOB：两项置灰，且单据不出现运费/保险行
+      setValue('piTradeTerm', 'FOB', 'change');
+      await new Promise(function (r) { setTimeout(r, 500); });
+      const disabledOnFob = freightInput.disabled && insuranceInput.disabled;
+      const fobRows = rows();
+      const fobExcludes = !fobRows.some(function (x) { return /Freight|运费|Insurance|保险/i.test(x.label); });
+      const fobGrand = (fobRows.find(function (x) { return x.grand; }) || {}).value;
+
+      setValue('piTradeTerm', 'CIF', 'change');
+      await new Promise(function (r) { setTimeout(r, 500); });
+
+      // 显示开关：关掉「包装与装运」后单据不再出现 Shipment
+      const flag = document.querySelector('[data-pi-show="showPacking"]');
+      const before = /Shipment/i.test(document.getElementById('piPaper').innerText);
+      flag.checked = false;
+      flag.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(function (r) { setTimeout(r, 500); });
+      const packingRow = document.querySelector('#piPaper .paper-row-packing');
+      const after = packingRow ? getComputedStyle(packingRow).display === 'none' : !/Shipment/i.test(document.getElementById('piPaper').innerText);
+      const flagChecked = flag.checked;
+      const stateAfterToggle = window.__YJ_PI__ ? window.__YJ_PI__.state().showPacking : 'no-hook';
+      if (window.__YJ_PI__) window.__YJ_PI__.render();
+      await new Promise(function (r) { setTimeout(r, 300); });
+      const afterForceRender = /Shipment/i.test(document.getElementById('piPaper').innerText);
+      const paperLen = document.getElementById('piPaper').innerHTML.length;
+      flag.checked = true;
+      flag.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(function (r) { setTimeout(r, 300); });
+
+      return {
+        ok: enabledOnCif && mathOk && disabledOnFob && fobExcludes && fobGrand === 2000 && before === true && after === false,
+        enabledOnCif: enabledOnCif,
+        rows: list,
+        subtotal: subtotal,
+        grand: grand,
+        mathOk: mathOk,
+        disabledOnFob: disabledOnFob,
+        fobExcludes: fobExcludes,
+        fobGrand: fobGrand,
+        shipmentBefore: before,
+        shipmentAfter: after,
+        flagChecked: flagChecked,
+        stateAfterToggle: stateAfterToggle,
+        afterForceRender: afterForceRender,
+        paperLen: paperLen,
+        paperHead: document.getElementById('piPaper').innerText.slice(0, 160),
+      };
+    })()`
+  );
+
   // 回归：设置里的「+ 添加服务」必须真的加出一行（原 bug：被存储里的旧数据覆盖）
   await runCheck(
     'mcp-add-row',
@@ -2522,6 +2741,107 @@ app.on('second-instance', () => {
   mainWindow.show();
   mainWindow.focus();
 });
+
+
+/* ---------------- 模板文件解析（PDF / Excel / CSV） ---------------- */
+
+function detectDocFields(text) {
+  const t = String(text || '');
+  const rules = [
+    ['PI 单号', /(proforma\s*invoice|PI)\s*(no\.?|number|#)?/i],
+    ['买方', /(buyer|consignee|messrs|applicant|买方)/i],
+    ['卖方', /(seller|exporter|beneficiary|shipper|卖方)/i],
+    ['贸易术语', /\b(EXW|FOB|CFR|CIF|DAP|DDP)\b/],
+    ['装运港', /(port\s*of\s*loading|loading\s*port|装运港)/i],
+    ['目的港', /(port\s*of\s*discharge|destination|目的港)/i],
+    ['付款方式', /(payment\s*terms?|T\/T|L\/C|付款)/i],
+    ['金额合计', /(total|amount|合计|总计)/i],
+    ['HS 编码', /(hs\s*code|商品编码)/i],
+    ['箱单信息', /(packing|gross\s*weight|CBM|件数|毛重)/i],
+    ['银行信息', /(bank|swift|account\s*no|开户行|账号)/i],
+    ['有效期', /(validity|valid\s*until|有效期)/i],
+  ];
+  const hit = rules.filter(([, re]) => re.test(t)).map(([name]) => name);
+  return hit;
+}
+
+function readPdfText(filePath) {
+  const zlib = require('zlib');
+  const buf = fs.readFileSync(filePath);
+  const chunks = [];
+  const raw = buf.toString('latin1');
+  const re = /stream\r?\n([\s\S]*?)endstream/g;
+  let match;
+  while ((match = re.exec(raw)) !== null) {
+    const body = Buffer.from(match[1], 'latin1');
+    let decoded = null;
+    try {
+      decoded = zlib.inflateSync(body).toString('latin1');
+    } catch {
+      decoded = match[1];
+    }
+    const pieces = [];
+    const tj = /\(((?:\\.|[^\\()])*)\)\s*(?:Tj|'|")/g;
+    let m;
+    while ((m = tj.exec(decoded)) !== null) pieces.push(m[1]);
+    const arr = /\[((?:[^\[\]]|\\\])*)\]\s*TJ/g;
+    while ((m = arr.exec(decoded)) !== null) {
+      const inner = m[1];
+      const seg = /\(((?:\\.|[^\\()])*)\)/g;
+      let s2;
+      while ((s2 = seg.exec(inner)) !== null) pieces.push(s2[1]);
+    }
+    if (pieces.length) chunks.push(pieces.join(''));
+  }
+  return chunks
+    .join('\n')
+    .replace(/\\([nrt])/g, ' ')
+    .replace(/\\/g, '')
+    .trim();
+}
+
+async function readXlsxText(filePath) {
+  const os = require('os');
+  const { execFile } = require('child_process');
+  const tmp = path.join(os.tmpdir(), 'yanjie-xlsx-' + Date.now());
+  fs.mkdirSync(tmp, { recursive: true });
+  const zipCopy = path.join(tmp, 'book.zip');
+  fs.copyFileSync(filePath, zipCopy);
+  const unzipDir = path.join(tmp, 'unzipped');
+  await new Promise((resolve, reject) => {
+    execFile(
+      'powershell',
+      ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipCopy}' -DestinationPath '${unzipDir}' -Force`],
+      { timeout: 30000 },
+      (error) => (error ? reject(error) : resolve())
+    );
+  });
+  const readIf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
+  const shared = readIf(path.join(unzipDir, 'xl', 'sharedStrings.xml'));
+  const strings = [];
+  const si = /<si>([\s\S]*?)<\/si>/g;
+  let m;
+  while ((m = si.exec(shared)) !== null) {
+    strings.push((m[1].match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join(''));
+  }
+  const sheet = readIf(path.join(unzipDir, 'xl', 'worksheets', 'sheet1.xml'));
+  const cells = [];
+  const cellRe = /<c[^>]*?(?:t="([^"]*)")?[^>]*>([\s\S]*?)<\/c>/g;
+  while ((m = cellRe.exec(sheet)) !== null) {
+    const type = m[1];
+    const inner = m[2] || '';
+    const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+    if (v == null) {
+      const inline = (inner.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1];
+      if (inline) cells.push(inline);
+      continue;
+    }
+    if (type === 's') cells.push(strings[Number(v)] || '');
+    else cells.push(v);
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return cells.join(' | ');
+}
 
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;

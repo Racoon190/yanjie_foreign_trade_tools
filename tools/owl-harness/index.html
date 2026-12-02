@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Owl harness</title>
+    <style>
+      body { font: 14px sans-serif; }
+      #main { position: relative; height: 520px; display: flex; flex-direction: column; }
+      .messages { flex: 1; padding: 10px; }
+      .message-in, .message-out { position: relative; margin: 8px 0; }
+      .copyable-text { background: #fff; padding: 8px; border-radius: 8px; }
+      footer { padding: 10px; border-top: 1px solid #ddd; position: relative; }
+      #box { min-height: 40px; border: 1px solid #ccc; }
+    </style>
+    <script>
+      // 扩展后台的替身：直接实现翻译接口，验证内容脚本的注入与渲染
+      window.chrome = {
+        runtime: {
+          sendMessage: async (msg) => {
+            if (!msg || !msg.type) return { ok: false };
+            if (msg.type === 'owl:getSettings') {
+              return { ok: true, settings: JSON.parse(localStorage.getItem('owl:test') || '{}') };
+            }
+            if (msg.type === 'owl:setSettings') {
+              const next = Object.assign(JSON.parse(localStorage.getItem('owl:test') || '{}'), msg.patch || {});
+              localStorage.setItem('owl:test', JSON.stringify(next));
+              return { ok: true, settings: next };
+            }
+            if (msg.type === 'owl:translate') {
+              const results = [];
+              for (const text of msg.texts) {
+                const url =
+                  'https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=auto&tl=' +
+                  encodeURIComponent(msg.target) +
+                  '&q=' +
+                  encodeURIComponent(text);
+                const res = await fetch(url);
+                const data = await res.json();
+                results.push((data[0] || []).map((seg) => seg[0] || '').join('').trim());
+              }
+              return { ok: true, results, engine: 'google' };
+            }
+            return { ok: false };
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <div id="main">
+      <div class="messages">
+        <div class="message-in" data-id="false_2348012345678@c.us_ABCDEF">
+          <div class="copyable-text"><span class="selectable-text">Hello, please confirm the destination port and the delivery time.</span></div>
+        </div>
+        <div class="message-out">
+          <div class="copyable-text"><span class="selectable-text">We can ship within 30 days.</span></div>
+        </div>
+      </div>
+      <footer>
+        <div id="box" contenteditable="true"></div>
+        <button id="send" aria-label="发送"><span data-icon="send">➤</span></button>
+      </footer>
+    </div>
+
+    <script src="../../extensions/owl-translate/glossary.js"></script>
+    <script src="../../extensions/owl-translate/clocks.js"></script>
+    <script src="../../extensions/owl-translate/content.js"></script>
+    <script>
+      window.__RESULT__ = null;
+      setTimeout(async () => {
+        try {
+          const bar = !!document.querySelector('.owl-bar');
+          const block = document.querySelector('#main .message-in .owl-block');
+          const incomingText = block ? block.textContent.trim() : '';
+          const box = document.getElementById('box');
+          box.focus();
+          document.execCommand('insertText', false, '你好，请确认装运港和目的港，我们三十天内可以发货。');
+          box.dispatchEvent(new InputEvent('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 4000));
+          const pv = document.querySelector('.owl-send-preview');
+          const previewVisibleBefore = !!(pv && !pv.hidden);
+          const previewTextBefore = pv ? pv.querySelector('.owl-pv-text').textContent : '';
+          const sendBtn = document.getElementById('send');
+          const purple = sendBtn.classList.contains('owl-send-ready');
+          let clicks = 0;
+          sendBtn.addEventListener('click', () => { clicks += 1; });
+          // Enter：应发译文
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 300));
+          const sentText = box.innerText.trim();
+          const enterSentTranslation = clicks === 1 && !/[\u4e00-\u9fff]/.test(sentText);
+          window.__RESULT__ = {
+            purple,
+            enterSentTranslation,
+            sentText,
+            bar,
+            incomingText,
+            incomingHasCjk: /[\u4e00-\u9fff]/.test(incomingText),
+            previewVisible: previewVisibleBefore,
+            previewText: previewTextBefore,
+            previewIsEnglish: previewTextBefore ? !/[\u4e00-\u9fff]/.test(previewTextBefore) : false,
+            incomingTarget: document.querySelector('.owl-lang-in') ? document.querySelector('.owl-lang-in').value : '',
+            outgoingTarget: document.querySelector('.owl-lang-out') ? document.querySelector('.owl-lang-out').value : '',
+            panelHidden: document.querySelector('.owl-panel') ? document.querySelector('.owl-panel').hidden : null,
+            clockText: (document.querySelector('.owl-clock') || {}).textContent || '',
+          };
+        } catch (error) {
+          window.__RESULT__ = { error: String(error && error.message) };
+        }
+      }, 2500);
+    </script>
+  </body>
+</html>

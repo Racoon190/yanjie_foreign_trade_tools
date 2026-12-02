@@ -1704,3 +1704,101 @@ kbd {
   padding: 0 10px;
   font-size: 11px;
 }
+
+
+/* ---------------- Accio 工具面板 ---------------- */
+.accio-tools {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.accio-tools-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.accio-tools-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12.5px;
+}
+
+.accio-tool-list {
+  max-height: 168px;
+  overflow-y: auto;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfb;
+}
+
+.accio-tool {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid rgba(17, 27, 33, 0.05);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.accio-tool:hover {
+  background: #f1f5f2;
+}
+
+.accio-tool.is-active {
+  background: #e8f2ec;
+}
+
+.accio-tool strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.accio-tool span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accio-call {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+
+.accio-call textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  resize: vertical;
+}
+
+.accio-result {
+  margin: 8px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #10231c;
+  color: #d7f0e3;
+  font: 11.5px/1.5 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+}

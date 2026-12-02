@@ -1009,7 +1009,10 @@
         : '',
     ].join('');
 
-    elementCache.paper.innerHTML = `
+    const paperNode = document.getElementById('quotePaper') || elementCache.paper;
+    if (!paperNode) return;
+    if (paperNode !== elementCache.paper) elementCache.paper = paperNode;
+    paperNode.innerHTML = `
       <header class="paper-header">
         <div class="paper-brand">
           <div class="paper-mark">Q</div>

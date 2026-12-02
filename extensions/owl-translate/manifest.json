@@ -2,10 +2,13 @@
   "manifest_version": 3,
   "name": "猫头鹰实时翻译 🦉",
   "short_name": "猫头鹰翻译",
-  "version": "1.0.0",
-  "description": "WhatsApp 网页版实时的双向翻译：来消息自动出译文，输入框先译后发，外贸术语不串味。",
+  "version": "1.1.0",
+  "description": "WhatsApp 网页版实时双向翻译：收到译中文，发中文自动出英文预览，Enter 发译文、Alt+Enter 发原文。",
   "minimum_chrome_version": "110",
-  "permissions": ["storage", "activeTab"],
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
   "host_permissions": [
     "https://web.whatsapp.com/*",
     "https://translate.googleapis.com/*",
@@ -35,17 +38,29 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://web.whatsapp.com/*"],
-      "js": ["glossary.js", "content.js"],
-      "css": ["content.css"],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "glossary.js",
+        "clocks.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["icons/*.png"],
-      "matches": ["https://web.whatsapp.com/*"]
+      "resources": [
+        "icons/*.png"
+      ],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ]
     }
   ]
 }

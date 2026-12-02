@@ -163,10 +163,36 @@ const elements = {
   settingsAccioTest: document.getElementById('settingsAccioTest'),
   settingsAccioCopy: document.getElementById('settingsAccioCopy'),
   settingsAccioSave: document.getElementById('settingsAccioSave'),
+  accioToolSearch: document.getElementById('accioToolSearch'),
+  accioToolLoad: document.getElementById('accioToolLoad'),
+  accioToolList: document.getElementById('accioToolList'),
+  accioArgs: document.getElementById('accioArgs'),
+  accioRun: document.getElementById('accioRun'),
+  accioResult: document.getElementById('accioResult'),
   extensionList: document.getElementById('extensionList'),
+  quoteTplChange: document.getElementById('quoteTplChange'),
+  quoteTplAdd: document.getElementById('quoteTplAdd'),
+  piTplChange: document.getElementById('piTplChange'),
+  piTplAdd: document.getElementById('piTplAdd'),
+  tplModal: document.getElementById('tplModal'),
+  tplGrid: document.getElementById('tplGrid'),
+  tplClose: document.getElementById('tplClose'),
+  tplModalTitle: document.getElementById('tplModalTitle'),
+  tplAddModal: document.getElementById('tplAddModal'),
+  tplAddClose: document.getElementById('tplAddClose'),
+  tplDrop: document.getElementById('tplDrop'),
+  tplFile: document.getElementById('tplFile'),
+  tplForm: document.getElementById('tplForm'),
+  tplName: document.getElementById('tplName'),
+  tplAccent: document.getElementById('tplAccent'),
+  tplTable: document.getElementById('tplTable'),
+  tplParseNote: document.getElementById('tplParseNote'),
+  tplSave: document.getElementById('tplSave'),
+  tplCancel: document.getElementById('tplCancel'),
   extensionStatus: document.getElementById('extensionStatus'),
   extensionRefresh: document.getElementById('extensionRefresh'),
   extensionOpenDir: document.getElementById('extensionOpenDir'),
+  extensionProbe: document.getElementById('extensionProbe'),
   toast: document.getElementById('toast'),
   toastText: document.getElementById('toastText'),
   topbar: document.querySelector('.topbar'),
@@ -1255,6 +1281,224 @@ async function testAccioChannel() {
   }
 }
 
+
+let accioTools = [];
+let accioToolPicked = '';
+
+async function accioBridgeBase() {
+  const info = await window.desktop?.accioStatus?.();
+  return `http://127.0.0.1:${(info && info.port) || 47821}`;
+}
+
+function renderAccioTools() {
+  if (!elements.accioToolList) return;
+  if (!accioTools.length) {
+    elements.accioToolList.innerHTML = '<div class="mcp-empty">还没有载入工具。点「载入工具」从 Accio 网关拉取。</div>';
+    return;
+  }
+  elements.accioToolList.innerHTML = accioTools
+    .map(
+      (tool) => `
+      <button type="button" class="accio-tool${accioToolPicked === tool.name ? ' is-active' : ''}" data-accio-tool="${escapeAttribute(tool.name)}">
+        <strong>${escapeAttribute(tool.name)}</strong>
+        <span>${escapeAttribute((tool.description || '').slice(0, 90))}</span>
+      </button>`
+    )
+    .join('');
+}
+
+async function loadAccioTools() {
+  if (!elements.accioToolList) return;
+  setSettingsStatus(elements.settingsAccioStatus, '正在从 Accio 拉取工具目录…');
+  try {
+    const base = await accioBridgeBase();
+    const keyword = elements.accioToolSearch?.value.trim() || '';
+    const res = await fetch(`${base}/v1/tools?keyword=${encodeURIComponent(keyword)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.reason || 'gateway_error');
+    accioTools = data.tools || [];
+    renderAccioTools();
+    setSettingsStatus(
+      elements.settingsAccioStatus,
+      `已载入 ${accioTools.length} 个工具（目录共 ${data.total || 0} 个）。点一个工具填参数即可调用。`,
+      'ok'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsAccioStatus, '载入失败：' + (error.message || error), 'error');
+  }
+}
+
+async function runAccioTool() {
+  if (!elements.accioResult) return;
+  if (!accioToolPicked) {
+    setSettingsStatus(elements.settingsAccioStatus, '先在上面点一个工具。', 'error');
+    return;
+  }
+  let args = {};
+  const raw = elements.accioArgs?.value.trim();
+  if (raw) {
+    try {
+      args = JSON.parse(raw);
+    } catch {
+      setSettingsStatus(elements.settingsAccioStatus, '参数不是合法 JSON。', 'error');
+      return;
+    }
+  }
+  elements.accioResult.hidden = false;
+  elements.accioResult.textContent = '调用中…';
+  try {
+    const base = await accioBridgeBase();
+    const res = await fetch(`${base}/v1/tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: accioToolPicked, arguments: args }),
+    });
+    const data = await res.json();
+    elements.accioResult.textContent = JSON.stringify(data, null, 2).slice(0, 4000);
+    setSettingsStatus(elements.settingsAccioStatus, data.ok ? `已调用 ${accioToolPicked}` : `调用失败：${data.reason || ''}`, data.ok ? 'ok' : 'error');
+  } catch (error) {
+    elements.accioResult.textContent = String(error.message || error);
+    setSettingsStatus(elements.settingsAccioStatus, '调用失败：' + (error.message || error), 'error');
+  }
+}
+
+
+/* ---------------- 单据模板 ---------------- */
+
+let tplKind = 'quote';
+let tplSourceName = '';
+
+function tplLib() {
+  return window.YanJieTemplates;
+}
+
+function tplPaper(kind) {
+  return document.getElementById(kind === 'pi' ? 'piPaper' : 'quotePaper');
+}
+
+function rerenderDoc(kind) {
+  const App = kind === 'pi' ? window.PIApp : window.QuoteApp;
+  if (!App) return;
+  const lang = App.getPreviewLanguage ? App.getPreviewLanguage() : 'zh';
+  App.setPreviewLanguage ? App.setPreviewLanguage(lang) : null;
+  tplLib()?.apply(kind);
+}
+
+function tplThumb(kind, tplId) {
+  const wrap = document.createElement('div');
+  wrap.className = 'tpl-thumb';
+  const src = tplPaper(kind);
+  if (src) {
+    const clone = src.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.setAttribute('data-tpl', tplId);
+    clone.classList.add('tpl-thumb-paper');
+    wrap.appendChild(clone);
+  }
+  return wrap;
+}
+
+function renderTplGrid(kind) {
+  const lib = tplLib();
+  const grid = elements.tplGrid || document.getElementById('tplGrid');
+  if (!lib || !grid) return;
+  elements.tplGrid = grid;
+  elements.tplGrid.innerHTML = '';
+  const active = lib.activeFor(kind);
+  grid.innerHTML = '';
+  lib.all().forEach((tpl) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'tpl-card' + (tpl.id === active ? ' is-active' : '');
+    card.dataset.tplId = tpl.id;
+    card.appendChild(tplThumb(kind, tpl.id));
+    const meta = document.createElement('div');
+    meta.className = 'tpl-meta';
+    const strong = document.createElement('strong');
+    strong.textContent = tpl.name;
+    const span = document.createElement('span');
+    span.textContent = tpl.hint || '';
+    meta.appendChild(strong);
+    meta.appendChild(span);
+    card.appendChild(meta);
+    if (tpl.source === 'file') {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'tpl-del';
+      del.textContent = '删除';
+      del.dataset.tplDelete = tpl.id;
+      card.appendChild(del);
+    }
+    grid.appendChild(card);
+  });
+}
+
+function openTplModal(kind) {
+  tplKind = kind;
+  const modal = elements.tplModal || document.getElementById('tplModal');
+  const title = elements.tplModalTitle || document.getElementById('tplModalTitle');
+  if (!window.YanJieTemplates || !modal) {
+    console.warn('[yanjie] template modal unavailable', { lib: Boolean(window.YanJieTemplates), modal: Boolean(modal) });
+    return;
+  }
+  elements.tplModal = modal;
+  elements.tplModalTitle = title;
+  if (elements.tplModalTitle) {
+    elements.tplModalTitle.textContent = kind === 'pi' ? '更换 PI 模板' : '更换报价单模板';
+  }
+  renderTplGrid(kind);
+  if (elements.tplModal) elements.tplModal.hidden = false;
+}
+
+function openTplAdd(kind) {
+  tplKind = kind;
+  tplSourceName = '';
+  if (elements.tplForm) elements.tplForm.hidden = true;
+  if (elements.tplParseNote) elements.tplParseNote.textContent = '';
+  if (elements.tplName) elements.tplName.value = '';
+  if (elements.tplAddModal) elements.tplAddModal.hidden = false;
+}
+
+async function handleTplFile(file) {
+  if (!file) return;
+  tplSourceName = file.name || '';
+  elements.tplForm.hidden = false;
+  elements.tplName.value = tplSourceName.replace(/\.[^.]+$/, '');
+  elements.tplParseNote.textContent = '正在解析文件…';
+  try {
+    const path = file.path || '';
+    const res = await window.desktop?.parseTemplateFile?.(path);
+    if (res && res.ok) {
+      const fields = (res.fields || []).slice(0, 8);
+      elements.tplParseNote.textContent = res.chars
+        ? `已读取 ${res.chars} 字${fields.length ? ' · 识别到：' + fields.join('、') : ''}`
+        : '文件里没抽到文字，可手工命名后保存';
+      if (res.name) elements.tplName.value = res.name;
+    } else {
+      elements.tplParseNote.textContent = '解析失败：' + ((res && res.message) || '未知原因');
+    }
+  } catch (error) {
+    elements.tplParseNote.textContent = '解析失败：' + (error.message || error);
+  }
+}
+
+function saveTplFromForm() {
+  const lib = tplLib();
+  if (!lib) return;
+  const id = lib.addTemplate({
+    name: elements.tplName.value.trim() || '未命名模板',
+    accent: elements.tplAccent.value,
+    table: elements.tplTable.value,
+    sourceName: tplSourceName,
+  });
+  lib.setActive(tplKind, id);
+  rerenderDoc(tplKind);
+  elements.tplAddModal.hidden = true;
+  window.showYanjieToast?.('模板已保存并应用');
+}
+
+window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind) };
+
 function loadMcpServers() {
   const stored = readJson(MCP_SERVERS_KEY, null);
   state.mcpServers = Array.isArray(stored) ? stored : [];
@@ -1475,7 +1719,95 @@ function bindUi() {
   elements.mcpAdd?.addEventListener('click', addMcpServer);
   elements.mcpSave?.addEventListener('click', saveMcpServers);
   elements.mcpExport?.addEventListener('click', copyMcpJson);
+  // tpl-card-delegate
+  document.addEventListener('click', (event) => {
+    const del = event.target && event.target.closest ? event.target.closest('[data-tpl-delete]') : null;
+    if (del) {
+      event.stopPropagation();
+      tplLib()?.removeTemplate(del.dataset.tplDelete);
+      renderTplGrid(tplKind);
+      rerenderDoc(tplKind);
+      return;
+    }
+    const card = event.target && event.target.closest ? event.target.closest('[data-tpl-id]') : null;
+    if (!card || !card.closest('#tplGrid')) return;
+    tplLib()?.setActive(tplKind, card.dataset.tplId);
+    rerenderDoc(tplKind);
+    const modal = document.getElementById('tplModal');
+    if (modal) modal.hidden = true;
+  });
+
+  // tpl-delegate
+  document.addEventListener('click', (event) => {
+    const btn = event.target && event.target.closest ? event.target.closest('[data-tpl-open],#quoteTplChange,#piTplChange,#quoteTplAdd,#piTplAdd') : null;
+    if (!btn) return;
+    if (btn.id === 'quoteTplChange') return openTplModal('quote');
+    if (btn.id === 'piTplChange') return openTplModal('pi');
+    if (btn.id === 'quoteTplAdd') return openTplAdd('quote');
+    if (btn.id === 'piTplAdd') return openTplAdd('pi');
+  });
+
+  elements.quoteTplChange?.addEventListener('click', () => openTplModal('quote'));
+  elements.piTplChange?.addEventListener('click', () => openTplModal('pi'));
+  elements.quoteTplAdd?.addEventListener('click', () => openTplAdd('quote'));
+  elements.piTplAdd?.addEventListener('click', () => openTplAdd('pi'));
+  elements.tplClose?.addEventListener('click', () => { elements.tplModal.hidden = true; });
+  elements.tplModal?.addEventListener('click', (event) => {
+    if (event.target === elements.tplModal) elements.tplModal.hidden = true;
+  });
+  elements.tplGrid?.addEventListener('click', (event) => {
+    const del = event.target.closest('[data-tpl-delete]');
+    if (del) {
+      event.stopPropagation();
+      tplLib()?.removeTemplate(del.dataset.tplDelete);
+      renderTplGrid(tplKind);
+      rerenderDoc(tplKind);
+      return;
+    }
+    const card = event.target.closest('[data-tpl-id]');
+    if (!card) return;
+    tplLib()?.setActive(tplKind, card.dataset.tplId);
+    rerenderDoc(tplKind);
+    elements.tplModal.hidden = true;
+  });
+  elements.tplAddClose?.addEventListener('click', () => { elements.tplAddModal.hidden = true; });
+  elements.tplCancel?.addEventListener('click', () => { elements.tplAddModal.hidden = true; });
+  elements.tplAddModal?.addEventListener('click', (event) => {
+    if (event.target === elements.tplAddModal) elements.tplAddModal.hidden = true;
+  });
+  elements.tplDrop?.addEventListener('click', () => elements.tplFile?.click());
+  elements.tplFile?.addEventListener('change', () => handleTplFile(elements.tplFile.files[0]));
+  ['dragover', 'dragenter'].forEach((type) => {
+    elements.tplDrop?.addEventListener(type, (event) => {
+      event.preventDefault();
+      elements.tplDrop.classList.add('is-over');
+    });
+  });
+  ['dragleave', 'drop'].forEach((type) => {
+    elements.tplDrop?.addEventListener(type, (event) => {
+      event.preventDefault();
+      elements.tplDrop.classList.remove('is-over');
+    });
+  });
+  elements.tplDrop?.addEventListener('drop', (event) => {
+    const file = event.dataTransfer?.files?.[0];
+    if (file) handleTplFile(file);
+  });
+  elements.tplSave?.addEventListener('click', saveTplFromForm);
+
   elements.settingsAccioSave?.addEventListener('click', saveAccioChannelSettings);
+  elements.accioToolLoad?.addEventListener('click', loadAccioTools);
+  elements.accioRun?.addEventListener('click', runAccioTool);
+  elements.accioToolSearch?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); loadAccioTools(); }
+  });
+  elements.accioToolList?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-accio-tool]');
+    if (!btn) return;
+    accioToolPicked = btn.dataset.accioTool;
+    renderAccioTools();
+    setSettingsStatus(elements.settingsAccioStatus, `已选工具 ${accioToolPicked}，填好参数后点「调用工具」。`);
+  });
   elements.settingsAccioTest?.addEventListener('click', testAccioChannel);
   elements.settingsAccioCopy?.addEventListener('click', async () => {
     const info = await window.desktop?.accioStatus?.();
@@ -1494,6 +1826,27 @@ function bindUi() {
       result?.ok ? 'ok' : 'error'
     );
   });
+  elements.extensionProbe?.addEventListener('click', async () => {
+    setSettingsStatus(elements.extensionStatus, '正在检测 WhatsApp 页签的注入情况…');
+    try {
+      const res = await window.desktop.probeWebview('web.whatsapp.com');
+      if (!res || !res.ok) {
+        setSettingsStatus(elements.extensionStatus, '检测失败：' + ((res && res.message) || '未知'), 'error');
+        return;
+      }
+      const v = res.value || {};
+      const parts = [
+        `猫头鹰状态栏 ${v.owlBar ? '在' : '不在'}`,
+        `Shadow DOM 宿主 ${v.shadowHosts || 0} 个`,
+        `扩展注入脚本 ${(v.extScripts || []).length} 个`,
+        (v.markers || []).length ? `小满标记 ${(v.markers || []).join('/')}` : '未见小满标记',
+      ];
+      setSettingsStatus(elements.extensionStatus, parts.join(' · '), 'ok');
+    } catch (error) {
+      setSettingsStatus(elements.extensionStatus, error.message || '检测失败', 'error');
+    }
+  });
+
   elements.extensionOpenDir?.addEventListener('click', async () => {
     const result = await window.desktop.openExtensionsDir?.();
     setSettingsStatus(
@@ -1643,6 +1996,15 @@ async function bootstrap() {
   };
   loadMcpServers();
   window.QuoteApp?.onShellReady?.();
+  try {
+    if (window.YanJieTemplates) {
+      window.YanJieTemplates.applyAll();
+      rerenderDoc('quote');
+      rerenderDoc('pi');
+    }
+  } catch (error) {
+    console.warn('[yanjie] template apply failed', error);
+  }
   refreshWindowState();
   state.initialized = true;
 
@@ -1672,6 +2034,8 @@ window.__YJ_TEST__ = {
     mcpRows: elements.mcpList?.querySelectorAll('.mcp-row').length || 0,
     accioStatus: elements.settingsAccioStatus?.textContent || '',
   }),
+  openTpl: (kind) => { openTplModal(kind); return true; },
+  tplState: () => ({ active: window.YanJieTemplates?.activeFor('quote'), total: window.YanJieTemplates?.all().length || 0 }),
   accioChannel: async () => {
     const info = await window.desktop?.accioStatus?.();
     return info || null;
