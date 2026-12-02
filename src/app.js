@@ -34,6 +34,15 @@ const MODULES = {
     webviewId: 'webview-social',
     subTabs: ['social', 'linkedin'],
   },
+  whatsapp: {
+    title: 'WhatsApp',
+    eyebrow: 'WHATSAPP DESK',
+    subtitle: '客户会话 · 二维码登录 · 与社媒共用会话',
+    host: 'web.whatsapp.com',
+    url: 'https://web.whatsapp.com/',
+    webviewId: 'webview-whatsapp',
+    lazy: true,
+  },
   // 社媒的第二个页签：不作为独立侧边栏工作台，只挂在内置浏览器里。
   linkedin: {
     title: '社媒运营',
@@ -64,7 +73,7 @@ const MODULES = {
   },
 };
 
-const DEFAULT_TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote', 'social'];
+const DEFAULT_TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote', 'social', 'whatsapp'];
 // 侧边栏顺序可在界面上拖拽调整，顺序会写进本地存储；Ctrl + 1…6 跟随当前顺序。
 let TAB_ORDER = DEFAULT_TAB_ORDER.slice();
 // 有页面但没有侧边栏入口的内部工作台（社媒的 LinkedIn 页签）。
@@ -142,6 +151,10 @@ const elements = {
   mcpAdd: document.getElementById('mcpAdd'),
   mcpExport: document.getElementById('mcpExport'),
   mcpSave: document.getElementById('mcpSave'),
+  extensionList: document.getElementById('extensionList'),
+  extensionStatus: document.getElementById('extensionStatus'),
+  extensionRefresh: document.getElementById('extensionRefresh'),
+  extensionOpenDir: document.getElementById('extensionOpenDir'),
   toast: document.getElementById('toast'),
   toastText: document.getElementById('toastText'),
   topbar: document.querySelector('.topbar'),
@@ -390,6 +403,9 @@ function updateTabUi() {
     }
     ensureWebview('chat');
   }
+
+  // WhatsApp 按需加载：不点就不建立连接，避免无谓占用。
+  if (state.activeTab === 'whatsapp') ensureWebview('whatsapp');
 
   if (moduleState.everLoaded) {
     setViewState(moduleState.key, 'none');
@@ -981,6 +997,7 @@ async function openSettings() {
   elements.settingsModal.hidden = false;
   fillSellerForm();
   renderMcpList();
+  renderExtensions();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
     const config = (await window.deepseekApi?.getConfig?.()) || {};
@@ -1092,6 +1109,42 @@ function saveSellerSettings() {
     applied === false ? '已保存，报价页未就绪，重新打开报价页后生效。' : '已保存并应用到报价单。',
     applied === false ? '' : 'ok'
   );
+}
+
+async function renderExtensions() {
+  if (!elements.extensionList) return;
+  setSettingsStatus(elements.extensionStatus, '正在读取…');
+  try {
+    const info = await window.desktop.getExtensions();
+    const loaded = info?.loaded || [];
+    const failed = info?.failed || [];
+    if (!loaded.length && !failed.length) {
+      elements.extensionList.innerHTML =
+        '<div class="mcp-empty">还没有装扩展。把解包后的扩展目录放进下面这个目录，重启应用即生效。</div>';
+    } else {
+      elements.extensionList.innerHTML = loaded
+        .map(
+          (item) => `
+          <div class="extension-row">
+            <div class="extension-meta">
+              <strong>${escapeAttribute(item.name)}</strong>
+              <span>v${escapeAttribute(item.version)} · ${escapeAttribute(item.id)}</span>
+            </div>
+            <span class="extension-badge">已加载</span>
+          </div>`
+        )
+        .join('');
+    }
+    setSettingsStatus(
+      elements.extensionStatus,
+      failed.length
+        ? `已加载 ${loaded.length} 个，${failed.length} 个失败：${failed.map((item) => item.message).join('；')}`
+        : `已加载 ${loaded.length} 个扩展`,
+      failed.length ? 'error' : 'ok'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.extensionStatus, error.message || '读取扩展失败', 'error');
+  }
 }
 
 function loadMcpServers() {
@@ -1305,6 +1358,18 @@ function bindUi() {
   elements.mcpAdd?.addEventListener('click', addMcpServer);
   elements.mcpSave?.addEventListener('click', saveMcpServers);
   elements.mcpExport?.addEventListener('click', copyMcpJson);
+  elements.extensionRefresh?.addEventListener('click', renderExtensions);
+  elements.extensionOpenDir?.addEventListener('click', async () => {
+    const result = await window.desktop.openExtensionsDir?.();
+    setSettingsStatus(
+      elements.extensionStatus,
+      result?.ok ? `已打开 ${result.path}` : result?.message || '无法打开目录',
+      result?.ok ? '' : 'error'
+    );
+  });
+  window.desktop.onExtensionsChanged?.(() => {
+    if (elements.settingsModal && !elements.settingsModal.hidden) renderExtensions();
+  });
   elements.mcpList?.addEventListener('click', (event) => {
     const remove = event.target.closest('[data-mcp-remove]');
     if (remove) {
@@ -1398,7 +1463,7 @@ async function bootstrap() {
     attachWebviewEvents(key, webview);
   }
 
-  const version = info?.version || '1.7.0';
+  const version = info?.version || '1.8.0';
   elements.appVersion.textContent = `v${version}`;
   elements.modalVersion.textContent = `言界 ${version}`;
   if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;

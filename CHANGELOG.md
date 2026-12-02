@@ -1,5 +1,23 @@
 # 更新日志
 
+## v1.8.0 — 2026-12-02
+
+**新增**
+
+- 侧边栏新增 **WhatsApp** 工作台：内嵌 `https://web.whatsapp.com/`，按需加载（不点不连接），
+  扫一次二维码后与会话一起保留在 `persist:yanjie`，可与社媒页签共用登录态。
+- 内置浏览器支持 **Chrome 扩展**：`electron/extensions.js` 从 `extensions/`（打包后
+  `resources/extensions`）与 `<userData>/extensions` 加载扩展，统一挂到 `persist:yanjie` 会话上，
+  因此 Facebook / LinkedIn / WhatsApp 三个页签共用同一份扩展。
+- 设置页新增「浏览器扩展」：列出已加载扩展的名称、版本、ID，标明失败原因，可一键打开扩展目录。
+- 已装 **小满助手 3.2.94**（商店 ID `lkacpincnpeaopanmojlgibodfibghjc`）：解包后把 CRX3 公钥写回
+  `manifest.key`，保证扩展 ID 与商店一致，WhatsApp 聊天同步等能力才能被服务端识别。
+
+**说明**
+
+- 扩展本体（约 62 MB）不入版本库，安装方式见 `extensions/README.md`。
+- Electron 的扩展支持不完整：依赖 `chrome.identity`、原生消息或静态 DNR 规则的扩展可能只部分可用。
+
 ## v1.7.0 — 2026-12-02
 
 **新增**

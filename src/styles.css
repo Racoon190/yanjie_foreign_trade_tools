@@ -1650,3 +1650,51 @@ kbd {
   gap: 4px;
   justify-content: flex-end;
 }
+
+/* ---------- v1.7.0: 设置内的浏览器扩展清单 ---------- */
+
+.extension-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.extension-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(17, 37, 31, 0.1);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.extension-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.extension-meta strong {
+  font-size: 12.5px;
+  color: #1f3129;
+}
+
+.extension-meta span {
+  font-size: 11px;
+  color: #8b988f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(47, 125, 82, 0.12);
+  color: #2f7d52;
+  font-size: 11px;
+}

@@ -15,6 +15,7 @@ const {
   webContents,
 } = require('electron');
 const path = require('node:path');
+const { loadExtensions, extensionRoots } = require('./extensions');
 const fs = require('node:fs');
 const os = require('node:os');
 
@@ -43,6 +44,8 @@ const ALLOWED_WEBVIEW_HOSTS = new Set([
   'messenger.com',
   'linkedin.com',
   'licdn.com',
+  'whatsapp.com',
+  'whatsapp.net',
 ]);
 
 // 这几个站点的登录页会主动发起通行密钥（WebAuthn）请求，必须在页面里挡掉，
@@ -128,6 +131,7 @@ const USER_AGENT =
   `(KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
 
 let mainWindow = null;
+let extensionState = { loaded: [], failed: [], skipped: [], roots: [] };
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -294,7 +298,7 @@ function installShortcuts(contents) {
     const code = String(input.code || '');
     let shortcut = null;
 
-    if (ctrl && !input.shift && ['1', '2', '3', '4', '5', '6'].includes(key)) {
+    if (ctrl && !input.shift && ['1', '2', '3', '4', '5', '6', '7'].includes(key)) {
       shortcut = `tab:${key}`;
     } else if ((ctrl && key.toLowerCase() === 'r') || key === 'F5') {
       shortcut = 'page:reload';
@@ -1599,6 +1603,26 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('app:extensions', () => ({
+    loaded: extensionState.loaded,
+    failed: extensionState.failed,
+    skipped: extensionState.skipped,
+    roots: extensionRoots(),
+  }));
+
+  ipcMain.handle('app:open-extensions-dir', async () => {
+    const roots = extensionRoots();
+    const target = roots.find((root) => {
+      try {
+        return fs.statSync(root).isDirectory();
+      } catch {
+        return false;
+      }
+    }) || app.getPath('userData');
+    const error = await shell.openPath(target);
+    return { ok: !error, path: target, message: error || '' };
+  });
+
   ipcMain.handle('app:copy-text', (_event, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return true;
@@ -1807,7 +1831,7 @@ async function runSmokeTest(win) {
     `(function () {
       const api = window.__YJ_TEST__;
       const before = api.stats().navOrder;
-      const next = ['quote', 'social', 'chat', 'time', 'currency', 'translate'];
+      const next = ['whatsapp', 'quote', 'social', 'chat', 'time', 'currency', 'translate'];
       api.setNavOrder(next);
       const after = api.stats().navOrder;
       const dom = api.domNavOrder();
@@ -1822,7 +1846,7 @@ async function runSmokeTest(win) {
     'nav-reorder-restore',
     `(function () {
       const api = window.__YJ_TEST__;
-      api.setNavOrder(['translate', 'currency', 'time', 'chat', 'quote', 'social']);
+      api.setNavOrder(['translate', 'currency', 'time', 'chat', 'quote', 'social', 'whatsapp']);
       return { ok: api.stats().navOrder[0] === 'translate', order: api.stats().navOrder };
     })()`
   );
@@ -1851,6 +1875,43 @@ async function runSmokeTest(win) {
       };
     })()`
   );
+
+  // WhatsApp 工作台：激活后应真正拉起 web.whatsapp.com。
+  await runCheck(
+    'whatsapp-tab',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      api.activate('whatsapp');
+      return { ok: api.stats().active === 'whatsapp', active: api.stats().active };
+    })()`
+  );
+  await delay(9000);
+  await runCheck(
+    'whatsapp-loaded',
+    `(function () {
+      const guest = window.__YJ_TEST__.stats().guests.find(function (entry) { return entry.key === 'whatsapp'; });
+      const url = guest ? guest.url : '';
+      return { ok: Boolean(guest && guest.webContentsId && /web\.whatsapp\.com/.test(url)), url: url, guest: guest || null };
+    })()`
+  );
+
+  // 扩展必须真的挂到 webview 用的会话上，而不是只写进了配置。
+  try {
+    const extSession = session.fromPartition('persist:yanjie');
+    const list =
+      (extSession.extensions && extSession.extensions.getAllExtensions
+        ? extSession.extensions.getAllExtensions()
+        : extSession.getAllExtensions()) || [];
+    const names = list.map((item) => ({ name: item.name, version: item.version, id: item.id }));
+    assertions.push({
+      name: 'extensions-loaded',
+      ok: names.some((item) => item.name === '小满助手'),
+      value: names,
+    });
+    console.log('[smoke] check extensions-loaded: ' + JSON.stringify(names));
+  } catch (error) {
+    assertions.push({ name: 'extensions-loaded', ok: false, error: error.message });
+  }
 
   // 通行密钥守卫自检：把同一段脚本注入 LinkedIn 页，确认 navigator.credentials
   // 被覆盖且立即拒绝，从而不会走到 Windows 安全中心的系统弹窗。
@@ -2008,7 +2069,7 @@ app.on('second-instance', () => {
   mainWindow.focus();
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
   Menu.setApplicationMenu(null);
   configureSession();
@@ -2016,6 +2077,22 @@ app.whenReady().then(() => {
   registerIpc();
   registerDeepseekIpc();
   createWindow();
+
+  // 扩展必须挂在 webview 用的那个会话上（persist:yanjie），装完再让页面去加载。
+  try {
+    extensionState = await loadExtensions(session.fromPartition('persist:yanjie'));
+    console.log(
+      '[extensions] loaded ' +
+        extensionState.loaded.length +
+        (extensionState.failed.length ? ', failed ' + extensionState.failed.length : '')
+    );
+    if (extensionState.failed.length) console.log('[extensions] failures ' + JSON.stringify(extensionState.failed));
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('extensions:changed', extensionState.loaded);
+    }
+  } catch (error) {
+    console.error('[extensions] load crashed:', error && error.message);
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -2037,3 +2114,4 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (error) => {
   console.error('[main] unhandled rejection:', error);
 });
+

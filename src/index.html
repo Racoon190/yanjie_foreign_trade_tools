@@ -114,6 +114,21 @@
             </span>
             <span class="nav-active-dot" aria-hidden="true"></span>
           </button>
+
+          <button class="nav-item" type="button" data-tab="whatsapp">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="currentColor" opacity="0.12" />
+                <path d="M8.1 18.4l.5-2.4a6.3 6.3 0 113.1 1.1c-.9 0-1.7-.2-2.4-.6l-1.2.6z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M10.6 9.5c-.3 0-.6.2-.7.5-.2.5 0 1.2.4 1.8.4.7 1.1 1.4 1.9 1.8.6.3 1.3.5 1.7.3.3-.2.5-.6.4-.9l-.2-.4-1-.5-.5.5c-.4-.2-.8-.5-1.1-.9-.3-.3-.5-.7-.6-1l.5-.5-.4-.9z" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="nav-text">
+              <span class="nav-title">WhatsApp</span>
+              <span class="nav-sub">客户会话 · 内嵌登录</span>
+            </span>
+            <span class="nav-active-dot" aria-hidden="true"></span>
+          </button>
         </nav>
 
         <div class="sidebar-spacer"></div>
@@ -308,6 +323,41 @@
                     </div>
                     <p class="state-kicker">CONNECTION INTERRUPTED</p>
                     <h2>世界时间暂时无法打开</h2>
+                    <p class="state-note error-detail">请检查网络连接后重试。</p>
+                    <div class="error-actions">
+                      <button class="primary-btn retry-button" type="button">重新连接</button>
+                      <button class="ghost-btn external-fallback" type="button">在浏览器中打开</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="view" data-view="whatsapp">
+                <webview
+                  id="webview-whatsapp"
+                  class="webview"
+                  partition="persist:yanjie"
+                  allowpopups
+                  webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
+                ></webview>
+                <div class="view-state" data-state="loading" data-view-state="whatsapp">
+                  <div class="loading-panel">
+                    <div class="loading-orb">
+                      <span class="orbit orbit-one"></span>
+                      <span class="orbit orbit-two"></span>
+                      <img src="../assets/icon-512.png" alt="" />
+                    </div>
+                    <p class="state-kicker">正在连接 WhatsApp</p>
+                    <h2>打开 WhatsApp 工作台</h2>
+                    <p class="state-note">首次使用扫一次二维码，之后会话与登录态都保留在本机</p>
+                    <div class="loading-dots"><i></i><i></i><i></i></div>
+                  </div>
+                  <div class="error-panel">
+                    <div class="error-icon">
+                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+                    </div>
+                    <p class="state-kicker">CONNECTION INTERRUPTED</p>
+                    <h2>WhatsApp 暂时无法打开</h2>
                     <p class="state-note error-detail">请检查网络连接后重试。</p>
                     <div class="error-actions">
                       <button class="primary-btn retry-button" type="button">重新连接</button>
@@ -763,9 +813,9 @@
             <span id="loadStatus">已连接</span>
           </div>
           <div class="status-right">
-            <span class="status-hint">Ctrl + 1 – 6 切换工作台</span>
+            <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.7.0</span>
+            <span id="appVersion">v1.8.0</span>
           </div>
         </footer>
       </main>
@@ -785,7 +835,7 @@
         <h2 id="helpTitle">键盘快捷键</h2>
         <p class="modal-intro">像使用浏览器一样使用言界。快捷键在网页内同样有效。</p>
          <div class="shortcut-list">
-           <div class="shortcut-row"><span>切换六个工作台（顺序可拖拽调整）</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd><em>·</em><kbd>6</kbd></span></div>
+           <div class="shortcut-row"><span>切换七个工作台（顺序可拖拽调整）</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd><em>·</em><kbd>6</kbd><em>·</em><kbd>7</kbd></span></div>
            <div class="shortcut-row"><span>打开设置（API Key / MCP / 报价方）</span><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
            <div class="shortcut-row"><span>重新加载当前页面</span><span class="keys"><kbd>Ctrl</kbd><kbd>R</kbd></span></div>
           <div class="shortcut-row"><span>后退 / 前进</span><span class="keys"><kbd>Alt</kbd><kbd>←</kbd><em>/</em><kbd>→</kbd></span></div>
@@ -912,6 +962,19 @@
 
           <section class="settings-section">
             <header>
+              <h3>浏览器扩展</h3>
+              <p>装进内置浏览器（Facebook / LinkedIn / WhatsApp）的 Chrome 扩展，挂在与页面共用的 <code>persist:yanjie</code> 会话上；重启应用后生效。</p>
+            </header>
+            <div class="extension-list" id="extensionList"></div>
+            <p class="settings-status" id="extensionStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="extensionRefresh" type="button">重新读取</button>
+              <button class="ghost-btn" id="extensionOpenDir" type="button">打开扩展目录</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
               <h3>报价方信息</h3>
               <p>用于报价单页眉、PDF / Excel 与英文版。英文名和英文地址留空时，按内置术语表翻译。</p>
             </header>
@@ -954,7 +1017,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.7.0</span>
+          <span id="settingsVersion">言界 1.8.0</span>
         </div>
       </div>
     </div>
