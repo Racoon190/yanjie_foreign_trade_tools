@@ -4,6 +4,8 @@
   const STORAGE_KEY = 'yanjie:quote:current:v1';
   const LIBRARY_KEY = 'yanjie:quote:library:v1';
   const LIBRARY_LIMIT = 30;
+  // 与「设置 → 报价方信息」共用同一份资料，改一处两边都跟着变。
+  const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
   // Rates are CNY per 1 unit of the quoted currency. Presets are rough
   // reference values only — always overwrite them with the rate of the day.
   const CURRENCIES = {
@@ -180,10 +182,12 @@
       tradeTerm: 'FOB',
       seller: {
         company: '',
+        companyEn: '',
         contact: '',
         phone: '',
         email: '',
         address: '',
+        addressEn: '',
       },
       fees: {
         domestic: 0,
@@ -420,6 +424,61 @@
     return plurals[translated] || translated;
   }
 
+  /*
+   * 英文输出统一走这里：中文进、英文出。
+   * 术语表覆盖不到的写法会原样保留，并由 i18nResidue() 统计后提示到预览右上角。
+   */
+  function tr(value, language = previewLanguage) {
+    if (language !== 'en') return typeof value === 'string' ? value : String(value ?? '');
+    const text = typeof value === 'string' ? value : String(value ?? '');
+    if (!window.QuoteI18n) return text;
+    return window.QuoteI18n.translate(text);
+  }
+
+  function sellerField(field, language = previewLanguage) {
+    const seller = quoteState.seller || {};
+    const raw = String(seller[field] || '').trim();
+    if (language !== 'en') return raw;
+    const enKey = field === 'company' ? 'companyEn' : field === 'address' ? 'addressEn' : '';
+    const manual = enKey ? String(seller[enKey] || '').trim() : '';
+    return manual || tr(raw, 'en');
+  }
+
+  function i18nResidue(language = previewLanguage) {
+    if (language !== 'en' || !window.QuoteI18n) return [];
+    const fields = [
+      sellerField('company', 'en'),
+      sellerField('address', 'en'),
+      tr(quoteState.customer, 'en'),
+      tr(quoteState.destination, 'en'),
+      tr(quoteState.payment, 'en'),
+      tr(quoteState.delivery, 'en'),
+      tr(quoteState.notes, 'en'),
+      ...quoteState.items.map((item) => tr(item.name, 'en')),
+      ...quoteState.items.map((item) => tr(item.spec, 'en')),
+    ];
+    const seen = new Set();
+    for (const field of fields) {
+      for (const run of window.QuoteI18n.untranslated(field)) seen.add(run);
+    }
+    return Array.from(seen);
+  }
+
+  function updateI18nHint() {
+    const hint = document.getElementById('quoteI18nHint');
+    if (!hint) return;
+    const residue = i18nResidue(previewLanguage);
+    if (!residue.length) {
+      hint.hidden = true;
+      hint.textContent = '';
+      hint.removeAttribute('title');
+      return;
+    }
+    hint.hidden = false;
+    hint.textContent = `${residue.length} 处未翻译`;
+    hint.title = `术语表未收录：${residue.join('、')}。可在「设置 → 报价方信息」补英文名，或直接填写英文。`;
+  }
+
   function timestamp() {
     return new Date().toLocaleTimeString('zh-CN', {
       hour: '2-digit',
@@ -459,8 +518,10 @@
       other: document.getElementById('quoteOther'),
       profit: document.getElementById('quoteProfit'),
       discount: document.getElementById('quoteDiscount'),
-      sellerCompany: document.getElementById('quoteSellerCompany'),
-      sellerContact: document.getElementById('quoteSellerContact'),
+    sellerCompany: document.getElementById('quoteSellerCompany'),
+    sellerCompanyEn: document.getElementById('quoteSellerCompanyEn'),
+    sellerAddressEn: document.getElementById('quoteSellerAddressEn'),
+    sellerContact: document.getElementById('quoteSellerContact'),
       sellerPhone: document.getElementById('quoteSellerPhone'),
       sellerEmail: document.getElementById('quoteSellerEmail'),
       sellerAddress: document.getElementById('quoteSellerAddress'),
@@ -510,6 +571,8 @@
     els.profit.value = quoteState.profitRate;
     els.discount.value = quoteState.discountRate;
     els.sellerCompany.value = quoteState.seller.company;
+    els.sellerCompanyEn.value = quoteState.seller.companyEn || '';
+    els.sellerAddressEn.value = quoteState.seller.addressEn || '';
     els.sellerContact.value = quoteState.seller.contact;
     els.sellerPhone.value = quoteState.seller.phone;
     els.sellerEmail.value = quoteState.seller.email;
@@ -726,23 +789,71 @@
     if (elementCache?.exportScope) elementCache.exportScope.value = scope;
   }
 
-  function sellerLine() {
+  function sellerLine(language = previewLanguage) {
     return [
       quoteState.seller.contact,
       quoteState.seller.phone,
       quoteState.seller.email,
-      quoteState.seller.address,
+      sellerField('address', language),
     ]
       .filter(Boolean)
       .join('  ·  ');
   }
 
+  const SELLER_FIELDS = ['company', 'companyEn', 'contact', 'phone', 'email', 'address', 'addressEn'];
+
+  function readStoredProfile() {
+    try {
+      return JSON.parse(window.localStorage.getItem(SELLER_PROFILE_KEY) || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  // 打开应用时只补空字段，草稿里已经改过的内容优先。
+  function mergeProfileIntoState(profile) {
+    if (!profile || typeof profile !== 'object') return;
+    const seller = quoteState.seller || {};
+    for (const key of SELLER_FIELDS) {
+      const incoming = String(profile[key] || '').trim();
+      if (incoming && !String(seller[key] || '').trim()) seller[key] = incoming;
+    }
+    quoteState.seller = seller;
+  }
+
+  /** 设置页保存报价方资料后调用：整体覆盖并立即刷新预览。 */
+  function applySellerProfile(profile) {
+    if (!profile || typeof profile !== 'object') return false;
+    if (!quoteState) quoteState = loadState();
+    const seller = { ...(quoteState.seller || {}) };
+    for (const key of SELLER_FIELDS) {
+      if (profile[key] !== undefined) seller[key] = String(profile[key] ?? '').trim();
+    }
+    quoteState.seller = seller;
+    if (elementCache) {
+      fillForm();
+      renderComputed();
+      saveNow();
+      return true;
+    }
+    return false;
+  }
+
+  function getSellerProfile() {
+    return { ...(quoteState?.seller || {}) };
+  }
+
   function renderPreview(model) {
     const L = LABELS[previewLanguage];
-    const sellerName = quoteState.seller.company || (previewLanguage === 'en' ? 'Your Company Name' : '你的公司名称');
-    const sellerContact = sellerLine() || (previewLanguage === 'en' ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱');
-    const customerName = quoteState.customer || (previewLanguage === 'en' ? 'Customer Name' : '客户名称');
-    const customerLine = [quoteState.contact, quoteState.destination]
+    const sellerName =
+      sellerField('company', previewLanguage) ||
+      (previewLanguage === 'en' ? 'Your Company Name' : '你的公司名称');
+    const sellerContact =
+      sellerLine(previewLanguage) || (previewLanguage === 'en' ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱');
+    const customerName =
+      tr(quoteState.customer, previewLanguage) ||
+      (previewLanguage === 'en' ? 'Customer Name' : '客户名称');
+    const customerLine = [tr(quoteState.contact, previewLanguage), tr(quoteState.destination, previewLanguage)]
       .filter(Boolean)
       .join('  ·  ');
     const itemsMarkup = model.items.length
@@ -752,8 +863,8 @@
               <tr>
                 <td class="paper-index">${String(index + 1).padStart(2, '0')}</td>
                 <td class="paper-product">
-                  <strong>${escapeHtml(item.name || L.itemTbd)}</strong>
-                  ${item.spec ? `<span>${escapeHtml(item.spec)}</span>` : ''}
+                  <strong>${escapeHtml(tr(item.name, previewLanguage) || L.itemTbd)}</strong>
+                  ${item.spec ? `<span>${escapeHtml(tr(item.spec, previewLanguage))}</span>` : ''}
                 </td>
                 <td class="paper-qty">${escapeHtml(formatQty(item.qty))} <small>${escapeHtml(displayUnit(item.unit, previewLanguage, item.qty))}</small></td>
                 <td class="paper-money">${formatMoney(item.unitPrice)}</td>
@@ -770,9 +881,15 @@
         : '';
 
     const notes = [
-      quoteState.payment ? `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(quoteState.payment)}</p>` : '',
-      quoteState.delivery ? `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(quoteState.delivery)}</p>` : '',
-      quoteState.notes ? `<p><b>${escapeHtml(L.notes)}</b>${escapeHtml(quoteState.notes)}</p>` : '',
+      quoteState.payment
+        ? `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(quoteState.payment, previewLanguage))}</p>`
+        : '',
+      quoteState.delivery
+        ? `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(quoteState.delivery, previewLanguage))}</p>`
+        : '',
+      quoteState.notes
+        ? `<p><b>${escapeHtml(L.notes)}</b>${escapeHtml(tr(quoteState.notes, previewLanguage))}</p>`
+        : '',
     ].join('');
 
     elementCache.paper.innerHTML = `
@@ -805,7 +922,7 @@
 
       <div class="paper-terms-line">
         <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(quoteState.tradeTerm)}</span>
-        <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(quoteState.destination || '—')}</span>
+        <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(tr(quoteState.destination, previewLanguage) || '—')}</span>
         <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(quoteState.currency)}</span>
       </div>
 
@@ -828,7 +945,7 @@
           <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal)}</strong></div>
           ${discountRow}
           <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total)}</strong></div>
-          <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(quoteState.destination || '')}</small>
+          <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, previewLanguage) || '')}</small>
         </div>
       </div>
 
@@ -846,6 +963,8 @@
         <small>${escapeHtml(L.footer)}</small>
       </footer>
     `;
+
+    updateI18nHint();
   }
 
   function validateExport() {
@@ -867,16 +986,20 @@
         quoteNo: quoteState.quoteNo,
         date: quoteState.date,
         validUntil: model.validUntil,
-        customer: quoteState.customer,
-        contact: quoteState.contact,
-        destination: quoteState.destination,
+        customer: tr(quoteState.customer, language),
+        contact: tr(quoteState.contact, language),
+        destination: tr(quoteState.destination, language),
         tradeTerm: quoteState.tradeTerm,
         currency: quoteState.currency,
       },
-      seller: { ...quoteState.seller },
+      seller: {
+        ...quoteState.seller,
+        company: sellerField('company', language),
+        address: sellerField('address', language),
+      },
       items: model.items.map((item) => ({
-        name: item.name,
-        spec: item.spec,
+        name: tr(item.name, language),
+        spec: tr(item.spec, language),
         qty: item.qty,
         unit: displayUnit(item.unit, language, item.qty),
         unitPrice: item.unitPrice,
@@ -889,9 +1012,9 @@
         total: model.total,
       },
       terms: {
-        payment: quoteState.payment,
-        delivery: quoteState.delivery,
-        notes: quoteState.notes,
+        payment: tr(quoteState.payment, language),
+        delivery: tr(quoteState.delivery, language),
+        notes: tr(quoteState.notes, language),
         validityDays: quoteState.validityDays,
       },
     };
@@ -901,16 +1024,18 @@
     const L = LABELS[language];
     const isEn = language === 'en';
     const sellerName = escapeHtml(
-      quoteState.seller.company || (isEn ? 'Your Company Name' : '你的公司名称')
+      sellerField('company', language) || (isEn ? 'Your Company Name' : '你的公司名称')
     );
     const sellerContact = escapeHtml(
-      sellerLine() || (isEn ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱')
+      sellerLine(language) || (isEn ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱')
     );
     const customerName = escapeHtml(
-      quoteState.customer || (isEn ? 'Customer Name' : '客户名称')
+      tr(quoteState.customer, language) || (isEn ? 'Customer Name' : '客户名称')
     );
     const customerLine = escapeHtml(
-      [quoteState.contact, quoteState.destination].filter(Boolean).join('  ·  ')
+      [tr(quoteState.contact, language), tr(quoteState.destination, language)]
+        .filter(Boolean)
+        .join('  ·  ')
     );
     const itemsMarkup = model.items.length
       ? model.items
@@ -919,8 +1044,8 @@
               <tr>
                 <td class="center muted">${String(index + 1).padStart(2, '0')}</td>
                 <td>
-                  <strong>${escapeHtml(item.name || L.itemTbd)}</strong>
-                  ${item.spec ? `<div class="spec">${escapeHtml(item.spec)}</div>` : ''}
+                  <strong>${escapeHtml(tr(item.name, language) || L.itemTbd)}</strong>
+                  ${item.spec ? `<div class="spec">${escapeHtml(tr(item.spec, language))}</div>` : ''}
                 </td>
                 <td class="center">${escapeHtml(formatQty(item.qty))} ${escapeHtml(displayUnit(item.unit, language, item.qty))}</td>
                 <td class="right">${formatMoney(item.unitPrice)}</td>
@@ -941,13 +1066,13 @@
     const colon = isEn ? ': ' : '：';
     const terms = [
       quoteState.payment
-        ? `<p><b>${escapeHtml(L.payment)}${colon}</b>${escapeHtml(quoteState.payment)}</p>`
+        ? `<p><b>${escapeHtml(L.payment)}${colon}</b>${escapeHtml(tr(quoteState.payment, language))}</p>`
         : '',
       quoteState.delivery
-        ? `<p><b>${escapeHtml(L.delivery)}${colon}</b>${escapeHtml(quoteState.delivery)}</p>`
+        ? `<p><b>${escapeHtml(L.delivery)}${colon}</b>${escapeHtml(tr(quoteState.delivery, language))}</p>`
         : '',
       quoteState.notes
-        ? `<p><b>${escapeHtml(L.notes)}${colon}</b>${escapeHtml(quoteState.notes)}</p>`
+        ? `<p><b>${escapeHtml(L.notes)}${colon}</b>${escapeHtml(tr(quoteState.notes, language))}</p>`
         : '',
     ].join('');
 
@@ -1033,7 +1158,7 @@
 
   <div class="terms-line">
     <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(quoteState.tradeTerm)}</span>
-    <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(quoteState.destination || '—')}</span>
+    <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(tr(quoteState.destination, language) || '—')}</span>
     <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(quoteState.currency)}</span>
     <span><b>${escapeHtml(L.validity)}</b>${escapeHtml(String(quoteState.validityDays))} ${escapeHtml(L.days)}</span>
   </div>
@@ -1056,7 +1181,7 @@
       <div class="sum-row"><span>${escapeHtml(L.subtotal)}</span><span>${formatMoney(model.subtotal)}</span></div>
       ${discountRow}
       <div class="sum-row grand"><span>${escapeHtml(L.total)}</span><span>${formatMoney(model.total)}</span></div>
-      <div class="sum-note">${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(quoteState.destination || '')}</div>
+      <div class="sum-note">${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, language) || '')}</div>
     </div>
   </div>
 
@@ -1077,7 +1202,7 @@
   }
 
   function exportBaseName(language = 'zh') {
-    const customer = (quoteState.customer || (language === 'en' ? 'Customer' : '客户'))
+    const customer = (tr(quoteState.customer, language) || (language === 'en' ? 'Customer' : '客户'))
       .replace(/[\\/:*?"<>|]/g, '')
       .slice(0, 40);
     const date = quoteState.date || localDateISO();
@@ -1138,6 +1263,7 @@
         });
         rememberExport(result.files);
       }
+      return result;
     } catch (error) {
       notify(`PDF 导出失败：${error.message || '未知错误'}`, {
         error: true,
@@ -1169,6 +1295,7 @@
         });
         rememberExport(result.files);
       }
+      return result;
     } catch (error) {
       notify(`Excel 导出失败：${error.message || '未知错误'}`, {
         error: true,
@@ -1366,6 +1493,8 @@
   function saveNow() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(quoteState));
+      // 报价方的改动同步到设置页，两个入口看到的是同一份资料。
+      window.localStorage.setItem(SELLER_PROFILE_KEY, JSON.stringify(quoteState.seller));
       if (elementCache?.saveState) {
         elementCache.saveState.innerHTML = `<span></span>已自动保存 ${timestamp()}`;
       }
@@ -1418,6 +1547,8 @@
       [els.quoteNo, 'quoteNo'],
       [els.date, 'date'],
       [els.sellerCompany, 'seller.company'],
+      [els.sellerCompanyEn, 'seller.companyEn'],
+      [els.sellerAddressEn, 'seller.addressEn'],
       [els.sellerContact, 'seller.contact'],
       [els.sellerPhone, 'seller.phone'],
       [els.sellerEmail, 'seller.email'],
@@ -1585,6 +1716,7 @@
 
   function init() {
     quoteState = loadState();
+    mergeProfileIntoState(readStoredProfile());
     elementCache = getElements();
     ensureQuoteNo();
     fillForm();
@@ -1616,6 +1748,24 @@
     buildSummaryText,
     refreshFxRates,
     saveToLibrary,
+    applySellerProfile,
+    getSellerProfile,
+    getPreviewLanguage: () => previewLanguage,
+    setPreviewLanguage: (language) => {
+      previewLanguage = language === 'en' ? 'en' : 'zh';
+      renderComputed();
+      return previewLanguage;
+    },
+    getPreviewText: () => elementCache?.paper?.innerText || '',
+    getI18nResidue: () => i18nResidue(previewLanguage),
+    __test: {
+      buildPdfHtml: (model, language) => buildPdfHtml(model, language),
+      modelToExcel: (model, language) => modelToExcel(model, language),
+      renderPreview: (model, language) => {
+        previewLanguage = language === 'en' ? 'en' : 'zh';
+        renderPreview(model);
+      },
+    },
     getLibrary: () => readLibrary(),
     getComputed: () => computeQuote(),
     getData: () => JSON.parse(JSON.stringify(quoteState)),

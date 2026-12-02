@@ -110,7 +110,7 @@
             </span>
             <span class="nav-text">
               <span class="nav-title">社媒</span>
-              <span class="nav-sub">Facebook 运营</span>
+              <span class="nav-sub">Facebook · LinkedIn</span>
             </span>
             <span class="nav-active-dot" aria-hidden="true"></span>
           </button>
@@ -132,6 +132,13 @@
             <span id="sideDate">10月27日 周一</span>
             <strong id="sideTime">14:20</strong>
           </div>
+          <div class="sidebar-footer-actions">
+          <button class="icon-btn subtle footer-settings" id="settingsButton" type="button" title="设置（API Key / MCP / 报价方信息）" aria-label="设置">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="2.9" stroke="currentColor" stroke-width="1.6" />
+              <path d="M12 4.2v1.6M12 18.2v1.6M4.2 12h1.6M18.2 12h1.6M6.6 6.6l1.2 1.2M16.2 16.2l1.2 1.2M17.4 6.6l-1.2 1.2M7.8 16.2l-1.2 1.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
           <button class="icon-btn subtle" id="helpButton" type="button" title="快捷键与帮助" aria-label="快捷键与帮助">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" />
@@ -139,6 +146,7 @@
               <circle cx="12" cy="16.6" r="1" fill="currentColor" />
             </svg>
           </button>
+          </div>
         </div>
       </aside>
 
@@ -310,8 +318,26 @@
               </div>
 
               <div class="view" data-view="social">
+                <div class="social-tabs" role="tablist" aria-label="社媒平台">
+                  <button class="social-tab is-active" type="button" role="tab" data-social-tab="facebook" aria-selected="true">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="currentColor" opacity="0.12" /><path d="M13.1 20.2v-6.4h2.1l.35-2.5H13.1V9.7c0-.72.2-1.2 1.25-1.2h1.3V6.3c-.22-.03-.98-.1-1.86-.1-1.85 0-3.12 1.13-3.12 3.2v1.9H8.7v2.5h1.97v6.4z" fill="currentColor" /></svg>
+                    Facebook
+                  </button>
+                  <button class="social-tab" type="button" role="tab" data-social-tab="linkedin" aria-selected="false">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="currentColor" opacity="0.12" /><path d="M8 10.2v6.1M8 7.6v.1M11.9 16.3v-3.4c0-1.1.7-1.9 1.8-1.9s1.8.8 1.8 1.9v3.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+                    LinkedIn
+                  </button>
+                  <span class="social-tab-note">登录一次，会话与其它工作台共用</span>
+                </div>
                 <webview
                   id="webview-social"
+                  class="webview is-social-active"
+                  partition="persist:yanjie"
+                  allowpopups
+                  webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
+                ></webview>
+                <webview
+                  id="webview-linkedin"
                   class="webview"
                   partition="persist:yanjie"
                   allowpopups
@@ -334,7 +360,32 @@
                       <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
                     </div>
                     <p class="state-kicker">CONNECTION INTERRUPTED</p>
-                    <h2>Facebook 暂时无法打开</h2>
+                    <h2 class="social-error-title">Facebook 暂时无法打开</h2>
+                    <p class="state-note error-detail">请检查网络连接后重试。</p>
+                    <div class="error-actions">
+                      <button class="primary-btn retry-button" type="button">重新连接</button>
+                      <button class="ghost-btn external-fallback" type="button">在浏览器中打开</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="view-state" data-state="loading" data-view-state="linkedin">
+                  <div class="loading-panel">
+                    <div class="loading-orb">
+                      <span class="orbit orbit-one"></span>
+                      <span class="orbit orbit-two"></span>
+                      <img src="../assets/icon-512.png" alt="" />
+                    </div>
+                    <p class="state-kicker">正在连接 LinkedIn</p>
+                    <h2>打开领英工作台</h2>
+                    <p class="state-note">首次载入会稍慢，之后保持登录状态</p>
+                    <div class="loading-dots"><i></i><i></i><i></i></div>
+                  </div>
+                  <div class="error-panel">
+                    <div class="error-icon">
+                      <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.3v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M10.3 4.7L3 18a2 2 0 001.8 3h14.4a2 2 0 001.8-3L13.7 4.7a2 2 0 00-3.4 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+                    </div>
+                    <p class="state-kicker">CONNECTION INTERRUPTED</p>
+                    <h2>LinkedIn 暂时无法打开</h2>
                     <p class="state-note error-detail">请检查网络连接后重试。</p>
                     <div class="error-actions">
                       <button class="primary-btn retry-button" type="button">重新连接</button>
@@ -623,14 +674,22 @@
                             <span>邮箱</span>
                             <input id="quoteSellerEmail" type="email" placeholder="sales@company.com" autocomplete="off" />
                           </label>
-                          <label class="quote-field quote-span-2">
-                            <span>公司地址</span>
-                            <input id="quoteSellerAddress" type="text" placeholder="城市 / 国家" autocomplete="off" />
-                          </label>
-                          <label class="quote-field quote-span-2">
-                            <span>付款方式</span>
-                            <input id="quotePayment" type="text" />
-                          </label>
+                           <label class="quote-field quote-span-2">
+                             <span>公司地址</span>
+                             <input id="quoteSellerAddress" type="text" placeholder="城市 / 国家" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>公司英文名 <small>英文报价单用，留空则按术语表翻译</small></span>
+                             <input id="quoteSellerCompanyEn" type="text" placeholder="Shandong Wanchi Group Co., Ltd." autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>地址英文 <small>英文报价单用，留空则按术语表翻译</small></span>
+                             <input id="quoteSellerAddressEn" type="text" placeholder="Jinan, Shandong, China" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>付款方式</span>
+                             <input id="quotePayment" type="text" />
+                           </label>
                           <label class="quote-field">
                             <span>交货期</span>
                             <input id="quoteDelivery" type="text" />
@@ -678,11 +737,12 @@
                     <div class="quote-preview-head">
                       <span><i></i><b id="quotePreviewLabel">实时预览</b></span>
                       <div class="quote-preview-actions">
-                        <div class="quote-lang-toggle" id="quoteLangToggle">
-                          <button type="button" data-quote-lang="zh" class="is-active">中文</button>
-                          <button type="button" data-quote-lang="en">English</button>
-                        </div>
-                        <span>A4</span>
+                         <div class="quote-lang-toggle" id="quoteLangToggle">
+                           <button type="button" data-quote-lang="zh" class="is-active">中文</button>
+                           <button type="button" data-quote-lang="en">English</button>
+                         </div>
+                         <span class="quote-i18n-hint" id="quoteI18nHint" hidden></span>
+                         <span>A4</span>
                       </div>
                     </div>
                     <div class="quote-paper-scroll">
@@ -705,7 +765,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 6 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.6.0</span>
+            <span id="appVersion">v1.7.0</span>
           </div>
         </footer>
       </main>
@@ -724,9 +784,10 @@
         <p class="modal-kicker">QUICK REFERENCE</p>
         <h2 id="helpTitle">键盘快捷键</h2>
         <p class="modal-intro">像使用浏览器一样使用言界。快捷键在网页内同样有效。</p>
-        <div class="shortcut-list">
-          <div class="shortcut-row"><span>切换五个工作台</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd></span></div>
-          <div class="shortcut-row"><span>重新加载当前页面</span><span class="keys"><kbd>Ctrl</kbd><kbd>R</kbd></span></div>
+         <div class="shortcut-list">
+           <div class="shortcut-row"><span>切换六个工作台（顺序可拖拽调整）</span><span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd><em>·</em><kbd>2</kbd><em>·</em><kbd>3</kbd><em>·</em><kbd>4</kbd><em>·</em><kbd>5</kbd><em>·</em><kbd>6</kbd></span></div>
+           <div class="shortcut-row"><span>打开设置（API Key / MCP / 报价方）</span><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
+           <div class="shortcut-row"><span>重新加载当前页面</span><span class="keys"><kbd>Ctrl</kbd><kbd>R</kbd></span></div>
           <div class="shortcut-row"><span>后退 / 前进</span><span class="keys"><kbd>Alt</kbd><kbd>←</kbd><em>/</em><kbd>→</kbd></span></div>
           <div class="shortcut-row"><span>放大 / 缩小 / 重置</span><span class="keys"><kbd>Ctrl</kbd><kbd>+</kbd><em>/</em><kbd>−</kbd><em>/</em><kbd>0</kbd></span></div>
           <div class="shortcut-row"><span>在默认浏览器中打开</span><span class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></span></div>
@@ -792,6 +853,113 @@
       </div>
     </div>
 
+    <div class="modal-backdrop" id="yanjieSettingsModal" hidden>
+      <div class="modal yanjie-settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <button class="modal-close" id="settingsClose" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+        </button>
+        <p class="modal-kicker">WORKSPACE SETTINGS</p>
+        <h2 id="settingsTitle">设置</h2>
+        <p class="modal-intro">API Key、MCP 服务与报价方信息都保存在本机，不会上传到第三方。</p>
+
+        <div class="settings-body">
+          <section class="settings-section">
+            <header>
+              <h3>DeepSeek API Key</h3>
+              <p>Key 使用 Windows 密钥库加密后保存在 %APPDATA%\YanJieData，渲染进程只能读到掩码。</p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field quote-span-2">
+                <span>API Key</span>
+                <input id="settingsApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-xxxxxxxxxxxxxxxx" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>接口地址</span>
+                <input id="settingsBaseUrl" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.deepseek.com" />
+              </label>
+              <label class="quote-field">
+                <span>默认模型</span>
+                <select id="settingsModel">
+                  <option value="deepseek-chat">deepseek-chat（通用对话）</option>
+                  <option value="deepseek-reasoner">deepseek-reasoner（深度思考）</option>
+                </select>
+              </label>
+              <label class="quote-field">
+                <span>温度 <small>0 - 2</small></span>
+                <input id="settingsTemperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" value="1" />
+              </label>
+            </div>
+            <p class="settings-status" id="settingsApiStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="settingsTestKey" type="button">测试连接</button>
+              <button class="primary-btn" id="settingsSaveKey" type="button">保存 API 设置</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>MCP 服务</h3>
+              <p>登记本机要用的 MCP 服务。言界负责保存清单、检测 HTTP/SSE 端点连通性，并导出可粘贴到 MCP 客户端的 JSON；不启动 stdio 进程。</p>
+            </header>
+            <div class="mcp-list" id="mcpList"></div>
+            <p class="settings-status" id="mcpStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="mcpAdd" type="button">+ 添加服务</button>
+              <button class="ghost-btn" id="mcpExport" type="button">复制 JSON</button>
+              <button class="primary-btn" id="mcpSave" type="button">保存 MCP</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>报价方信息</h3>
+              <p>用于报价单页眉、PDF / Excel 与英文版。英文名和英文地址留空时，按内置术语表翻译。</p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field quote-span-2">
+                <span>公司名称</span>
+                <input id="settingsSellerCompany" type="text" autocomplete="off" placeholder="山东万驰机械有限公司" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>公司英文名</span>
+                <input id="settingsSellerCompanyEn" type="text" autocomplete="off" placeholder="Shandong Wanchi Group Co., Ltd." />
+              </label>
+              <label class="quote-field">
+                <span>联系人</span>
+                <input id="settingsSellerContact" type="text" autocomplete="off" placeholder="Racyn Zhai" />
+              </label>
+              <label class="quote-field">
+                <span>电话 / WhatsApp</span>
+                <input id="settingsSellerPhone" type="text" autocomplete="off" placeholder="+86 133 2511 9370" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>邮箱</span>
+                <input id="settingsSellerEmail" type="email" autocomplete="off" placeholder="info@wanchigroup.com" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>公司地址</span>
+                <input id="settingsSellerAddress" type="text" autocomplete="off" placeholder="山东省济南市…" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>地址英文</span>
+                <input id="settingsSellerAddressEn" type="text" autocomplete="off" placeholder="Jinan, Shandong, China" />
+              </label>
+            </div>
+            <p class="settings-status" id="settingsSellerStatus"></p>
+            <div class="settings-actions">
+              <button class="primary-btn" id="settingsSaveSeller" type="button">保存并应用到报价单</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="modal-foot">
+          <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
+          <span id="settingsVersion">言界 1.7.0</span>
+        </div>
+      </div>
+    </div>
+
+    <script src="./quote-i18n.js"></script>
     <script src="./quote.js"></script>
     <script src="./chat.js"></script>
     <script src="./app.js"></script>

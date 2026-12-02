@@ -927,6 +927,7 @@
     focus: () => els?.input?.focus(),
     newThread,
     openSettings,
+    reloadConfig: () => loadConfig(),
     getMessages: () => state.messages.map((message) => ({ role: message.role, content: message.content })),
     isStreaming: () => state.streaming,
     // Test helpers

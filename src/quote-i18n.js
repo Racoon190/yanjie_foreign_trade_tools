@@ -1,0 +1,649 @@
+'use strict';
+
+/*
+ * 报价单英文输出用的本地翻译层。
+ * ---------------------------------------------------------------
+ * 报价单里的产品名、规格、付款方式、交货期、备注、目的港都是自由输入，
+ * 切到 English 时之前只是换了表头（LABELS.en），正文仍是中文。
+ * 这里用「句式规则 + 术语表」把常见外贸写法转成英文：
+ *   1. 先跑句式规则（付款方式、交期、数量单位这类带数字的整句）；
+ *   2. 再按最长匹配替换术语（车型、部件、品牌、港口、国家等）；
+ *   3. 最后统一中英标点与空白。
+ * 术语表里没有的中文会被保留，并通过 untranslated() 交给界面提示，
+ * 不做任何猜测性直译。
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.QuoteI18n = api;
+})(typeof window !== 'undefined' ? window : null, function () {
+  const PHRASE_RULES = [
+    // 付款方式
+    [/(\d+(?:\.\d+)?)\s*%\s*(?:T\/T|电汇)\s*(?:定金|订金)/gi, '$1% T/T deposit'],
+    [/(\d+(?:\.\d+)?)\s*%\s*(?:定金|订金)/gi, '$1% deposit'],
+    [/(\d+(?:\.\d+)?)\s*%\s*(?:预付|预付款)/gi, '$1% prepayment'],
+    [/(\d+(?:\.\d+)?)\s*%\s*(?:尾款|余款)/gi, '$1% balance'],
+    [/余款\s*(?:见|凭)\s*提单副本\s*(?:后)?\s*(?:付清|支付|付款)/gi, 'balance against copy of B/L'],
+    [/(?:见|凭)\s*提单副本\s*(?:后)?\s*(?:付清|支付|付款)/gi, 'against copy of B/L'],
+    [/余款\s*(?:发货前|装船前|出货前|出运前)\s*(?:付清|支付|付款)/gi, 'balance before shipment'],
+    [/(?:发货前|装船前|出货前|出运前)\s*(?:付清|支付|付款)/gi, 'before shipment'],
+    [/余款\s*(?:到港后|见货后)\s*(?:付清|支付|付款)/gi, 'balance after arrival'],
+    [/即期信用证/gi, 'L/C at sight'],
+    [/信用证/gi, 'L/C'],
+    [/全额预付|100%\s*预付/gi, '100% prepayment'],
+    // 交期
+    [/(?:收到|见|支付)\s*(?:定金|订金)\s*后\s*(\d+)\s*(?:个)?(?:工作日|天)\s*(?:内|之内)?/gi, 'within $1 days after receipt of deposit'],
+    [/(\d+)\s*(?:个)?(?:工作日|天)\s*(?:内|之内)\s*(?:交货|发货|出货)?/gi, 'within $1 days'],
+    [/(\d+)\s*(?:个)?(?:工作日|天)\s*(?:交货|发货|出货)/gi, '$1 days'],
+    [/现货\s*[，,]?\s*(\d+)\s*(?:个)?(?:工作日|天)\s*(?:内)?\s*(?:发货|出货)?/gi, 'In stock, ship within $1 days'],
+    [/现货供应|现货/gi, 'In stock'],
+    [/(\d+)\s*(?:个)?月/gi, '$1 months'],
+    [/(\d+)\s*年/gi, '$1 years'],
+    // 数量与规格单位
+    [/(\d+(?:\.\d+)?)\s*(?:台|辆|部)/g, '$1 units'],
+    [/(\d+(?:\.\d+)?)\s*套/g, '$1 sets'],
+    [/(\d+(?:\.\d+)?)\s*件/g, '$1 pcs'],
+    [/(\d+(?:\.\d+)?)\s*吨/g, '$1 tons'],
+    [/(\d+(?:\.\d+)?)\s*米/g, '$1 m'],
+    [/(\d+(?:\.\d+)?)\s*英尺/g, '$1 ft'],
+    [/(\d+(?:\.\d+)?)\s*马力/g, '$1 HP'],
+    [/(\d+(?:\.\d+)?)\s*升/g, '$1 L'],
+    [/(\d+(?:\.\d+)?)\s*公里/g, '$1 km'],
+    [/(\d+)\s*轴/g, '$1 axles'],
+  ];
+
+  const TERMS = {
+    // ---------- 整车 / 挂车 ----------
+    低平板半挂车: 'Low-bed Semi-trailer',
+    低平板挂车: 'Low-bed Trailer',
+    骨架半挂车: 'Skeleton Semi-trailer',
+    仓栅半挂车: 'Stake Semi-trailer',
+    栏板半挂车: 'Side-wall Semi-trailer',
+    自卸半挂车: 'Dump Semi-trailer',
+    平板半挂车: 'Flatbed Semi-trailer',
+    厢式半挂车: 'Box Semi-trailer',
+    罐式半挂车: 'Tanker Semi-trailer',
+    集装箱半挂车: 'Container Semi-trailer',
+    半挂车: 'Semi-trailer',
+    全挂车: 'Full Trailer',
+    挂车: 'Trailer',
+    自卸汽车: 'Dump Truck',
+    自卸车: 'Dump Truck',
+    牵引汽车: 'Tractor Truck',
+    牵引车: 'Tractor Truck',
+    牵引头: 'Tractor Head',
+    载货汽车: 'Cargo Truck',
+    载货车: 'Cargo Truck',
+    厢式货车: 'Box Truck',
+    仓栅车: 'Stake Truck',
+    栏板车: 'Side-wall Truck',
+    平板车: 'Flatbed Truck',
+    油罐车: 'Fuel Tanker',
+    洒水车: 'Water Tanker',
+    搅拌车: 'Concrete Mixer Truck',
+    冷藏车: 'Refrigerated Truck',
+    随车吊: 'Truck-mounted Crane',
+    汽车吊: 'Truck Crane',
+    清障车: 'Wrecker',
+    消防车: 'Fire Truck',
+    垃圾车: 'Garbage Truck',
+    吸污车: 'Vacuum Truck',
+    粉粒物料车: 'Bulk Powder Tanker',
+    危化品运输车: 'Dangerous Goods Tanker',
+    越野运输车: 'Off-road Transport Truck',
+    自卸: 'Dump',
+    重卡: 'Heavy Truck',
+    中卡: 'Medium Truck',
+    轻卡: 'Light Truck',
+    矿卡: 'Mining Truck',
+    宽体矿卡: 'Wide-body Mining Truck',
+
+    // ---------- 工程机械 ----------
+    随车起重机: 'Truck-mounted Crane',
+    挖掘机: 'Excavator',
+    装载机: 'Wheel Loader',
+    叉车: 'Forklift',
+    压路机: 'Road Roller',
+    推土机: 'Bulldozer',
+    平地机: 'Motor Grader',
+    泵车: 'Concrete Pump Truck',
+    起重机: 'Crane',
+    混凝土搅拌站: 'Concrete Batching Plant',
+
+    // ---------- 部件 / 配置 ----------
+    排放标准: 'Emission standard',
+    驱动形式: 'Drive type',
+    变速箱: 'Gearbox',
+    发动机: 'Engine',
+    驾驶室: 'Cab',
+    货箱: 'Cargo box',
+    车厢: 'Cargo body',
+    上装: 'Body',
+    底盘: 'Chassis',
+    车架: 'Frame',
+    车桥: 'Axle',
+    前桥: 'Front axle',
+    后桥: 'Rear axle',
+    轮减桥: 'Hub reduction axle',
+    单减桥: 'Single reduction axle',
+    轴距: 'Wheelbase',
+    轮胎: 'Tyres',
+    油箱: 'Fuel tank',
+    油箱容量: 'Fuel tank capacity',
+    钢板弹簧: 'Leaf spring',
+    悬架: 'Suspension',
+    气囊悬架: 'Airbag suspension',
+    制动系统: 'Brake system',
+    缓速器: 'Retarder',
+    取力器: 'PTO',
+    液压系统: 'Hydraulic system',
+    液压油缸: 'Hydraulic cylinder',
+    吊臂: 'Boom',
+    支腿: 'Outrigger',
+    钢丝绳: 'Wire rope',
+    回转机构: 'Slewing mechanism',
+    集装箱: 'Container',
+    锁具: 'Twist lock',
+    箱体: 'Tank body',
+    罐体: 'Tank body',
+    罐体容积: 'Tank capacity',
+    保温层: 'Insulation layer',
+    空调: 'A/C',
+    暖风: 'Heater',
+    卧铺: 'Sleeper',
+    高顶: 'High roof',
+    平顶: 'Flat roof',
+    排半: 'Extended cab',
+    双排: 'Crew cab',
+    单排: 'Single cab',
+    气囊座椅: 'Air suspension seat',
+    中控锁: 'Central lock',
+    电动车窗: 'Power window',
+    倒车影像: 'Reversing camera',
+    行车记录仪: 'Dash cam',
+    导流罩: 'Wind deflector',
+    侧防护: 'Side guard',
+    后防护: 'Rear guard',
+    备胎: 'Spare tyre',
+    工具箱: 'Tool box',
+    灭火器: 'Fire extinguisher',
+    随车工具: 'On-board tools',
+    说明书: 'Manual',
+    合格证: 'Certificate of conformity',
+
+    // ---------- 品牌 ----------
+    中国重汽: 'SINOTRUK',
+    重汽: 'SINOTRUK',
+    陕汽: 'SHACMAN',
+    一汽解放: 'FAW',
+    解放: 'FAW',
+    东风: 'Dongfeng',
+    福田欧曼: 'Foton Auman',
+    欧曼: 'Auman',
+    大运: 'Dayun',
+    红岩: 'Hongyan',
+    江淮: 'JAC',
+    徐工: 'XCMG',
+    三一: 'SANY',
+    中联重科: 'Zoomlion',
+    柳工: 'LiuGong',
+    龙工: 'Lonking',
+    临工: 'SDLG',
+    山推: 'Shantui',
+    潍柴: 'Weichai',
+    玉柴: 'Yuchai',
+    康明斯: 'Cummins',
+    法士特: 'Fast Gear',
+    采埃孚: 'ZF',
+    艾里逊: 'Allison',
+    米其林: 'Michelin',
+    玲珑: 'Linglong',
+    三角: 'Triangle',
+    双星: 'Double Star',
+    豪沃: 'HOWO',
+    德龙: 'Delong',
+    斯太尔: 'Steyr',
+    曼恩: 'MAN',
+    奔驰: 'Mercedes-Benz',
+    沃尔沃: 'Volvo',
+    斯堪尼亚: 'Scania',
+
+    // ---------- 车型属性 ----------
+    国六: 'China VI',
+    国五: 'China V',
+    国四: 'China IV',
+    欧六: 'Euro VI',
+    欧五: 'Euro V',
+    欧三: 'Euro III',
+    左舵: 'LHD',
+    右舵: 'RHD',
+    单驱: '4x2',
+    双驱: '6x4',
+    三轴: '3-axle',
+    四轴: '4-axle',
+    两轴: '2-axle',
+    自重: 'Curb weight',
+    载重: 'Payload',
+    总重: 'GVW',
+    额定载重: 'Rated payload',
+    最大爬坡: 'Max. gradeability',
+    最高车速: 'Max. speed',
+    转弯半径: 'Turning radius',
+    接近角: 'Approach angle',
+    离去角: 'Departure angle',
+    最小离地间隙: 'Min. ground clearance',
+    百公里油耗: 'Fuel consumption per 100 km',
+    适配: 'Suitable for',
+    适用于: 'Suitable for',
+    可选装: 'Optional',
+    标配: 'Standard',
+    选配: 'Optional',
+    全新: 'Brand new',
+    二手: 'Used',
+    翻新: 'Refurbished',
+    拆车件: 'Used parts',
+
+    // ---------- 颜色 ----------
+    白色: 'White',
+    黑色: 'Black',
+    红色: 'Red',
+    蓝色: 'Blue',
+    黄色: 'Yellow',
+    绿色: 'Green',
+    银色: 'Silver',
+    灰色: 'Grey',
+    橙色: 'Orange',
+
+    // ---------- 贸易条款 / 单证 ----------
+    付款方式: 'Payment terms',
+    交货期: 'Delivery time',
+    报价有效期: 'Validity',
+    贸易术语: 'Trade term',
+    目的港: 'Destination',
+    装运港: 'Port of loading',
+    离岸价: 'FOB',
+    到岸价: 'CIF',
+    成本加运费: 'CFR',
+    工厂交货: 'EXW',
+    完税后交货: 'DDP',
+    定金: 'deposit',
+    订金: 'deposit',
+    余款: 'balance',
+    尾款: 'balance',
+    预付款: 'prepayment',
+    全额付款: 'full payment',
+    电汇: 'T/T',
+    海运: 'Sea freight',
+    海运费: 'Sea freight',
+    运费: 'Freight',
+    保险费: 'Insurance',
+    保险: 'Insurance',
+    含运费: 'Freight included',
+    不含运费: 'Freight excluded',
+    含保险: 'Insurance included',
+    不含保险: 'Insurance excluded',
+    木箱包装: 'Wooden case packing',
+    裸装: 'Nude packing',
+    散装: 'In bulk',
+    纸箱包装: 'Carton packing',
+    托盘: 'Pallet',
+    装箱单: 'Packing list',
+    商业发票: 'Commercial invoice',
+    原产地证: 'Certificate of origin',
+    合同: 'Contract',
+    形式发票: 'Proforma invoice',
+    质保: 'Warranty',
+    保修: 'Warranty',
+    质保期: 'Warranty period',
+    免费备件: 'Free spare parts',
+    易损件: 'Wear parts',
+    备件: 'Spare parts',
+    技术支持: 'Technical support',
+    安装指导: 'Installation guidance',
+    调试: 'Commissioning',
+    培训: 'Training',
+    售后服务: 'After-sales service',
+    售后: 'After-sales',
+    交期: 'Lead time',
+    生产周期: 'Production lead time',
+    产地: 'Origin',
+    品牌: 'Brand',
+    型号: 'Model',
+    规格: 'Specification',
+    配置: 'Configuration',
+    参数: 'Parameters',
+    备注: 'Remarks',
+    说明: 'Notes',
+    数量: 'Quantity',
+    单价: 'Unit price',
+    金额: 'Amount',
+    小计: 'Subtotal',
+    合计: 'Total',
+    折扣: 'Discount',
+    税率: 'Tax rate',
+
+    // ---------- 国家 / 地区 ----------
+    尼日利亚: 'Nigeria',
+    加纳: 'Ghana',
+    肯尼亚: 'Kenya',
+    坦桑尼亚: 'Tanzania',
+    埃塞俄比亚: 'Ethiopia',
+    乌干达: 'Uganda',
+    赞比亚: 'Zambia',
+    津巴布韦: 'Zimbabwe',
+    莫桑比克: 'Mozambique',
+    刚果金: 'DR Congo',
+    刚果布: 'Congo',
+    喀麦隆: 'Cameroon',
+    科特迪瓦: 'Côte d’Ivoire',
+    塞内加尔: 'Senegal',
+    马里: 'Mali',
+    布基纳法索: 'Burkina Faso',
+    尼日尔: 'Niger',
+    贝宁: 'Benin',
+    多哥: 'Togo',
+    几内亚: 'Guinea',
+    塞拉利昂: 'Sierra Leone',
+    利比里亚: 'Liberia',
+    冈比亚: 'Gambia',
+    毛里塔尼亚: 'Mauritania',
+    苏丹: 'Sudan',
+    南苏丹: 'South Sudan',
+    埃及: 'Egypt',
+    利比亚: 'Libya',
+    阿尔及利亚: 'Algeria',
+    摩洛哥: 'Morocco',
+    突尼斯: 'Tunisia',
+    南非: 'South Africa',
+    安哥拉: 'Angola',
+    纳米比亚: 'Namibia',
+    博茨瓦纳: 'Botswana',
+    沙特阿拉伯: 'Saudi Arabia',
+    沙特: 'Saudi Arabia',
+    阿联酋: 'UAE',
+    迪拜: 'Dubai',
+    卡塔尔: 'Qatar',
+    科威特: 'Kuwait',
+    阿曼: 'Oman',
+    巴林: 'Bahrain',
+    约旦: 'Jordan',
+    伊拉克: 'Iraq',
+    伊朗: 'Iran',
+    巴基斯坦: 'Pakistan',
+    印度: 'India',
+    孟加拉: 'Bangladesh',
+    斯里兰卡: 'Sri Lanka',
+    缅甸: 'Myanmar',
+    泰国: 'Thailand',
+    越南: 'Vietnam',
+    柬埔寨: 'Cambodia',
+    老挝: 'Laos',
+    马来西亚: 'Malaysia',
+    印度尼西亚: 'Indonesia',
+    印尼: 'Indonesia',
+    菲律宾: 'Philippines',
+    新加坡: 'Singapore',
+    俄罗斯: 'Russia',
+    哈萨克斯坦: 'Kazakhstan',
+    乌兹别克斯坦: 'Uzbekistan',
+    吉尔吉斯斯坦: 'Kyrgyzstan',
+    塔吉克斯坦: 'Tajikistan',
+    土库曼斯坦: 'Turkmenistan',
+    蒙古: 'Mongolia',
+    澳大利亚: 'Australia',
+    新西兰: 'New Zealand',
+    秘鲁: 'Peru',
+    智利: 'Chile',
+    哥伦比亚: 'Colombia',
+    厄瓜多尔: 'Ecuador',
+    玻利维亚: 'Bolivia',
+    巴西: 'Brazil',
+    阿根廷: 'Argentina',
+    墨西哥: 'Mexico',
+    巴拿马: 'Panama',
+    危地马拉: 'Guatemala',
+    洪都拉斯: 'Honduras',
+    多米尼加: 'Dominican Republic',
+    海地: 'Haiti',
+    牙买加: 'Jamaica',
+    苏里南: 'Suriname',
+    圭亚那: 'Guyana',
+    美国: 'USA',
+    加拿大: 'Canada',
+    德国: 'Germany',
+    法国: 'France',
+    英国: 'UK',
+    荷兰: 'Netherlands',
+    比利时: 'Belgium',
+    西班牙: 'Spain',
+    意大利: 'Italy',
+    波兰: 'Poland',
+    罗马尼亚: 'Romania',
+    保加利亚: 'Bulgaria',
+    希腊: 'Greece',
+    土耳其: 'Turkey',
+    乌克兰: 'Ukraine',
+    塞尔维亚: 'Serbia',
+
+    // ---------- 港口 / 城市 ----------
+    拉各斯: 'Lagos',
+    阿帕帕: 'Apapa',
+    廷坎: 'Tin Can Island',
+    特马: 'Tema',
+    塔科拉迪: 'Takoradi',
+    阿比让: 'Abidjan',
+    科托努: 'Cotonou',
+    洛美: 'Lomé',
+    杜阿拉: 'Douala',
+    达喀尔: 'Dakar',
+    蒙巴萨: 'Mombasa',
+    达累斯萨拉姆: 'Dar es Salaam',
+    贝拉: 'Beira',
+    马普托: 'Maputo',
+    德班: 'Durban',
+    开普敦: 'Cape Town',
+    罗安达: 'Luanda',
+    黑角: 'Pointe-Noire',
+    利伯维尔: 'Libreville',
+    吉布提: 'Djibouti',
+    苏丹港: 'Port Sudan',
+    亚丁: 'Aden',
+    荷台达: 'Hodeidah',
+    吉达: 'Jeddah',
+    达曼: 'Dammam',
+    利雅得: 'Riyadh',
+    杰贝阿里: 'Jebel Ali',
+    阿布扎比: 'Abu Dhabi',
+    沙迦: 'Sharjah',
+    多哈: 'Doha',
+    马斯喀特: 'Muscat',
+    苏哈尔: 'Sohar',
+    亚喀巴: 'Aqaba',
+    亚历山大: 'Alexandria',
+    塞得港: 'Port Said',
+    卡萨布兰卡: 'Casablanca',
+    阿尔及尔: 'Algiers',
+    的黎波里: 'Tripoli',
+    卡拉奇: 'Karachi',
+    卡西姆港: 'Port Qasim',
+    孟买: 'Mumbai',
+    钦奈: 'Chennai',
+    蒙德拉: 'Mundra',
+    吉大港: 'Chittagong',
+    科伦坡: 'Colombo',
+    马尼拉: 'Manila',
+    宿务: 'Cebu',
+    胡志明: 'Ho Chi Minh',
+    海防: 'Hai Phong',
+    岘港: 'Da Nang',
+    曼谷: 'Bangkok',
+    林查班: 'Laem Chabang',
+    雅加达: 'Jakarta',
+    泗水: 'Surabaya',
+    巴淡: 'Batam',
+    巴生港: 'Port Klang',
+    槟城: 'Penang',
+    仰光: 'Yangon',
+    金边: 'Phnom Penh',
+    西哈努克: 'Sihanoukville',
+    悉尼: 'Sydney',
+    墨尔本: 'Melbourne',
+    弗里曼特尔: 'Fremantle',
+    奥克兰: 'Auckland',
+    圣彼得堡: 'St. Petersburg',
+    新罗西斯克: 'Novorossiysk',
+    海参崴: 'Vladivostok',
+    伊斯坦布尔: 'Istanbul',
+    梅尔辛: 'Mersin',
+    盖姆利克: 'Gemlik',
+    康斯坦察: 'Constanta',
+    比雷埃夫斯: 'Piraeus',
+    热那亚: 'Genoa',
+    汉堡: 'Hamburg',
+    鹿特丹: 'Rotterdam',
+    安特卫普: 'Antwerp',
+    费利克斯托: 'Felixstowe',
+    纽约: 'New York',
+    休斯顿: 'Houston',
+    洛杉矶: 'Los Angeles',
+    长滩: 'Long Beach',
+    萨凡纳: 'Savannah',
+    温哥华: 'Vancouver',
+    蒙特利尔: 'Montreal',
+    桑托斯: 'Santos',
+    布宜诺斯艾利斯: 'Buenos Aires',
+    卡亚俄: 'Callao',
+    瓜亚基尔: 'Guayaquil',
+    卡塔赫纳: 'Cartagena',
+    韦拉克鲁斯: 'Veracruz',
+    曼萨尼约: 'Manzanillo',
+    哈瓦那: 'Havana',
+
+    // ---------- 公司 / 地址 ----------
+    工程机械: 'Construction Machinery',
+    经济开发区: 'Economic Development Zone',
+    工业园区: 'Industrial Park',
+    高新区: 'High-tech Zone',
+    开发区: 'Development Zone',
+    街道: 'Sub-district',
+    大道: 'Avenue',
+    有限公司: 'Co., Ltd.',
+    进出口: 'Import & Export',
+    国际贸易部: 'International Trade Dept.',
+    国际业务部: 'International Business Dept.',
+    销售部: 'Sales Dept.',
+    采购部: 'Purchasing Dept.',
+    国际贸易: 'International Trade',
+    万驰: 'Wanchi',
+    贸易: 'Trading',
+    集团: 'Group',
+    机械: 'Machinery',
+    重工: 'Heavy Industry',
+    实业: 'Industrial',
+    科技: 'Technology',
+
+    // ---------- 国内 ----------
+    中国: 'China',
+    山东: 'Shandong',
+    济南: 'Jinan',
+    济宁: 'Jining',
+    青岛: 'Qingdao',
+    烟台: 'Yantai',
+    天津: 'Tianjin',
+    上海: 'Shanghai',
+    连云港: 'Lianyungang',
+    日照: 'Rizhao',
+    深圳: 'Shenzhen',
+    广州: 'Guangzhou',
+    宁波: 'Ningbo',
+    厦门: 'Xiamen',
+    大连: 'Dalian',
+    香港: 'Hong Kong',
+  };
+
+  const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
+  const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
+
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  // 最长优先：正则交替按书写顺序命中，先放长词才不会把「低平板半挂车」拆成「挂车」。
+  const TERM_KEYS = Object.keys(TERMS).sort((a, b) => b.length - a.length);
+  const TERM_PATTERN = new RegExp(TERM_KEYS.map(escapeRegExp).join('|'), 'g');
+
+  function tidy(text) {
+    return String(text)
+      .replace(/…+/g, '...')
+      .replace(/[，、]/g, ', ')
+      .replace(/[。]/g, '. ')
+      .replace(/[；]/g, '; ')
+      .replace(/[：]/g, ': ')
+      .replace(/[（]/g, ' (')
+      .replace(/[）]/g, ') ')
+      .replace(/[《]/g, '"')
+      .replace(/[》]/g, '"')
+      .replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'")
+      .replace(/[！]/g, '! ')
+      .replace(/[？]/g, '? ')
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/([A-Za-z])\s+\/(?=[A-Za-z])/g, '$1 / ')
+      .replace(/([a-z])(?=[A-Z])/g, '$1 ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+      .replace(/^[\s,.;:]+/, '')
+      .replace(/\s+$/, '')
+      .trim();
+  }
+
+  function translate(value) {
+    const source = typeof value === 'string' ? value : value == null ? '' : String(value);
+    if (!source.trim()) return '';
+    if (!CJK_RE.test(source)) return source.trim();
+
+    let text = source;
+    for (const [pattern, replacement] of PHRASE_RULES) {
+      text = text.replace(pattern, replacement);
+    }
+    text = applyTerms(text);
+    text = tidy(text);
+    if (text && /^[a-z]/.test(text)) text = text.charAt(0).toUpperCase() + text.slice(1);
+    return text;
+  }
+
+  // 逐个术语替换并用哨兵标记边界，避免「陕汽德龙」粘成「SHACMANDelong」。
+  function applyTerms(text) {
+    let out = '';
+    let lastIndex = 0;
+    let match;
+    TERM_PATTERN.lastIndex = 0;
+    while ((match = TERM_PATTERN.exec(text))) {
+      out += text.slice(lastIndex, match.index);
+      out += `${TERMS[match[0]] || match[0]}\u0001`;
+      lastIndex = match.index + match[0].length;
+    }
+    out += text.slice(lastIndex);
+    return out.replace(/\u0001/g, ' ');
+  }
+
+  function hasCjk(value) {
+    return typeof value === 'string' && CJK_RE.test(value);
+  }
+
+  /** 返回仍然残留的中文片段（去重），用于界面提示「还有几处没翻译」。 */
+  function untranslated(value) {
+    if (typeof value !== 'string' || !value) return [];
+    const runs = value.match(CJK_RUN_RE) || [];
+    return Array.from(new Set(runs.map((run) => run.trim()).filter(Boolean)));
+  }
+
+  return {
+    translate,
+    hasCjk,
+    untranslated,
+    terms: TERMS,
+    rules: PHRASE_RULES,
+  };
+});

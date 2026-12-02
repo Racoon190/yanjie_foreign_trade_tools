@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('desktop', {
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   showItemInFolder: (filePath) => ipcRenderer.invoke('app:show-item', filePath),
   getFxRates: () => ipcRenderer.invoke('fx:rates'),
+  mcpProbe: (url) => ipcRenderer.invoke('mcp:probe', url),
+  copyText: (text) => ipcRenderer.invoke('app:copy-text', text),
   exportQuotePdf: (payload) => ipcRenderer.invoke('quote:export-pdf', payload),
   exportQuoteExcel: (payload) => ipcRenderer.invoke('quote:export-excel', payload),
   showWebviewMenu: (params) => ipcRenderer.send('menu:webview', params),

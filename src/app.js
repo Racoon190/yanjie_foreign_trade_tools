@@ -32,6 +32,17 @@ const MODULES = {
     host: 'facebook.com',
     url: 'https://www.facebook.com/',
     webviewId: 'webview-social',
+    subTabs: ['social', 'linkedin'],
+  },
+  // 社媒的第二个页签：不作为独立侧边栏工作台，只挂在内置浏览器里。
+  linkedin: {
+    title: '社媒运营',
+    eyebrow: 'SOCIAL DESK',
+    subtitle: 'LinkedIn 动态 · 人脉 · 消息',
+    host: 'linkedin.com',
+    url: 'https://www.linkedin.com/',
+    webviewId: 'webview-linkedin',
+    parent: 'social',
   },
   chat: {
     title: 'DeepSeek',
@@ -53,7 +64,14 @@ const MODULES = {
   },
 };
 
-const TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote', 'social'];
+const DEFAULT_TAB_ORDER = ['translate', 'currency', 'time', 'chat', 'quote', 'social'];
+// 侧边栏顺序可在界面上拖拽调整，顺序会写进本地存储；Ctrl + 1…6 跟随当前顺序。
+let TAB_ORDER = DEFAULT_TAB_ORDER.slice();
+// 有页面但没有侧边栏入口的内部工作台（社媒的 LinkedIn 页签）。
+const EXTRA_GUEST_KEYS = ['linkedin'];
+const NAV_ORDER_KEY = 'yanjie:nav:order:v1';
+const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
+const MCP_SERVERS_KEY = 'yanjie:mcp:servers:v1';
 const ZOOM_MIN = -3;
 const ZOOM_MAX = 4;
 
@@ -64,6 +82,8 @@ const state = {
   toastTimer: null,
   initialized: false,
   tabHistory: [],
+  socialTab: 'facebook',
+  mcpServers: [],
 };
 
 const elements = {
@@ -95,13 +115,40 @@ const elements = {
   helpButton: document.getElementById('helpButton'),
   helpModal: document.getElementById('helpModal'),
   helpClose: document.getElementById('helpClose'),
+  nav: document.querySelector('.nav'),
+  socialTabs: Array.from(document.querySelectorAll('[data-social-tab]')),
+  settingsButton: document.getElementById('settingsButton'),
+  settingsModal: document.getElementById('yanjieSettingsModal'),
+  settingsClose: document.getElementById('settingsClose'),
+  settingsVersion: document.getElementById('settingsVersion'),
+  settingsApiKey: document.getElementById('settingsApiKey'),
+  settingsBaseUrl: document.getElementById('settingsBaseUrl'),
+  settingsModel: document.getElementById('settingsModel'),
+  settingsTemperature: document.getElementById('settingsTemperature'),
+  settingsApiStatus: document.getElementById('settingsApiStatus'),
+  settingsTestKey: document.getElementById('settingsTestKey'),
+  settingsSaveKey: document.getElementById('settingsSaveKey'),
+  settingsSellerCompany: document.getElementById('settingsSellerCompany'),
+  settingsSellerCompanyEn: document.getElementById('settingsSellerCompanyEn'),
+  settingsSellerContact: document.getElementById('settingsSellerContact'),
+  settingsSellerPhone: document.getElementById('settingsSellerPhone'),
+  settingsSellerEmail: document.getElementById('settingsSellerEmail'),
+  settingsSellerAddress: document.getElementById('settingsSellerAddress'),
+  settingsSellerAddressEn: document.getElementById('settingsSellerAddressEn'),
+  settingsSellerStatus: document.getElementById('settingsSellerStatus'),
+  settingsSaveSeller: document.getElementById('settingsSaveSeller'),
+  mcpList: document.getElementById('mcpList'),
+  mcpStatus: document.getElementById('mcpStatus'),
+  mcpAdd: document.getElementById('mcpAdd'),
+  mcpExport: document.getElementById('mcpExport'),
+  mcpSave: document.getElementById('mcpSave'),
   toast: document.getElementById('toast'),
   toastText: document.getElementById('toastText'),
   topbar: document.querySelector('.topbar'),
 };
 
 function initializeModuleState() {
-  for (const key of TAB_ORDER) {
+  for (const key of [...TAB_ORDER, ...EXTRA_GUEST_KEYS]) {
     const webview = MODULES[key].webviewId
       ? document.getElementById(MODULES[key].webviewId)
       : null;
@@ -144,6 +191,21 @@ function storeZoom(key, zoom) {
 
 function currentModule() {
   return state.modules[state.activeTab];
+}
+
+/* 社媒有两个页面（Facebook / LinkedIn），其余工作台只有一个页面。
+ * 所有「当前页面」相关的操作都走 activeGuest()，避免两套逻辑分叉。 */
+function socialGuestKey() {
+  return state.socialTab === 'linkedin' ? 'linkedin' : 'social';
+}
+
+function activeGuestKey() {
+  if (state.activeTab === 'social') return socialGuestKey();
+  return state.activeTab;
+}
+
+function activeGuest() {
+  return state.modules[activeGuestKey()] || currentModule();
 }
 
 function getFallbackUserAgent() {
@@ -198,7 +260,7 @@ function chatApiMode() {
 }
 
 function updateStatusBar() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState) return;
 
   if (moduleState.native) {
@@ -217,7 +279,7 @@ function updateStatusBar() {
   }
 
   const webview = moduleState.webview;
-  let host = MODULES[state.activeTab].host;
+  let host = MODULES[activeGuestKey()].host;
   let url = '';
   try {
     url = webview.getURL();
@@ -251,13 +313,13 @@ function updateStatusBar() {
 }
 
 function updateProgress() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   const loading = Boolean(moduleState?.loading && !moduleState.native);
   elements.loadProgress.classList.toggle('is-loading', loading);
 }
 
 function updateNavigationButtons() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState || moduleState.native) {
     elements.backButton.disabled = true;
     elements.forwardButton.disabled = true;
@@ -306,8 +368,12 @@ function updateTabUi() {
     view.classList.toggle('is-active', view.dataset.view === state.activeTab);
   }
 
-  const moduleState = currentModule();
-  if (moduleState.native) {
+  if (state.activeTab === 'social') {
+    applySocialTab(state.socialTab, { activate: false });
+  }
+
+  const moduleState = activeGuest();
+  if (!moduleState || moduleState.native) {
     updateProgress();
     updateNavigationButtons();
     updateStatusBar();
@@ -326,16 +392,63 @@ function updateTabUi() {
   }
 
   if (moduleState.everLoaded) {
-    setViewState(state.activeTab, 'none');
+    setViewState(moduleState.key, 'none');
   } else if (moduleState.failed) {
-    setViewState(state.activeTab, 'error');
+    setViewState(moduleState.key, 'error');
   } else {
-    setViewState(state.activeTab, 'loading');
+    setViewState(moduleState.key, 'loading');
   }
 
   updateProgress();
   updateNavigationButtons();
   updateStatusBar();
+}
+
+/* 社媒页签切换：只切可见的 webview，不重建页面，登录态与滚动位置都保留。 */
+function applySocialTab(tab, options = {}) {
+  const next = tab === 'linkedin' ? 'linkedin' : 'facebook';
+  state.socialTab = next;
+  const activeKey = next === 'linkedin' ? 'linkedin' : 'social';
+  const idleKey = next === 'linkedin' ? 'social' : 'linkedin';
+
+  for (const button of elements.socialTabs) {
+    const on = button.dataset.socialTab === next;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+
+  const activeView = elements.webviews[activeKey];
+  const idleView = elements.webviews[idleKey];
+  if (activeView) activeView.classList.add('is-social-active');
+  if (idleView) idleView.classList.remove('is-social-active');
+
+  const activeState = elements.states[activeKey];
+  const idleState = elements.states[idleKey];
+  if (idleState) idleState.dataset.state = 'none';
+  if (activeState) {
+    const guest = state.modules[activeKey];
+    if (guest?.everLoaded) activeState.dataset.state = 'none';
+    else if (guest?.failed) activeState.dataset.state = 'error';
+    else activeState.dataset.state = 'loading';
+  }
+  if (next === 'linkedin') {
+    const title = document.querySelector('[data-view="social"] .social-error-title');
+    if (title) title.textContent = 'LinkedIn 暂时无法打开';
+  }
+
+  if (options.activate === false) return;
+  if (state.activeTab !== 'social') {
+    activateTab('social');
+    return;
+  }
+  ensureWebview(activeKey);
+  updateProgress();
+  updateNavigationButtons();
+  updateStatusBar();
+}
+
+function setSocialTab(tab) {
+  applySocialTab(tab, { activate: true });
 }
 
 function activateTab(key) {
@@ -588,7 +701,7 @@ function startModule(key, delayMs) {
 }
 
 function focusActiveWebview() {
-  const webview = currentModule()?.webview;
+  const webview = activeGuest()?.webview;
   if (!webview) return;
   try {
     webview.focus();
@@ -598,7 +711,7 @@ function focusActiveWebview() {
 }
 
 function handleExternalOpen() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState || moduleState.native) {
     showToast('报价单可直接导出为 PDF 或 Excel');
     return;
@@ -634,7 +747,7 @@ function retryActiveModule() {
 }
 
 function reloadActiveModule() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState || moduleState.native) {
     window.QuoteApp?.onReloadShortcut();
     return;
@@ -660,9 +773,9 @@ function reloadActiveModule() {
 }
 
 function goBack() {
-  if (currentModule()?.native) return;
+  if (activeGuest()?.native) return;
   try {
-    const webview = currentModule().webview;
+    const webview = activeGuest().webview;
     if (webview.canGoBack()) webview.goBack();
   } catch {
     /* Ignore. */
@@ -670,9 +783,9 @@ function goBack() {
 }
 
 function goForward() {
-  if (currentModule()?.native) return;
+  if (activeGuest()?.native) return;
   try {
-    const webview = currentModule().webview;
+    const webview = activeGuest().webview;
     if (webview.canGoForward()) webview.goForward();
   } catch {
     /* Ignore. */
@@ -680,7 +793,7 @@ function goForward() {
 }
 
 function zoomActive(delta) {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState) return;
   if (moduleState.native) {
     showToast('报价页使用固定排版，导出 PDF 不受缩放影响');
@@ -702,7 +815,7 @@ function zoomActive(delta) {
 }
 
 function resetZoom() {
-  const moduleState = currentModule();
+  const moduleState = activeGuest();
   if (!moduleState) return;
   if (moduleState.native) {
     showToast('报价页使用固定排版，导出 PDF 不受缩放影响');
@@ -746,6 +859,375 @@ function updateClock() {
   elements.sideTime.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(
     now.getMinutes()
   ).padStart(2, '0')}`;
+}
+
+/* ---------------- 侧边栏顺序 ---------------- */
+
+function readStoredNavOrder() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(NAV_ORDER_KEY) || '[]');
+    if (!Array.isArray(raw) || raw.length !== DEFAULT_TAB_ORDER.length) return null;
+    if (new Set(raw).size !== raw.length) return null;
+    for (const key of DEFAULT_TAB_ORDER) {
+      if (!raw.includes(key)) return null;
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function applyNavOrder(order, options = {}) {
+  const list =
+    Array.isArray(order) && order.length === DEFAULT_TAB_ORDER.length
+      ? order.slice()
+      : DEFAULT_TAB_ORDER.slice();
+  TAB_ORDER = list;
+  const byKey = new Map(elements.navItems.map((item) => [item.dataset.tab, item]));
+  for (const key of TAB_ORDER) {
+    const item = byKey.get(key);
+    if (item) elements.nav.appendChild(item);
+  }
+  if (options.persist) {
+    try {
+      window.localStorage.setItem(NAV_ORDER_KEY, JSON.stringify(TAB_ORDER));
+    } catch {
+      /* 本地存储不可用时只是不记住顺序。 */
+    }
+  }
+}
+
+function currentNavOrder() {
+  return Array.from(elements.nav.querySelectorAll('.nav-item')).map((item) => item.dataset.tab);
+}
+
+function bindNavDrag() {
+  if (!elements.nav) return;
+  let dragging = null;
+  for (const item of elements.navItems) {
+    item.draggable = true;
+    item.addEventListener('dragstart', (event) => {
+      dragging = item;
+      item.classList.add('is-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        try {
+          event.dataTransfer.setData('text/plain', item.dataset.tab);
+        } catch {
+          /* Firefox 需要 data，Chromium 不强制。 */
+        }
+      }
+    });
+    item.addEventListener('dragover', (event) => {
+      if (!dragging || dragging === item) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      const rect = item.getBoundingClientRect();
+      const dropAfter = event.clientY - rect.top > rect.height / 2;
+      item.classList.add('is-drop-target');
+      if (dropAfter) item.after(dragging);
+      else item.before(dragging);
+    });
+    item.addEventListener('dragleave', () => item.classList.remove('is-drop-target'));
+    item.addEventListener('drop', (event) => {
+      event.preventDefault();
+      item.classList.remove('is-drop-target');
+    });
+    item.addEventListener('dragend', () => {
+      item.classList.remove('is-dragging');
+      elements.nav
+        .querySelectorAll('.nav-item.is-drop-target')
+        .forEach((node) => node.classList.remove('is-drop-target'));
+      if (!dragging) return;
+      dragging = null;
+      const order = currentNavOrder();
+      if (order.join(',') === TAB_ORDER.join(',')) return;
+      applyNavOrder(order, { persist: true });
+      showToast('侧边栏顺序已保存');
+    });
+  }
+}
+
+/* ---------------- 设置 ---------------- */
+
+function readJson(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setSettingsStatus(node, message, type = '') {
+  if (!node) return;
+  node.textContent = message || '';
+  node.classList.toggle('is-ok', type === 'ok');
+  node.classList.toggle('is-error', type === 'error');
+}
+
+async function openSettings() {
+  if (!elements.settingsModal) return;
+  elements.settingsModal.hidden = false;
+  fillSellerForm();
+  renderMcpList();
+  setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
+  try {
+    const config = (await window.deepseekApi?.getConfig?.()) || {};
+    elements.settingsBaseUrl.value = config.baseUrl || 'https://api.deepseek.com';
+    elements.settingsModel.value = config.model || 'deepseek-chat';
+    elements.settingsTemperature.value = String(config.temperature ?? 1);
+    elements.settingsApiKey.value = '';
+    elements.settingsApiKey.placeholder = config.hasKey
+      ? `已保存 ${config.keyMask || ''} · 留空则保持不变`
+      : 'sk-xxxxxxxxxxxxxxxx';
+    setSettingsStatus(
+      elements.settingsApiStatus,
+      config.hasKey
+        ? `当前 Key 已加密保存在本机（${config.keyStorage === 'base64' ? '未启用系统密钥库' : '系统密钥库'}）`
+        : '尚未配置，可到 platform.deepseek.com 创建 Key。'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, error.message || '读取配置失败', 'error');
+  }
+  window.setTimeout(() => elements.settingsApiKey?.focus(), 60);
+}
+
+function closeSettings() {
+  if (!elements.settingsModal || elements.settingsModal.hidden) return;
+  elements.settingsModal.hidden = true;
+  elements.settingsButton?.focus();
+}
+
+async function saveApiSettings() {
+  const payload = {
+    baseUrl: elements.settingsBaseUrl.value.trim() || 'https://api.deepseek.com',
+    model: elements.settingsModel.value,
+    temperature: Number(elements.settingsTemperature.value || 1),
+  };
+  if (elements.settingsApiKey.value.trim()) payload.apiKey = elements.settingsApiKey.value.trim();
+  elements.settingsSaveKey.disabled = true;
+  setSettingsStatus(elements.settingsApiStatus, '正在保存…');
+  try {
+    await window.deepseekApi.saveConfig(payload);
+    elements.settingsApiKey.value = '';
+    setSettingsStatus(elements.settingsApiStatus, 'API 设置已保存。', 'ok');
+    await window.ChatApp?.reloadConfig?.();
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, error.message || '保存失败', 'error');
+  } finally {
+    elements.settingsSaveKey.disabled = false;
+  }
+}
+
+async function testApiSettings() {
+  elements.settingsTestKey.disabled = true;
+  setSettingsStatus(elements.settingsApiStatus, '正在测试连接…');
+  try {
+    if (elements.settingsApiKey.value.trim()) {
+      await window.deepseekApi.saveConfig({
+        apiKey: elements.settingsApiKey.value.trim(),
+        baseUrl: elements.settingsBaseUrl.value.trim() || 'https://api.deepseek.com',
+        model: elements.settingsModel.value,
+        temperature: Number(elements.settingsTemperature.value || 1),
+      });
+      elements.settingsApiKey.value = '';
+      await window.ChatApp?.reloadConfig?.();
+    }
+    const result = await window.deepseekApi.testConnection();
+    setSettingsStatus(
+      elements.settingsApiStatus,
+      result.message || (result.ok ? '连接正常' : '连接失败'),
+      result.ok ? 'ok' : 'error'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, error.message || '测试失败', 'error');
+  } finally {
+    elements.settingsTestKey.disabled = false;
+  }
+}
+
+function sellerProfileFromAnywhere() {
+  const stored = readJson(SELLER_PROFILE_KEY, null);
+  const fromQuote = window.QuoteApp?.getData?.()?.seller || null;
+  return { ...(fromQuote || {}), ...(stored || {}) };
+}
+
+function fillSellerForm() {
+  const seller = sellerProfileFromAnywhere();
+  elements.settingsSellerCompany.value = seller.company || '';
+  elements.settingsSellerCompanyEn.value = seller.companyEn || '';
+  elements.settingsSellerContact.value = seller.contact || '';
+  elements.settingsSellerPhone.value = seller.phone || '';
+  elements.settingsSellerEmail.value = seller.email || '';
+  elements.settingsSellerAddress.value = seller.address || '';
+  elements.settingsSellerAddressEn.value = seller.addressEn || '';
+  setSettingsStatus(elements.settingsSellerStatus, '');
+}
+
+function saveSellerSettings() {
+  const profile = {
+    company: elements.settingsSellerCompany.value.trim(),
+    companyEn: elements.settingsSellerCompanyEn.value.trim(),
+    contact: elements.settingsSellerContact.value.trim(),
+    phone: elements.settingsSellerPhone.value.trim(),
+    email: elements.settingsSellerEmail.value.trim(),
+    address: elements.settingsSellerAddress.value.trim(),
+    addressEn: elements.settingsSellerAddressEn.value.trim(),
+  };
+  writeJson(SELLER_PROFILE_KEY, profile);
+  const applied = window.QuoteApp?.applySellerProfile?.(profile);
+  setSettingsStatus(
+    elements.settingsSellerStatus,
+    applied === false ? '已保存，报价页未就绪，重新打开报价页后生效。' : '已保存并应用到报价单。',
+    applied === false ? '' : 'ok'
+  );
+}
+
+function loadMcpServers() {
+  const stored = readJson(MCP_SERVERS_KEY, null);
+  state.mcpServers = Array.isArray(stored) ? stored : [];
+  return state.mcpServers;
+}
+
+function mcpRowMarkup(server, index) {
+  const isHttp = server.type === 'http' || server.type === 'sse';
+  return `
+    <div class="mcp-row" data-mcp-index="${index}">
+      <input data-mcp-field="name" type="text" placeholder="服务名" value="${escapeAttribute(server.name || '')}" />
+      <select data-mcp-field="type">
+        <option value="stdio"${isHttp ? '' : ' selected'}>stdio</option>
+        <option value="http"${server.type === 'http' ? ' selected' : ''}>http</option>
+        <option value="sse"${server.type === 'sse' ? ' selected' : ''}>sse</option>
+      </select>
+      <input data-mcp-field="target" type="text" placeholder="${isHttp ? 'https://example.com/mcp' : '可执行命令，如 npx -y 某工具'}" value="${escapeAttribute(server.target || '')}" />
+      <span class="mcp-actions">
+        <button type="button" class="mcp-probe" data-mcp-probe="${index}">检测</button>
+        <button type="button" class="mcp-remove" data-mcp-remove="${index}">删除</button>
+      </span>
+    </div>
+  `;
+}
+
+function escapeAttribute(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function renderMcpList() {
+  const servers = loadMcpServers();
+  if (!elements.mcpList) return;
+  elements.mcpList.innerHTML = servers.length
+    ? servers.map((server, index) => mcpRowMarkup(server, index)).join('')
+    : '<div class="mcp-empty">还没有登记 MCP 服务。点「+ 添加服务」开始。</div>';
+  setSettingsStatus(
+    elements.mcpStatus,
+    servers.length ? `本机已登记 ${servers.length} 个 MCP 服务。` : ''
+  );
+}
+
+function readMcpRows() {
+  if (!elements.mcpList) return [];
+  return Array.from(elements.mcpList.querySelectorAll('.mcp-row')).map((row) => {
+    const value = (field) => row.querySelector(`[data-mcp-field="${field}"]`)?.value?.trim() || '';
+    return {
+      name: value('name'),
+      type: value('type') || 'stdio',
+      target: value('target'),
+    };
+  });
+}
+
+function addMcpServer() {
+  state.mcpServers = readMcpRows();
+  state.mcpServers.push({ name: '', type: 'stdio', target: '' });
+  renderMcpList();
+  const rows = elements.mcpList.querySelectorAll('.mcp-row');
+  rows[rows.length - 1]?.querySelector('[data-mcp-field="name"]')?.focus();
+}
+
+function saveMcpServers() {
+  const servers = readMcpRows().filter((server) => server.name || server.target);
+  const missing = servers.find((server) => !server.name);
+  if (missing) {
+    setSettingsStatus(elements.mcpStatus, '服务名不能为空。', 'error');
+    return;
+  }
+  state.mcpServers = servers;
+  const ok = writeJson(MCP_SERVERS_KEY, servers);
+  renderMcpList();
+  setSettingsStatus(
+    elements.mcpStatus,
+    ok ? `已保存 ${servers.length} 个 MCP 服务。` : '本地存储不可用，未能保存。',
+    ok ? 'ok' : 'error'
+  );
+}
+
+async function probeMcpServer(index) {
+  const servers = readMcpRows();
+  const server = servers[index];
+  if (!server) return;
+  if (server.type === 'stdio') {
+    setSettingsStatus(elements.mcpStatus, 'stdio 服务由外部客户端启动，言界不做连通性检测。', '');
+    return;
+  }
+  if (!/^https?:\/\//i.test(server.target)) {
+    setSettingsStatus(elements.mcpStatus, 'HTTP / SSE 服务需要填写 http(s) 地址。', 'error');
+    return;
+  }
+  setSettingsStatus(elements.mcpStatus, `正在检测 ${server.name || server.target} …`);
+  try {
+    const result = await window.desktop.mcpProbe(server.target);
+    setSettingsStatus(
+      elements.mcpStatus,
+      result?.ok
+        ? `连通正常（HTTP ${result.status}）。`
+        : `未连通：${result?.message || '无响应'}`,
+      result?.ok ? 'ok' : 'error'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.mcpStatus, error.message || '检测失败', 'error');
+  }
+}
+
+function copyMcpJson() {
+  const servers = readMcpRows().filter((server) => server.name && server.target);
+  if (!servers.length) {
+    setSettingsStatus(elements.mcpStatus, '还没有可导出的服务。', 'error');
+    return;
+  }
+  const mcpServers = {};
+  for (const server of servers) {
+    if (server.type === 'stdio') {
+      const [command, ...args] = server.target.split(/\s+/);
+      mcpServers[server.name] = { command, args };
+    } else {
+      mcpServers[server.name] = { url: server.target };
+    }
+  }
+  const text = JSON.stringify({ mcpServers }, null, 2);
+  const done = () => setSettingsStatus(elements.mcpStatus, 'JSON 已复制，可粘贴到 MCP 客户端配置。', 'ok');
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done, () => window.desktop.copyText?.(text) && done());
+  } else if (window.desktop.copyText) {
+    window.desktop.copyText(text);
+    done();
+  } else {
+    setSettingsStatus(elements.mcpStatus, '当前环境不支持复制。', 'error');
+  }
 }
 
 function refreshWindowState() {
@@ -806,10 +1288,52 @@ function bindUi() {
     if (event.target === elements.helpModal) closeHelp();
   });
 
+  bindNavDrag();
+
+  for (const button of elements.socialTabs) {
+    button.addEventListener('click', () => setSocialTab(button.dataset.socialTab));
+  }
+
+  elements.settingsButton?.addEventListener('click', openSettings);
+  elements.settingsClose?.addEventListener('click', closeSettings);
+  elements.settingsModal?.addEventListener('click', (event) => {
+    if (event.target === elements.settingsModal) closeSettings();
+  });
+  elements.settingsSaveKey?.addEventListener('click', saveApiSettings);
+  elements.settingsTestKey?.addEventListener('click', testApiSettings);
+  elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
+  elements.mcpAdd?.addEventListener('click', addMcpServer);
+  elements.mcpSave?.addEventListener('click', saveMcpServers);
+  elements.mcpExport?.addEventListener('click', copyMcpJson);
+  elements.mcpList?.addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-mcp-remove]');
+    if (remove) {
+      state.mcpServers = readMcpRows();
+      state.mcpServers.splice(Number(remove.dataset.mcpRemove), 1);
+      writeJson(MCP_SERVERS_KEY, state.mcpServers);
+      renderMcpList();
+      return;
+    }
+    const probe = event.target.closest('[data-mcp-probe]');
+    if (probe) probeMcpServer(Number(probe.dataset.mcpProbe));
+  });
+
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !elements.helpModal.hidden) {
+    if (event.key === 'Escape') {
+      if (elements.settingsModal && !elements.settingsModal.hidden) {
+        event.preventDefault();
+        closeSettings();
+        return;
+      }
+      if (!elements.helpModal.hidden) {
+        event.preventDefault();
+        closeHelp();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === ',') {
       event.preventDefault();
-      closeHelp();
+      openSettings();
     }
   });
 
@@ -850,6 +1374,7 @@ function bindUi() {
 }
 
 async function bootstrap() {
+  applyNavOrder(readStoredNavOrder() || DEFAULT_TAB_ORDER.slice());
   initializeModuleState();
 
   try {
@@ -866,15 +1391,17 @@ async function bootstrap() {
   }
 
   const userAgent = info?.userAgent || getFallbackUserAgent();
-  for (const key of TAB_ORDER) {
+  for (const key of [...TAB_ORDER, ...EXTRA_GUEST_KEYS]) {
     const webview = elements.webviews[key];
     if (!webview) continue;
     webview.setAttribute('useragent', userAgent);
     attachWebviewEvents(key, webview);
   }
 
-  elements.appVersion.textContent = `v${info?.version || '1.2.0'}`;
-  elements.modalVersion.textContent = `言界 ${info?.version || '1.2.0'}`;
+  const version = info?.version || '1.7.0';
+  elements.appVersion.textContent = `v${version}`;
+  elements.modalVersion.textContent = `言界 ${version}`;
+  if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;
   window.showYanjieToast = showToast;
 
   bindUi();
@@ -898,7 +1425,16 @@ async function bootstrap() {
       updateStatusBar();
     },
     showToast,
+    getNavOrder: () => TAB_ORDER.slice(),
+    setNavOrder: (order) => {
+      applyNavOrder(order, { persist: true });
+      return TAB_ORDER.slice();
+    },
+    setSocialTab,
+    openSettings,
+    closeSettings,
   };
+  loadMcpServers();
   window.QuoteApp?.onShellReady?.();
   refreshWindowState();
   state.initialized = true;
@@ -913,8 +1449,25 @@ window.__YJ_TEST__ = {
     return state.activeTab;
   },
   zoomActive: (delta) => zoomActive(delta),
+  setSocialTab,
+  navOrder: () => TAB_ORDER.slice(),
+  domNavOrder: () => currentNavOrder(),
+  setNavOrder: (order) => {
+    applyNavOrder(order, { persist: true });
+    return TAB_ORDER.slice();
+  },
+  openSettings,
+  closeSettings,
+  settingsSnapshot: () => ({
+    open: Boolean(elements.settingsModal && !elements.settingsModal.hidden),
+    apiKeyPlaceholder: elements.settingsApiKey?.placeholder || '',
+    sellerCompany: elements.settingsSellerCompany?.value || '',
+    mcpRows: elements.mcpList?.querySelectorAll('.mcp-row').length || 0,
+  }),
   stats: () => ({
     active: state.activeTab,
+    socialTab: state.socialTab,
+    navOrder: TAB_ORDER.slice(),
     online: state.online,
     chatMode: window.ChatApp?.getMode?.() || null,
     chatStreaming: window.ChatApp?.isStreaming?.() || false,
@@ -941,6 +1494,26 @@ window.__YJ_TEST__ = {
         };
       })(),
     },
+    guests: [...TAB_ORDER, ...EXTRA_GUEST_KEYS].map((key) => {
+      const moduleState = state.modules[key];
+      let url = '';
+      let webContentsId = null;
+      try {
+        url = moduleState?.webview?.getURL() || '';
+        webContentsId = moduleState?.webview?.getWebContentsId() || null;
+      } catch {
+        /* Guest not ready. */
+      }
+      return {
+        key,
+        nav: TAB_ORDER.includes(key),
+        url,
+        webContentsId,
+        loaded: Boolean(moduleState?.everLoaded),
+        failed: Boolean(moduleState?.failed),
+        state: moduleState?.viewState?.dataset.state || '',
+      };
+    }),
     tabs: TAB_ORDER.map((key) => {
       const moduleState = state.modules[key];
       let url = '';
