@@ -96,7 +96,7 @@
             </span>
             <span class="nav-text">
               <span class="nav-title">报价</span>
-              <span class="nav-sub">报价计算器</span>
+              <span class="nav-sub">报价单 · PI</span>
             </span>
             <span class="nav-active-dot" aria-hidden="true"></span>
           </button>
@@ -552,7 +552,12 @@
                </div>
 
               <div class="view" data-view="quote">
-                <div class="quote-workspace">
+                <div class="quote-tabs" role="tablist" aria-label="报价与 PI">
+                  <button class="quote-tab is-active" type="button" role="tab" data-quote-tab="quote" aria-selected="true">报价单</button>
+                  <button class="quote-tab" type="button" role="tab" data-quote-tab="pi" aria-selected="false">PI 形式发票</button>
+                  <span class="quote-tab-note">报价单用于报价，PI 用于确认订单与收款，两者共用报价方与银行资料</span>
+                </div>
+                <div class="quote-workspace" data-quote-pane="quote">
                   <div class="quote-form-pane">
                     <div class="quote-scroll">
                       <div class="quote-intro">
@@ -800,12 +805,274 @@
                          <span>A4</span>
                       </div>
                     </div>
-                    <div class="quote-paper-scroll">
-                      <article class="quote-paper" id="quotePaper"></article>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                     <div class="quote-paper-scroll">
+                       <article class="quote-paper" id="quotePaper"></article>
+                     </div>
+                   </div>
+                 </div>
+
+                 <div class="quote-workspace" data-quote-pane="pi" hidden>
+                   <div class="quote-form-pane">
+                     <div class="quote-scroll">
+                       <div class="quote-intro">
+                         <div>
+                           <span class="quote-kicker">PROFORMA INVOICE</span>
+                           <h2>PI 制作</h2>
+                           <p>按成交价直接开立形式发票：买方资料、贸易条款、定金与余款、收款账户一次成文。</p>
+                         </div>
+                         <div class="quote-save-state" id="piSaveState">
+                           <span></span>
+                           已自动保存
+                         </div>
+                       </div>
+
+                       <div class="quote-metrics">
+                         <div class="quote-metric">
+                           <span>PI 总额</span>
+                           <strong id="piMetricTotal">$0.00</strong>
+                           <small id="piMetricCount">0 项产品</small>
+                         </div>
+                         <div class="quote-metric is-highlight">
+                           <span>定金</span>
+                           <strong id="piMetricDeposit">$0.00</strong>
+                           <small id="piMetricDepositPct">30%</small>
+                         </div>
+                         <div class="quote-metric">
+                           <span>余款</span>
+                           <strong id="piMetricBalance">$0.00</strong>
+                           <small id="piMetricBalanceNote">发货前付清</small>
+                         </div>
+                       </div>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">01</span>
+                           <div>
+                             <h3>单据与买方</h3>
+                             <p>PI 是买方付款与开证的依据，买方抬头须与付款方一致</p>
+                           </div>
+                         </div>
+                         <div class="quote-form-grid">
+                           <label class="quote-field quote-span-2">
+                             <span>买方公司名称 *</span>
+                             <input id="piBuyer" type="text" placeholder="例如：Al Noor Trading LLC" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>买方地址</span>
+                             <input id="piBuyerAddress" type="text" placeholder="城市 / 国家 / 详细地址" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>买方联系人</span>
+                             <input id="piBuyerContact" type="text" placeholder="姓名 / 职位" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>买方电话 / WhatsApp</span>
+                             <input id="piBuyerPhone" type="text" placeholder="+971 50 000 0000" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>买方邮箱</span>
+                             <input id="piBuyerEmail" type="email" placeholder="buyer@example.com" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>PI 单号</span>
+                             <input id="piNo" type="text" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>开立日期</span>
+                             <input id="piDate" type="date" />
+                           </label>
+                           <label class="quote-field">
+                             <span>有效期（天）</span>
+                             <input id="piValidity" type="number" min="1" max="180" step="1" inputmode="numeric" />
+                           </label>
+                           <label class="quote-field">
+                             <span>报价币种</span>
+                             <select id="piCurrency">
+                               <option value="USD">USD · 美元</option>
+                               <option value="EUR">EUR · 欧元</option>
+                               <option value="GBP">GBP · 英镑</option>
+                               <option value="AED">AED · 迪拉姆</option>
+                               <option value="SAR">SAR · 里亚尔</option>
+                               <option value="CNY">CNY · 人民币</option>
+                             </select>
+                           </label>
+                           <label class="quote-field">
+                             <span>贸易术语</span>
+                             <select id="piTradeTerm">
+                               <option value="FOB">FOB</option>
+                               <option value="CIF">CIF</option>
+                               <option value="CFR">CFR</option>
+                               <option value="EXW">EXW</option>
+                               <option value="DDP">DDP</option>
+                             </select>
+                             <em class="quote-term-hint" id="piTermHint"></em>
+                           </label>
+                           <label class="quote-field">
+                             <span>装运港</span>
+                             <input id="piPortLoading" type="text" placeholder="Qingdao, China" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>目的港</span>
+                             <input id="piPortDestination" type="text" placeholder="Lagos, Nigeria" autocomplete="off" />
+                           </label>
+                         </div>
+                       </section>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">02</span>
+                           <div>
+                             <h3>产品明细</h3>
+                             <p>PI 用成交单价，不体现成本与毛利</p>
+                           </div>
+                           <button class="quote-add-btn" id="piAddItem" type="button">
+                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+                             添加产品
+                           </button>
+                         </div>
+                         <div class="quote-items" id="piItems"></div>
+                       </section>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">03</span>
+                           <div>
+                             <h3>包装与装运</h3>
+                             <p>供买方安排清关、订舱与码头提货</p>
+                           </div>
+                         </div>
+                         <div class="quote-cost-band">
+                           <label class="quote-field">
+                             <span>件数 <small>PACKAGES</small></span>
+                             <input id="piPackages" type="number" min="0" step="1" inputmode="numeric" />
+                           </label>
+                           <label class="quote-field">
+                             <span>毛重 <small>KGS</small></span>
+                             <input id="piGrossWeight" type="number" min="0" step="10" inputmode="decimal" />
+                           </label>
+                           <label class="quote-field">
+                             <span>体积 <small>CBM</small></span>
+                             <input id="piVolume" type="number" min="0" step="0.1" inputmode="decimal" />
+                           </label>
+                           <label class="quote-field">
+                             <span>运输方式</span>
+                             <select id="piShipmentMode">
+                               <option value="Sea">海运 SEA</option>
+                               <option value="Land">陆运 LAND</option>
+                               <option value="Air">空运 AIR</option>
+                               <option value="Multimodal">多式联运</option>
+                             </select>
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>唛头 / 包装说明</span>
+                             <input id="piMarks" type="text" placeholder="例如：N/M 或 买方唛头" autocomplete="off" />
+                           </label>
+                           <label class="quote-check">
+                             <input id="piPartial" type="checkbox" />
+                             <span>允许分批装运</span>
+                           </label>
+                           <label class="quote-check">
+                             <input id="piTransship" type="checkbox" />
+                             <span>允许转运</span>
+                           </label>
+                         </div>
+                       </section>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">04</span>
+                           <div>
+                             <h3>付款与条款</h3>
+                             <p>定金到账后安排生产，余款见提单副本或发货前付清</p>
+                           </div>
+                         </div>
+                         <div class="quote-form-grid">
+                           <label class="quote-field">
+                             <span>定金比例 <small>%</small></span>
+                             <input id="piDepositPct" type="number" min="0" max="100" step="5" inputmode="decimal" />
+                           </label>
+                           <label class="quote-field">
+                             <span>交货期</span>
+                             <input id="piDelivery" type="text" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>付款方式</span>
+                             <input id="piPayment" type="text" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>银行费用条款</span>
+                             <input id="piBankCharge" type="text" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>随货单据 <small>每行一项</small></span>
+                             <textarea id="piDocuments" rows="4"></textarea>
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>质保</span>
+                             <input id="piWarranty" type="text" autocomplete="off" />
+                           </label>
+                           <label class="quote-field quote-span-2">
+                             <span>备注</span>
+                             <textarea id="piRemarks" rows="2" placeholder="包装、随机文件、备件等补充说明"></textarea>
+                           </label>
+                         </div>
+                       </section>
+
+                       <section class="quote-section">
+                         <div class="quote-section-head">
+                           <span class="quote-section-index">05</span>
+                           <div>
+                             <h3>收款账户</h3>
+                             <p>取自「设置 → 报价方信息」，改一处两边同步</p>
+                           </div>
+                         </div>
+                         <p class="quote-bank-summary" id="piBankSummary">尚未填写收款银行信息</p>
+                       </section>
+
+                       <div class="quote-actions">
+                         <div class="quote-export-row">
+                           <label class="quote-export-scope">
+                             <span>导出语言</span>
+                             <select id="piExportScope">
+                               <option value="both">中文 + English 双语</option>
+                               <option value="en">仅 English</option>
+                               <option value="zh">仅中文</option>
+                             </select>
+                           </label>
+                           <button class="quote-primary-btn" id="piExportPdf" type="button">
+                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0l-3.6-3.6M12 14l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5v1A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5v-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+                             导出 PI PDF
+                           </button>
+                           <button class="quote-ghost-btn" id="piCopySummary" type="button">复制摘要</button>
+                           <button class="quote-ghost-btn" id="piSaveLibrary" type="button">存入 PI 库</button>
+                           <span class="quote-export-note" id="piExportNote">一次生成中文版 + English 版</span>
+                         </div>
+                         <div class="quote-library-row">
+                           <span>PI 库 <b id="piLibraryCount">0</b></span>
+                           <button class="quote-link-btn" id="piClearDraft" type="button">清空单据</button>
+                         </div>
+                       </div>
+                     </div>
+                   </div>
+
+                   <div class="quote-preview-pane">
+                     <div class="quote-preview-head">
+                       <span><i></i><b id="piPreviewLabel">实时预览</b></span>
+                       <div class="quote-preview-actions">
+                         <div class="quote-lang-toggle" id="piLangToggle">
+                           <button type="button" data-pi-lang="zh" class="is-active">中文</button>
+                           <button type="button" data-pi-lang="en">English</button>
+                         </div>
+                         <span class="quote-i18n-hint" id="piI18nHint" hidden></span>
+                         <span>A4</span>
+                       </div>
+                     </div>
+                     <div class="quote-paper-scroll">
+                       <article class="quote-paper" id="piPaper"></article>
+                     </div>
+                   </div>
+                 </div>
+               </div>
             </div>
           </div>
         </section>
@@ -820,7 +1087,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.8.1</span>
+            <span id="appVersion">v1.9.0</span>
           </div>
         </footer>
       </main>
@@ -1012,6 +1279,26 @@
                 <span>地址英文</span>
                 <input id="settingsSellerAddressEn" type="text" autocomplete="off" placeholder="Jinan, Shandong, China" />
               </label>
+              <label class="quote-field quote-span-2">
+                <span>收款受益人 <small>PI 用，与合同卖方一致</small></span>
+                <input id="settingsBankBeneficiary" type="text" autocomplete="off" placeholder="SHANDONG WANCHI GROUP CO., LTD." />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>开户银行</span>
+                <input id="settingsBankName" type="text" autocomplete="off" placeholder="Bank name / branch" />
+              </label>
+              <label class="quote-field">
+                <span>银行账号</span>
+                <input id="settingsBankAccount" type="text" autocomplete="off" placeholder="Account No." />
+              </label>
+              <label class="quote-field">
+                <span>SWIFT 代码</span>
+                <input id="settingsBankSwift" type="text" autocomplete="off" placeholder="CHASHKHH" />
+              </label>
+              <label class="quote-field quote-span-2">
+                <span>银行地址</span>
+                <input id="settingsBankAddress" type="text" autocomplete="off" placeholder="Bank address" />
+              </label>
             </div>
             <p class="settings-status" id="settingsSellerStatus"></p>
             <div class="settings-actions">
@@ -1022,14 +1309,16 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.8.1</span>
+          <span id="settingsVersion">言界 1.9.0</span>
         </div>
       </div>
     </div>
 
     <script src="./quote-i18n.js"></script>
     <script src="./quote.js"></script>
+    <script src="./pi.js"></script>
     <script src="./chat.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
+
