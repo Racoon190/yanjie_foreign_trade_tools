@@ -26,3 +26,7 @@ deepseek-config.json
 # 本地临时文件
 .tmp/
 .parts/
+
+# 冒烟测试产物与本地安装锁文件
+smoke/
+package-lock.json

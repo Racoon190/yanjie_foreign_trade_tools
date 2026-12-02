@@ -40,6 +40,8 @@ const ALLOWED_WEBVIEW_HOSTS = new Set([
   'chat.deepseek.com',
   'facebook.com',
   'messenger.com',
+  'linkedin.com',
+  'licdn.com',
 ]);
 
 function hostMatchesAllowed(hostname) {
@@ -1527,6 +1529,46 @@ function registerIpc() {
 
   ipcMain.handle('fx:rates', async () => fetchFxRates());
 
+  // 设置页的 MCP 连通性检测：只做一次带超时的 GET，不启动任何进程。
+  ipcMain.handle('mcp:probe', async (_event, rawUrl) => {
+    let parsed;
+    try {
+      parsed = new URL(String(rawUrl || '').trim());
+    } catch {
+      return { ok: false, status: 0, message: '地址格式不正确' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, status: 0, message: '仅支持 http / https 地址' };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await net.fetch(parsed.toString(), {
+        method: 'GET',
+        headers: { accept: 'application/json, text/event-stream' },
+        signal: controller.signal,
+      });
+      return {
+        ok: response.status < 500,
+        status: response.status,
+        message: response.statusText || '',
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 0,
+        message: error?.name === 'AbortError' ? '请求超时（6 秒）' : error?.message || '请求失败',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  ipcMain.handle('app:copy-text', (_event, text) => {
+    clipboard.writeText(String(text == null ? '' : text));
+    return true;
+  });
+
   ipcMain.handle('app:info', () => ({
     name: APP_NAME,
     version: app.getVersion(),
@@ -1672,7 +1714,7 @@ async function runSmokeTest(win) {
   await delay(16000);
   const results = [];
 
-  for (const key of ['translate', 'currency', 'time', 'chat', 'quote']) {
+  for (const key of ['translate', 'currency', 'time', 'chat', 'quote', 'social']) {
     const activated = await win.webContents.executeJavaScript(
       `window.__YJ_TEST__.activate(${JSON.stringify(key)})`
     );
@@ -1708,12 +1750,173 @@ async function runSmokeTest(win) {
     results.push({ key, file, stats });
   }
 
+  // ---- v1.7.0 功能断言：拖拽排序、LinkedIn 页签、设置页、报价单英文翻译 ----
+  const assertions = [];
+  const runCheck = async (name, script) => {
+    let record;
+    try {
+      const value = await win.webContents.executeJavaScript(script);
+      record = { name, ok: Boolean(value && value.ok !== false), value };
+    } catch (error) {
+      record = { name, ok: false, error: String(error && error.message) };
+    }
+    assertions.push(record);
+    console.log('[smoke] check ' + name + ': ' + JSON.stringify(record));
+    return record;
+  };
+
+  await runCheck(
+    'nav-reorder',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      const before = api.stats().navOrder;
+      const next = ['quote', 'social', 'chat', 'time', 'currency', 'translate'];
+      api.setNavOrder(next);
+      const after = api.stats().navOrder;
+      const dom = api.domNavOrder();
+      const stored = JSON.parse(window.localStorage.getItem('yanjie:nav:order:v1') || '[]');
+      const ok = after.join(',') === next.join(',') && dom.join(',') === next.join(',') && stored.join(',') === next.join(',');
+      return { ok: ok, before: before, after: after, dom: dom, stored: stored };
+    })()`
+  );
+
+  await delay(500);
+  await runCheck(
+    'nav-reorder-restore',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      api.setNavOrder(['translate', 'currency', 'time', 'chat', 'quote', 'social']);
+      return { ok: api.stats().navOrder[0] === 'translate', order: api.stats().navOrder };
+    })()`
+  );
+
+  await runCheck(
+    'social-tab-switch',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      api.activate('social');
+      api.setSocialTab('linkedin');
+      return { ok: api.stats().socialTab === 'linkedin', tab: api.stats().socialTab };
+    })()`
+  );
+  await delay(9000);
+  await runCheck(
+    'social-linkedin-loaded',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      const guest = api.stats().guests.find(function (entry) { return entry.key === 'linkedin'; });
+      const active = document.querySelector('#webview-linkedin');
+      const visible = Boolean(active && active.classList.contains('is-social-active'));
+      return {
+        ok: Boolean(guest && guest.webContentsId && visible),
+        visible: visible,
+        guest: guest || null,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'settings-modal',
+    `(function () {
+      const api = window.__YJ_TEST__;
+      api.openSettings();
+      const opened = api.settingsSnapshot();
+      const set = function (id, value) {
+        const el = document.getElementById(id);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      set('settingsSellerCompany', '山东万驰机械有限公司');
+      set('settingsSellerCompanyEn', 'Shandong Wanchi Group Co., Ltd.');
+      set('settingsSellerContact', 'Racyn Zhai');
+      set('settingsSellerPhone', '+86 133 2511 9370');
+      set('settingsSellerEmail', 'info@wanchigroup.com');
+      set('settingsSellerAddress', '山东省济南市');
+      set('settingsSellerAddressEn', 'Jinan, Shandong, China');
+      document.getElementById('settingsSaveSeller').click();
+      const applied = window.QuoteApp.getSellerProfile();
+      const snapshot = api.settingsSnapshot();
+      return {
+        ok: opened.open === true && applied.companyEn === 'Shandong Wanchi Group Co., Ltd.' && applied.addressEn === 'Jinan, Shandong, China',
+        opened: opened.open,
+        applied: applied,
+        snapshot: snapshot,
+      };
+    })()`
+  );
+
+  await delay(400);
+  await runCheck(
+    'quote-english-translation',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.activate('quote');
+      await new Promise(function (resolve) { setTimeout(resolve, 400); });
+      const set = function (selector, value) {
+        const el = document.querySelector(selector);
+        if (!el) throw new Error('missing ' + selector);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      set('[data-item-field="name"]', 'HOWO 6x4 自卸车');
+      set('[data-item-field="spec"]', '配置：发动机、驱动形式、货箱、轮胎');
+      set('#quoteCustomer', 'Al Noor Trading LLC');
+      set('#quoteDestination', '拉各斯');
+      set('#quotePayment', '30% T/T 定金，余款发货前付清');
+      set('#quoteDelivery', '收到定金后 30 天内');
+      await new Promise(function (resolve) { setTimeout(resolve, 400); });
+      window.QuoteApp.setPreviewLanguage('en');
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      const text = window.QuoteApp.getPreviewText();
+      const model = window.QuoteApp.getComputed();
+      const pdfHtml = window.QuoteApp.__test.buildPdfHtml(model, 'en');
+      const excelModel = window.QuoteApp.__test.modelToExcel(model, 'en');
+      const excelText = JSON.stringify(excelModel);
+      return {
+        ok:
+          text.indexOf('Dump Truck') >= 0 &&
+          text.indexOf('自卸车') < 0 &&
+          /deposit, balance before shipment/i.test(text) &&
+          /within 30 days after receipt of deposit/i.test(text) &&
+          text.indexOf('Lagos') >= 0 &&
+          pdfHtml.indexOf('Dump Truck') >= 0 &&
+          pdfHtml.indexOf('自卸车') < 0 &&
+          excelText.indexOf('Dump Truck') >= 0 &&
+          excelText.indexOf('自卸车') < 0,
+        residue: window.QuoteApp.getI18nResidue(),
+        preview: text.replace(/\\s+/g, ' ').slice(0, 320),
+        pdfHasDumpTruck: pdfHtml.indexOf('Dump Truck') >= 0,
+        excelHasDumpTruck: excelText.indexOf('Dump Truck') >= 0,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'quote-export-files',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.closeSettings();
+      const before = await window.QuoteApp.exportPdf();
+      const after = await window.QuoteApp.exportExcel();
+      return {
+        ok: Boolean(before && after),
+        pdf: before,
+        excel: after,
+      };
+    })()`
+  );
+
   fs.writeFileSync(
     path.join(SMOKE_DIR, 'smoke-result.json'),
-    JSON.stringify(results, null, 2),
+    JSON.stringify({ screenshots: results, assertions }, null, 2),
     'utf8'
   );
-  console.log('[smoke] RESULT ' + JSON.stringify(results));
+  fs.writeFileSync(
+    path.join(SMOKE_DIR, 'smoke-assertions.json'),
+    JSON.stringify(assertions, null, 2),
+    'utf8'
+  );
+  console.log('[smoke] ASSERTIONS ' + JSON.stringify(assertions.map((item) => ({ name: item.name, ok: item.ok }))));
   await delay(800);
   app.quit();
 }
