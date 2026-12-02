@@ -1698,3 +1698,9 @@ kbd {
   color: #2f7d52;
   font-size: 11px;
 }
+
+.extension-row .extension-open {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}

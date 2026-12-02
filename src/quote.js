@@ -835,6 +835,18 @@
     const model = computeQuote();
     const els = elementCache;
     updateTermUi();
+    window.QuoteI18n?.prefetch?.(
+      [
+        quoteState.customer,
+        quoteState.destination,
+        quoteState.payment,
+        quoteState.delivery,
+        quoteState.notes,
+        ...quoteState.items.map((item) => item.name),
+        ...quoteState.items.map((item) => item.spec),
+      ],
+      () => renderComputed()
+    );
     els.metricCost.textContent = formatMoney(model.totalCostQuote);
     els.metricTotal.textContent = formatMoney(model.total);
     els.metricProfit.textContent = formatMoney(model.grossProfit);

@@ -561,6 +561,14 @@
     香港: 'Hong Kong',
   };
 
+  // 机器翻译缓存：术语表漏掉的中文由在线翻译补上，按原文缓存在本机。
+  const MACHINE_KEY = 'yanjie:translate:machine:v1';
+  let machine = {};
+  try {
+    machine = JSON.parse(window.localStorage.getItem(MACHINE_KEY) || "{}") || {};
+  } catch {
+    machine = {};
+  }
   const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
   const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
 
@@ -602,6 +610,8 @@
     const source = typeof value === 'string' ? value : value == null ? '' : String(value);
     if (!source.trim()) return '';
     if (!CJK_RE.test(source)) return source.trim();
+    const cached = machine[source.trim()];
+    if (cached) return cached;
 
     let text = source;
     for (const [pattern, replacement] of PHRASE_RULES) {
@@ -639,8 +649,84 @@
     return Array.from(new Set(runs.map((run) => run.trim()).filter(Boolean)));
   }
 
+
+  let prefetchTimer = null;
+  let prefetchPending = new Map();
+  let prefetchCallback = null;
+  let prefetchRounds = 0;
+  let prefetchRetryTimer = null;
+
+  function saveMachine() {
+    try {
+      window.localStorage.setItem(MACHINE_KEY, JSON.stringify(machine));
+    } catch {
+      /* 缓存写不进去只影响下次是否重复翻译。 */
+    }
+  }
+
+  /**
+   * 把术语表翻不干净的中文交给在线翻译，翻完回调重绘。
+   * 只提交「含中文且不在缓存里」的句子，避免每次输入都打网络。
+   */
+  function prefetch(texts, onUpdated) {
+    if (!window.desktop || typeof window.desktop.translateTexts !== 'function') return Promise.resolve({ skipped: true });
+    const targets = [];
+    for (const value of texts || []) {
+      if (typeof value !== 'string') continue;
+      const text = value.trim();
+      if (!text || !CJK_RE.test(text) || machine[text]) continue;
+      const glossary = translate(text);
+      if (!/[\u4e00-\u9fff]/.test(glossary)) continue;
+      if (!prefetchPending.has(text)) prefetchPending.set(text, true);
+      targets.push(text);
+    }
+    if (!targets.length) return Promise.resolve({ skipped: true });
+    prefetchCallback = onUpdated || prefetchCallback;
+    if (prefetchTimer) return Promise.resolve({ queued: true });
+    return new Promise((resolve) => {
+      prefetchTimer = window.setTimeout(async () => {
+        const batch = Array.from(prefetchPending.keys());
+        prefetchPending = new Map();
+        prefetchTimer = null;
+        try {
+          const result = await window.desktop.translateTexts(batch, 'en');
+          let changed = false;
+          let failed = 0;
+          for (const [source, value] of Object.entries(result?.translations || {})) {
+            if (value && value !== source && !CJK_RE.test(value)) {
+              machine[source] = value;
+              changed = true;
+            } else {
+              failed += 1;
+              prefetchPending.set(source, true);
+            }
+          }
+          if (changed) saveMachine();
+          if (changed && typeof prefetchCallback === 'function') prefetchCallback();
+          // 限流时把没翻成的句子留到下一轮，避免「点了英文还是中文」
+          if (failed && prefetchRounds < 2 && !prefetchRetryTimer) {
+            prefetchRounds += 1;
+            prefetchRetryTimer = window.setTimeout(() => {
+              prefetchRetryTimer = null;
+              const again = Array.from(prefetchPending.keys());
+              if (again.length && typeof prefetchCallback === 'function') {
+                prefetch(again, prefetchCallback);
+              }
+            }, 2500);
+          }
+          resolve({ translated: changed, failed, error: result?.error || '' });
+        } catch (error) {
+          resolve({ translated: false, error: error && error.message });
+        }
+      }, 500);
+    });
+  }
+
   return {
     translate,
+    prefetch,
+    machineSize: () => Object.keys(machine).length,
+    machineEntries: () => ({ ...machine }),
     hasCjk,
     untranslated,
     terms: TERMS,

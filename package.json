@@ -1,6 +1,6 @@
 {
   "name": "yanjie-desktop",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间、报价单、社媒与 WhatsApp 的一体化桌面工作台",
   "main": "electron/main.js",
   "author": "YanJie",

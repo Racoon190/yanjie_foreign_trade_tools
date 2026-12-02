@@ -1150,7 +1150,7 @@ async function renderExtensions() {
               <strong>${escapeAttribute(item.name)}</strong>
               <span>v${escapeAttribute(item.version)} · ${escapeAttribute(item.id)}</span>
             </div>
-            <span class="extension-badge">已加载</span>
+            <button class="ghost-btn extension-open" type="button" data-extension-open="${escapeAttribute(item.id)}">打开</button>
           </div>`
         )
         .join('');
@@ -1386,6 +1386,16 @@ function bindUi() {
   elements.mcpSave?.addEventListener('click', saveMcpServers);
   elements.mcpExport?.addEventListener('click', copyMcpJson);
   elements.extensionRefresh?.addEventListener('click', renderExtensions);
+  elements.extensionList?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-extension-open]');
+    if (!button) return;
+    const result = await window.desktop.openExtensionUi?.(button.dataset.extensionOpen);
+    setSettingsStatus(
+      elements.extensionStatus,
+      result?.ok ? '已打开扩展界面，登录后回到 WhatsApp 页签即可看到面板。' : result?.message || '无法打开扩展界面',
+      result?.ok ? 'ok' : 'error'
+    );
+  });
   elements.extensionOpenDir?.addEventListener('click', async () => {
     const result = await window.desktop.openExtensionsDir?.();
     setSettingsStatus(
@@ -1490,7 +1500,7 @@ async function bootstrap() {
     attachWebviewEvents(key, webview);
   }
 
-  const version = info?.version || '1.9.0';
+  const version = info?.version || '1.9.1';
   elements.appVersion.textContent = `v${version}`;
   elements.modalVersion.textContent = `言界 ${version}`;
   if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;

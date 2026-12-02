@@ -16,6 +16,7 @@ const {
 } = require('electron');
 const path = require('node:path');
 const { loadExtensions, extensionRoots } = require('./extensions');
+const { translateTexts } = require('./translate');
 const fs = require('node:fs');
 const os = require('node:os');
 
@@ -1603,6 +1604,44 @@ function registerIpc() {
     }
   });
 
+  // 扩展的弹窗/设置页必须用 chrome-extension:// 打开，否则拿不到扩展存储、也就无法登录。
+  ipcMain.handle('extensions:open-ui', async (_event, id) => {
+    const target = extensionState.loaded.find((item) => item.id === id) || extensionState.loaded[0];
+    if (!target) return { ok: false, message: '没有已加载的扩展' };
+    let manifest = {};
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(target.directory, 'manifest.json'), 'utf8'));
+    } catch (error) {
+      return { ok: false, message: '读取 manifest 失败：' + error.message };
+    }
+    const rawPage =
+      (manifest.action && manifest.action.default_popup) ||
+      manifest.options_page ||
+      (manifest.options_ui && manifest.options_ui.page) ||
+      'index.html';
+    const page = String(rawPage).replace(/^\.?\//, '');
+    const url = 'chrome-extension://' + target.id + '/' + page;
+    const win = new BrowserWindow({
+      width: 520,
+      height: 700,
+      parent: mainWindow || undefined,
+      autoHideMenuBar: true,
+      title: target.name,
+      webPreferences: {
+        partition: 'persist:yanjie',
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    try {
+      await win.loadURL(url);
+      return { ok: true, url };
+    } catch (error) {
+      return { ok: false, message: error.message, url };
+    }
+  });
+
   ipcMain.handle('app:extensions', () => ({
     loaded: extensionState.loaded,
     failed: extensionState.failed,
@@ -1622,6 +1661,8 @@ function registerIpc() {
     const error = await shell.openPath(target);
     return { ok: !error, path: target, message: error || '' };
   });
+
+  ipcMain.handle('translate:texts', (_event, texts, target) => translateTexts(texts, target || 'en'));
 
   ipcMain.handle('app:copy-text', (_event, text) => {
     clipboard.writeText(String(text == null ? '' : text));
@@ -2170,6 +2211,38 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 在线翻译：术语表里没有的中文（如「加强货斗」）应被真实翻成英文并缓存。
+  await runCheck(
+    'machine-translate',
+    `(async function () {
+      window.__YJ_TEST__.activate('quote');
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      const set = function (selector, value) {
+        const el = document.querySelector(selector);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      set('#quoteCustomer', 'Al Noor Trading LLC');
+      set('[data-item-field="name"]', '加强货斗 6x4 自卸车');
+      set('[data-item-field="spec"]', '液压举升系统，带副车架');
+      window.QuoteApp.setPreviewLanguage('en');
+      const deadline = Date.now() + 16000;
+      while (Date.now() < deadline) {
+        await new Promise(function (resolve) { setTimeout(resolve, 400); });
+        if (window.QuoteI18n.machineSize() > 0) break;
+      }
+      await new Promise(function (resolve) { setTimeout(resolve, 600); });
+      const text = window.QuoteApp.getPreviewText();
+      const residue = window.QuoteApp.getI18nResidue();
+      return {
+        ok: window.QuoteI18n.machineSize() > 0 && residue.length === 0 && /[\\u4e00-\\u9fff]/.test(text) === false,
+        machineSize: window.QuoteI18n.machineSize(), entries: window.QuoteI18n.machineEntries(),
+        residue: residue,
+        sample: text.replace(/\\s+/g, ' ').slice(0, 200),
+      };
+    })()`
+  );
+
   await runCheck(
     'quote-export-files',
     `(async function () {
@@ -2254,4 +2327,5 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (error) => {
   console.error('[main] unhandled rejection:', error);
 });
+
 

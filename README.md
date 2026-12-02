@@ -2,7 +2,7 @@
 
 把 [Google 翻译](https://translate.google.com/)、[DeepSeek](https://platform.deepseek.com/)、[Wise 实时汇率换算](https://wise.com/zh-cn/currency-converter/) 和 [World Clock 世界时间](https://world-clock.app/zh/) 装进一个桌面工作台，并内置可导出中英双语报价单的报价计算器。
 
-> 源码版本 **v1.9.0**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
+> 源码版本 **v1.9.1**（开发版）｜ 最近一次发布包仍为 **v1.6.0** ｜ Windows 便携版（无需安装）｜ Electron 45
 ## 下载
 
 前往 [**Releases · v1.9.0**](https://github.com/Racoon190/yanjie_foreign_trade_tools/releases/tag/v1.9.0)，两个包任选：

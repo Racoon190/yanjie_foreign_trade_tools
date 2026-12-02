@@ -1030,27 +1030,25 @@
                        </section>
 
                        <div class="quote-actions">
-                         <div class="quote-export-row">
-                           <label class="quote-export-scope">
-                             <span>导出语言</span>
-                             <select id="piExportScope">
-                               <option value="both">中文 + English 双语</option>
-                               <option value="en">仅 English</option>
-                               <option value="zh">仅中文</option>
-                             </select>
-                           </label>
-                           <button class="quote-primary-btn" id="piExportPdf" type="button">
-                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0l-3.6-3.6M12 14l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5v1A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5v-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
-                             导出 PI PDF
-                           </button>
-                           <button class="quote-ghost-btn" id="piCopySummary" type="button">复制摘要</button>
-                           <button class="quote-ghost-btn" id="piSaveLibrary" type="button">存入 PI 库</button>
-                           <span class="quote-export-note" id="piExportNote">一次生成中文版 + English 版</span>
+                         <div class="quote-export-scope">
+                           <span>导出语言</span>
+                           <select id="piExportScope">
+                             <option value="both">中文 + English</option>
+                             <option value="en">仅 English</option>
+                             <option value="zh">仅中文</option>
+                           </select>
                          </div>
-                         <div class="quote-library-row">
-                           <span>PI 库 <b id="piLibraryCount">0</b></span>
-                           <button class="quote-link-btn" id="piClearDraft" type="button">清空单据</button>
-                         </div>
+                         <button class="quote-primary-btn" id="piExportPdf" type="button">
+                           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v10m0 0l-3.6-3.6M12 14l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5v1A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5v-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+                           <span data-export-label>导出中英 PI</span>
+                         </button>
+                         <button class="quote-tertiary-btn" id="piCopySummary" type="button">复制摘要</button>
+                         <button class="quote-tertiary-btn" id="piSaveLibrary" type="button">存入 PI 库</button>
+                         <button class="quote-text-btn" id="piOpenLibrary" type="button">
+                           PI 库 <b class="quote-library-count" id="piLibraryCount">0</b>
+                         </button>
+                         <button class="quote-text-btn" id="piClearDraft" type="button">清空重填</button>
+                         <span class="quote-export-note" id="piExportNote">一次生成中文版 + English 版</span>
                        </div>
                      </div>
                    </div>
@@ -1087,7 +1085,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.9.0</span>
+            <span id="appVersion">v1.9.1</span>
           </div>
         </footer>
       </main>
@@ -1131,6 +1129,18 @@
         <h2 id="quoteLibraryTitle">报价库</h2>
         <p class="modal-intro">报价版本保存在本机，最多保留 30 份。载入后可继续修改并重新导出。</p>
         <div class="quote-library-list" id="quoteLibraryList"></div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="piLibraryModal" hidden>
+      <div class="modal quote-library-modal" role="dialog" aria-modal="true" aria-labelledby="piLibraryTitle">
+        <button class="modal-close" id="piLibraryClose" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+        </button>
+        <p class="modal-kicker">PROFORMA INVOICE LIBRARY</p>
+        <h2 id="piLibraryTitle">PI 库</h2>
+        <p class="modal-intro">开过的 PI 保存在本机，最多保留 20 份。载入后可继续修改并重新导出。</p>
+        <div class="quote-library-list" id="piLibraryList"></div>
       </div>
     </div>
 
@@ -1309,7 +1319,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.9.0</span>
+          <span id="settingsVersion">言界 1.9.1</span>
         </div>
       </div>
     </div>

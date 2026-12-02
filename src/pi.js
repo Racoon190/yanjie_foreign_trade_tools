@@ -242,6 +242,7 @@
     return {
       id: `pi-item-${Date.now()}-${itemCounter}`,
       description: data.description || '',
+      spec: data.spec || '',
       hsCode: data.hsCode || '',
       qty: data.qty ?? 1,
       unit: data.unit || '台',
@@ -404,6 +405,10 @@
       saveLibrary: $('piSaveLibrary'),
       clearDraft: $('piClearDraft'),
       libraryCount: $('piLibraryCount'),
+      libraryModal: $('piLibraryModal'),
+      libraryList: $('piLibraryList'),
+      libraryClose: $('piLibraryClose'),
+      openLibrary: $('piOpenLibrary'),
       paper: $('piPaper'),
       previewLabel: $('piPreviewLabel'),
       i18nHint: $('piI18nHint'),
@@ -444,39 +449,38 @@
     els.remarks.value = piState.remarks;
   }
 
+  // 与报价单完全同构：顶行 = 名称 + 数量 + 单位 + 删除，中间是规格，底行 = HS + 单价 + 金额。
   function itemMarkup(item) {
     return `
       <div class="quote-item" data-item-id="${item.id}">
-        <div class="quote-item-row">
-          <label class="quote-field quote-item-desc">
-            <span>品名 / 规格</span>
-            <input data-item-field="description" type="text" value="${escapeHtml(item.description)}" placeholder="例如：HOWO 6x4 自卸车 / 371HP / 国五" />
-          </label>
-          <label class="quote-field quote-item-hs">
-            <span>HS 编码</span>
-            <input data-item-field="hsCode" type="text" value="${escapeHtml(item.hsCode)}" placeholder="8704.23" />
-          </label>
-          <label class="quote-field quote-item-qty">
+        <div class="quote-item-top">
+          <input class="quote-item-name" data-item-field="description" value="${escapeHtml(item.description)}" placeholder="产品型号 / 名称，例如 HOWO 6×4 自卸车" autocomplete="off" />
+          <label class="quote-mini-field">
             <span>数量</span>
-            <input data-item-field="qty" type="number" min="0" step="1" inputmode="numeric" value="${item.qty}" />
+            <input data-item-field="qty" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(item.qty)}" />
           </label>
-          <label class="quote-field quote-item-unit">
+          <label class="quote-mini-field quote-unit-field">
             <span>单位</span>
-            <select data-item-field="unit">
-              ${UNITS.map((unit) => `<option value="${unit}"${unit === item.unit ? ' selected' : ''}>${unit}</option>`).join('')}
-            </select>
+            <input data-item-field="unit" value="${escapeHtml(item.unit)}" />
+          </label>
+          <button class="quote-remove-item" type="button" data-item-remove title="删除此产品" aria-label="删除此产品">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+        <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="配置 / 规格：发动机、驱动形式、货箱、轮胎……">${escapeHtml(item.spec)}</textarea>
+        <div class="quote-item-bottom">
+          <label class="quote-mini-field quote-hs-field">
+            <span>HS 编码</span>
+            <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="8704.23" />
           </label>
           <label class="quote-field quote-item-price">
-            <span>单价</span>
-            <input data-item-field="unitPrice" type="number" min="0" step="10" inputmode="decimal" value="${item.unitPrice}" />
+            <span>单价 <small>${escapeHtml(piState.currency)}</small></span>
+            <input data-item-field="unitPrice" type="number" min="0" step="10" inputmode="decimal" value="${escapeHtml(item.unitPrice)}" />
           </label>
-          <div class="quote-item-amount">
+          <span class="quote-item-line">
             <span>金额</span>
             <strong data-item-amount>${formatMoney(item.qty * item.unitPrice, piState.currency)}</strong>
-          </div>
-          <button class="quote-item-remove" type="button" data-item-remove title="删除该行" aria-label="删除该行">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
-          </button>
+          </span>
         </div>
       </div>
     `;
@@ -547,22 +551,29 @@
       .filter(Boolean);
     const shipping = [
       piState.shipmentMode === 'Sea' ? (language === 'en' ? 'By sea' : '海运') : piState.shipmentMode,
-      piState.partialAllowed ? (language === 'en' ? 'partial shipment allowed' : '允许分批') : (language === 'en' ? 'partial shipment not allowed' : '不允许分批'),
-      piState.transshipment ? (language === 'en' ? 'transshipment allowed' : '允许转运') : (language === 'en' ? 'transshipment not allowed' : '不允许转运'),
+      piState.partialAllowed
+        ? (language === 'en' ? 'partial shipment allowed' : '允许分批')
+        : (language === 'en' ? 'partial shipment not allowed' : '不允许分批'),
+      piState.transshipment
+        ? (language === 'en' ? 'transshipment allowed' : '允许转运')
+        : (language === 'en' ? 'transshipment not allowed' : '不允许转运'),
     ].join(' · ');
 
     const rows = model.items
-      .map((item, index) => `
+      .map(
+        (item, index) => `
         <tr>
           <td class="paper-index">${String(index + 1).padStart(2, '0')}</td>
           <td class="paper-product">
             <strong>${escapeHtml(tr(item.description, language) || L.itemTbd)}</strong>
+            ${item.spec ? `<span>${escapeHtml(tr(item.spec, language))}</span>` : ''}
             ${item.hsCode ? `<span>HS ${escapeHtml(item.hsCode)}</span>` : ''}
           </td>
           <td class="paper-qty">${formatNumber(item.qty, 0)} ${escapeHtml(unitDisplay(item.unit, language, item.qty))}</td>
-          <td class="paper-price">${formatMoney(item.unitPrice, currency)}</td>
-          <td class="paper-amount">${formatMoney(item.amount, currency)}</td>
-        </tr>`)
+          <td class="paper-money">${formatMoney(item.unitPrice, currency)}</td>
+          <td class="paper-money">${formatMoney(item.amount, currency)}</td>
+        </tr>`
+      )
       .join('');
 
     const bankRows = [
@@ -573,7 +584,7 @@
       [L.bankAddress, bank.bankAddress],
     ]
       .filter(([, value]) => Boolean(value))
-      .map(([label, value]) => `<div><b>${escapeHtml(label)}</b><span>${escapeHtml(value)}</span></div>`)
+      .map(([label, value]) => `<p><b>${escapeHtml(label)}</b>${escapeHtml(value)}</p>`)
       .join('');
 
     const packing = [
@@ -581,27 +592,44 @@
       piState.grossWeight ? `${L.grossWeight}: ${formatNumber(piState.grossWeight, 0)} KGS` : '',
       piState.volume ? `${L.volume}: ${formatNumber(piState.volume, 2)} CBM` : '',
       piState.marks ? `${L.marks}: ${tr(piState.marks, language)}` : '',
-    ].filter(Boolean).join('  ·  ');
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+
+    const notes = [
+      `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>`,
+      `<p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>`,
+      `<p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>`,
+      `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>`,
+      `<p><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>`,
+      packing ? `<p><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : '',
+      docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : '',
+      piState.bankCharge ? `<p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>` : '',
+      piState.warranty ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>` : '',
+      piState.remarks ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>` : '',
+    ]
+      .filter(Boolean)
+      .join('');
 
     return `
-      <header class="paper-head">
+      <header class="paper-header">
         <div class="paper-brand">
-          <div class="paper-logo">
+          <div class="paper-mark">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4h9l3 3v13H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M9 10h6M9 13.5h6M9 17h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
           </div>
           <div>
             <strong>${escapeHtml(seller.company)}</strong>
-            <small>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</small>
+            <span>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</span>
           </div>
         </div>
         <div class="paper-title">
-          <h1>${escapeHtml(L.title)}</h1>
+          <h4>${escapeHtml(L.title)}</h4>
           <span>${escapeHtml(L.subtitle)}</span>
         </div>
         <div class="paper-meta">
-          <div><span>${escapeHtml(L.piNo)}</span><b>${escapeHtml(piState.piNo || '—')}</b></div>
-          <div><span>${escapeHtml(L.date)}</span><b>${escapeHtml(piState.date)}</b></div>
-          <div><span>${escapeHtml(L.validUntil)}</span><b>${escapeHtml(model.validityUntil)}</b></div>
+          <div><span>${escapeHtml(L.piNo)}</span><strong>${escapeHtml(piState.piNo || '—')}</strong></div>
+          <div><span>${escapeHtml(L.date)}</span><strong>${escapeHtml(piState.date)}</strong></div>
+          <div class="paper-meta-right"><span>${escapeHtml(L.validUntil)}</span><strong>${escapeHtml(model.validityUntil)}</strong></div>
         </div>
       </header>
 
@@ -635,48 +663,38 @@
             <th class="paper-index">${escapeHtml(L.no)}</th>
             <th>${escapeHtml(L.description)}</th>
             <th class="paper-qty">${escapeHtml(L.qty)}</th>
-            <th class="paper-price">${escapeHtml(L.unitPrice)}</th>
-            <th class="paper-amount">${escapeHtml(L.amount)}</th>
+            <th class="paper-money">${escapeHtml(L.unitPrice)}</th>
+            <th class="paper-money">${escapeHtml(L.amount)}</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
 
-      <section class="paper-total-box">
+      <div class="paper-total-box">
         <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal, currency)}</strong></div>
         <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total, currency)}</strong></div>
-        <div class="paper-words"><b>${escapeHtml(L.inWords)}</b>${escapeHtml(model.inWords)}</div>
-      </section>
+        <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}</small>
+      </div>
 
-      <section class="paper-note-grid">
-        <div>
-          <p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>
-          <p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>
-          <p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>
-          <p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>
-          <p><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>
-          ${packing ? `<p><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : ''}
-        </div>
-        <div>
-          ${docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : ''}
-          <p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>
-          ${piState.warranty ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>` : ''}
-          ${piState.remarks ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>` : ''}
-        </div>
-      </section>
+      <div class="paper-words">
+        <b>${escapeHtml(L.inWords)}</b>
+        <span>${escapeHtml(model.inWords)}</span>
+      </div>
+
+      <section class="paper-notes">${notes}</section>
 
       <section class="paper-bank">
-        <h3>${escapeHtml(L.bank)}</h3>
+        <b>${escapeHtml(L.bank)}</b>
         ${bankRows || `<p>${escapeHtml(L.toBeAdvised)}</p>`}
       </section>
 
-      <footer class="paper-foot">
+      <footer class="paper-footer">
         <div class="paper-sign">
           <span>${escapeHtml(L.forCompany)} ${escapeHtml(seller.company)}</span>
           <i></i>
           <small>${escapeHtml(L.signature)}</small>
         </div>
-        <div class="paper-foot-note">
+        <div class="paper-footer-note">
           <small>${escapeHtml(L.footer)}</small>
         </div>
       </footer>
@@ -739,6 +757,24 @@
     els.metricBalanceNote.textContent = `${round2(100 - model.depositPct)}%`;
     if (els.termHint) els.termHint.textContent = TERM_NOTES[model.tradeTerm] || '';
     els.libraryCount.textContent = String(readLibrary().length);
+    window.QuoteI18n?.prefetch?.(
+      [
+        piState.buyer,
+        piState.buyerAddress,
+        piState.portLoading,
+        piState.portDestination,
+        piState.payment,
+        piState.delivery,
+        piState.bankCharge,
+        piState.warranty,
+        piState.remarks,
+        piState.marks,
+        ...piState.items.map((item) => item.description),
+        ...piState.items.map((item) => item.spec),
+      ],
+      () => renderComputed()
+    );
+
     updateBankSummary();
     renderPreview();
   }
@@ -783,6 +819,8 @@
     const entry = {
       id: `pi-${Date.now()}`,
       piNo: ensurePiNo(),
+      label: piState.buyer || ensurePiNo(),
+      savedAt: Date.now(),
       buyer: piState.buyer,
       date: piState.date,
       currency: piState.currency,
@@ -797,7 +835,74 @@
       return;
     }
     elementCache.libraryCount.textContent = String(list.length);
+    renderLibraryList();
     notify(`已存入 PI 库：${entry.piNo}`);
+  }
+
+  function renderLibraryList() {
+    if (!elementCache?.libraryList) return;
+    const list = readLibrary();
+    if (elementCache.libraryCount) elementCache.libraryCount.textContent = String(list.length);
+    if (!list.length) {
+      elementCache.libraryList.innerHTML =
+        '<p class="quote-library-empty">PI 库还是空的。填好单据后点「存入 PI 库」，就能在这里保留多个版本。</p>';
+      return;
+    }
+    elementCache.libraryList.innerHTML = list
+      .map((entry) => {
+        const savedAt = new Date(entry.savedAt || Date.now());
+        const time = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${String(savedAt.getHours()).padStart(2, '0')}:${String(savedAt.getMinutes()).padStart(2, '0')}`;
+        const amount = `${CURRENCIES[entry.currency]?.symbol || ''}${formatNumber(entry.total || 0)}`;
+        return `
+          <div class="quote-library-row" data-library-id="${escapeHtml(entry.id)}">
+            <div class="quote-library-main">
+              <strong>${escapeHtml(entry.label || entry.piNo || 'PI')}</strong>
+              <span>${escapeHtml(entry.piNo || '—')} · ${escapeHtml(time)}</span>
+            </div>
+            <div class="quote-library-amount">
+              <b>${escapeHtml(amount)}</b>
+              <small>${escapeHtml(entry.currency || '')}</small>
+            </div>
+            <div class="quote-library-actions">
+              <button class="quote-library-load" type="button" data-library-load="${escapeHtml(entry.id)}">载入</button>
+              <button class="quote-library-delete" type="button" data-library-delete="${escapeHtml(entry.id)}">删除</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  function openLibrary() {
+    renderLibraryList();
+    if (elementCache?.libraryModal) elementCache.libraryModal.hidden = false;
+  }
+
+  function closeLibrary() {
+    if (elementCache?.libraryModal) elementCache.libraryModal.hidden = true;
+  }
+
+  function loadLibraryEntry(id) {
+    const entry = readLibrary().find((item) => item.id === id);
+    if (!entry?.snapshot) return;
+    piState = { ...defaultState(), ...JSON.parse(JSON.stringify(entry.snapshot)) };
+    piState.items = (entry.snapshot.items || []).map((item) => newItem(item));
+    fillForm();
+    renderItems();
+    renderComputed();
+    saveNow();
+    closeLibrary();
+    notify(`已载入 ${entry.piNo}`);
+  }
+
+  function deleteLibraryEntry(id) {
+    const list = readLibrary().filter((item) => item.id !== id);
+    try {
+      window.localStorage.setItem(LIBRARY_KEY, JSON.stringify(list));
+    } catch {
+      return;
+    }
+    renderLibraryList();
+    renderComputed();
   }
 
   function buildSummaryText() {
@@ -807,7 +912,7 @@
     lines.push(`买方：${piState.buyer || '未填写'}`);
     lines.push(`条款：${model.tradeTerm} · 装运港 ${piState.portLoading || '未填'} → 目的港 ${piState.portDestination || '未填'}`);
     for (const item of model.items) {
-      lines.push(`· ${item.description || '未命名产品'} ${item.qty}${item.unit} × ${formatMoney(item.unitPrice, piState.currency)} = ${formatMoney(item.amount, piState.currency)}`);
+      lines.push(`· ${item.description || '未命名产品'}${item.spec ? `（${item.spec}）` : ''} ${item.qty}${item.unit} × ${formatMoney(item.unitPrice, piState.currency)} = ${formatMoney(item.amount, piState.currency)}`);
     }
     lines.push(`合计：${formatMoney(model.total, piState.currency)}（${model.inWords}）`);
     lines.push(`定金 ${model.depositPct}%：${formatMoney(model.deposit, piState.currency)}；余款 ${round2(100 - model.depositPct)}%：${formatMoney(model.balance, piState.currency)}`);
@@ -1066,6 +1171,20 @@ ${buildPaperHtml(language)}
     els.exportPdf?.addEventListener('click', exportPdf);
     els.copySummary?.addEventListener('click', copySummary);
     els.saveLibrary?.addEventListener('click', saveToLibrary);
+    els.openLibrary?.addEventListener('click', openLibrary);
+    els.libraryClose?.addEventListener('click', closeLibrary);
+    els.libraryModal?.addEventListener('click', (event) => {
+      if (event.target === els.libraryModal) closeLibrary();
+    });
+    els.libraryList?.addEventListener('click', (event) => {
+      const load = event.target.closest('[data-library-load]');
+      if (load) {
+        loadLibraryEntry(load.dataset.libraryLoad);
+        return;
+      }
+      const remove = event.target.closest('[data-library-delete]');
+      if (remove) deleteLibraryEntry(remove.dataset.libraryDelete);
+    });
     els.clearDraft?.addEventListener('click', () => {
       const keepNo = piState.piNo;
       piState = defaultState();
@@ -1075,6 +1194,7 @@ ${buildPaperHtml(language)}
       renderItems();
       renderComputed();
       saveNow();
+      renderLibraryList();
       notify(`已清空，新单号 ${piState.piNo}${keepNo ? '' : ''}`);
     });
   }
@@ -1104,6 +1224,7 @@ ${buildPaperHtml(language)}
     renderItems();
     renderComputed();
     bindEvents();
+    renderLibraryList();
     setTab('quote');
     saveNow();
   }
