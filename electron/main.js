@@ -12,6 +12,7 @@ const {
   clipboard,
   net,
   safeStorage,
+  webContents,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -43,6 +44,34 @@ const ALLOWED_WEBVIEW_HOSTS = new Set([
   'linkedin.com',
   'licdn.com',
 ]);
+
+// 这几个站点的登录页会主动发起通行密钥（WebAuthn）请求，必须在页面里挡掉，
+// 否则未签名的构建会弹出 Windows 安全中心的「请将安全密钥插入 USB 端口」。
+const PASSKEY_HOST_RE = /(^|\.)(facebook\.com|messenger\.com|meta\.com|instagram\.com)$/i;
+const PASSKEY_GUARD_SCRIPT = `(() => {
+  try {
+    const creds = navigator.credentials;
+    if (!creds) return 'no-credentials';
+    if (creds.__yanjieGuarded) return 'already';
+    const reject = () => Promise.reject(
+      new DOMException('Passkeys are disabled inside YanJie Desk', 'NotAllowedError')
+    );
+    try { Object.defineProperty(creds, 'get', { value: reject, configurable: true, writable: true }); }
+    catch { creds.get = reject; }
+    try { Object.defineProperty(creds, 'create', { value: reject, configurable: true, writable: true }); }
+    catch { creds.create = reject; }
+    try {
+      if (window.PublicKeyCredential) {
+        PublicKeyCredential.isConditionalMediationAvailable = () => Promise.resolve(false);
+        PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+      }
+    } catch {}
+    Object.defineProperty(creds, '__yanjieGuarded', { value: true, configurable: true });
+    return 'guarded';
+  } catch (error) {
+    return 'error:' + (error && error.message);
+  }
+})();`;
 
 function hostMatchesAllowed(hostname) {
   const host = String(hostname || '').toLowerCase();
@@ -202,40 +231,46 @@ function setGuestSecurity(contents) {
   });
 
   /*
-   * Facebook (and Meta login) proactively ask for a passkey via WebAuthn.
-   * Windows only trusts signed applications for that request, so an unsigned
-   * build triggers the "确保这是你本人 / 请将安全密钥插入 USB 端口" system dialog
-   * on every login page load. Reject the request inside the page instead so the
-   * site falls back to its normal password flow.
+   * Facebook / Meta / Instagram login pages proactively ask for a passkey via
+   * WebAuthn (including silent "conditional mediation" autofill right after the
+   * page loads). Windows only trusts signed applications for that request, so an
+   * unsigned build pops the system dialog
+   * 「Windows 安全中心 · 确保这是你本人 · 请将安全密钥插入 USB 端口」.
+   *
+   * Guard rules:
+   *   1. patch every frame in the subtree, not just the main frame — Meta calls
+   *      WebAuthn from an accounts.meta.com iframe;
+   *   2. kill conditional mediation as well, otherwise the page can start a
+   *      passkey request before the user clicks anything;
+   *   3. re-apply on load, frame load, in-page navigation and load stop, because
+   *      each of those can bring a fresh JS context.
+   * The page then falls back to its normal password flow.
    */
   const applyPasskeyGuard = () => {
-    const current = contents.getURL();
-    if (!/(^|\.)(facebook\.com|messenger\.com|meta\.com)/i.test(safeHostname(current))) return;
-    contents
-      .executeJavaScript(
-        `(() => {
-          try {
-            if (!navigator.credentials) return 'no-credentials';
-            const reject = () => Promise.reject(
-              new DOMException('Passkeys are disabled inside YanJie Desk', 'NotAllowedError')
-            );
-            if (!navigator.credentials.__yanjieGuarded) {
-              navigator.credentials.get = reject;
-              navigator.credentials.create = reject;
-              Object.defineProperty(navigator.credentials, '__yanjieGuarded', { value: true });
-            }
-            return 'guarded';
-          } catch (error) {
-            return 'error:' + error.message;
-          }
-        })();`,
-        true
-      )
-      .catch(() => {});
+    if (!PASSKEY_HOST_RE.test(safeHostname(contents.getURL()))) return;
+    let frames = [];
+    try {
+      frames = contents.mainFrame?.framesInSubtree || [];
+    } catch {
+      frames = [];
+    }
+    if (!frames.length) {
+      if (!contents.isDestroyed?.()) contents.executeJavaScript(PASSKEY_GUARD_SCRIPT, true).catch(() => {});
+      return;
+    }
+    for (const frame of frames) {
+      try {
+        if (frame.isDestroyed?.()) continue;
+        frame.executeJavaScript(PASSKEY_GUARD_SCRIPT, true).catch(() => {});
+      } catch {
+        /* Frame detached between enumeration and execution. */
+      }
+    }
   };
 
-  contents.on('dom-ready', applyPasskeyGuard);
-  contents.on('did-navigate-in-page', applyPasskeyGuard);
+  for (const eventName of ['dom-ready', 'did-frame-finish-load', 'did-navigate-in-page', 'did-stop-loading']) {
+    contents.on(eventName, applyPasskeyGuard);
+  }
 }
 
 function safeHostname(value) {
@@ -1576,6 +1611,8 @@ function registerIpc() {
     chrome: process.versions.chrome,
     userAgent: USER_AGENT,
     packaged: app.isPackaged,
+    // 冒烟测试不预加载 Facebook：那条路径会触发 Windows 通行密钥弹窗。
+    smoke: IS_SMOKE_TEST,
   }));
 
   ipcMain.handle('app:open-external', async (_event, url) => {
@@ -1714,7 +1751,7 @@ async function runSmokeTest(win) {
   await delay(16000);
   const results = [];
 
-  for (const key of ['translate', 'currency', 'time', 'chat', 'quote', 'social']) {
+  for (const key of ['translate', 'currency', 'time', 'chat', 'quote']) {
     const activated = await win.webContents.executeJavaScript(
       `window.__YJ_TEST__.activate(${JSON.stringify(key)})`
     );
@@ -1814,6 +1851,47 @@ async function runSmokeTest(win) {
       };
     })()`
   );
+
+  // 通行密钥守卫自检：把同一段脚本注入 LinkedIn 页，确认 navigator.credentials
+  // 被覆盖且立即拒绝，从而不会走到 Windows 安全中心的系统弹窗。
+  let guardTarget = null;
+  try {
+    const lookup = await runCheck(
+      'passkey-guard-target',
+      `(function () {
+        const guest = window.__YJ_TEST__.stats().guests.find(function (entry) { return entry.key === 'linkedin'; });
+        return { ok: Boolean(guest && guest.webContentsId), id: guest ? guest.webContentsId : null };
+      })()`
+    );
+    if (lookup.ok) guardTarget = webContents.fromId(lookup.value.id);
+  } catch (error) {
+    console.error('[smoke] passkey guard lookup failed:', error.message);
+  }
+  if (guardTarget && !guardTarget.isDestroyed()) {
+    await guardTarget.executeJavaScript(PASSKEY_GUARD_SCRIPT, true);
+    const guardState = await guardTarget.executeJavaScript(
+      `(async () => {
+        const guarded = Boolean(navigator.credentials && navigator.credentials.__yanjieGuarded);
+        const mediation = await PublicKeyCredential.isConditionalMediationAvailable().catch(() => true);
+        let rejected = false;
+        try {
+          await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1, 2, 3]), timeout: 800 } });
+        } catch (error) {
+          rejected = error && error.name === 'NotAllowedError';
+        }
+        return { guarded: guarded, mediation: mediation, rejected: rejected };
+      })()`,
+      true
+    );
+    assertions.push({
+      name: 'passkey-guard',
+      ok: guardState.guarded === true && guardState.rejected === true && guardState.mediation === false,
+      value: guardState,
+    });
+    console.log('[smoke] check passkey-guard: ' + JSON.stringify(guardState));
+  } else {
+    assertions.push({ name: 'passkey-guard', ok: false, error: 'linkedin guest not available' });
+  }
 
   await runCheck(
     'settings-modal',

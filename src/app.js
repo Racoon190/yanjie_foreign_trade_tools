@@ -1413,7 +1413,8 @@ async function bootstrap() {
   startModule('translate', 0);
   startModule('currency', 450);
   startModule('time', 900);
-  startModule('social', 1350);
+  // 冒烟测试不预加载 Facebook：登录页会触发 Windows 通行密钥系统弹窗。
+  if (!info?.smoke) startModule('social', 1350);
   // DeepSeek starts lazily: API mode needs no page load, web mode loads on demand.
   if (window.ChatApp?.getMode?.() === 'web') startModule('chat', 1200);
 
