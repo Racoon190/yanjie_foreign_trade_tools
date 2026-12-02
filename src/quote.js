@@ -194,6 +194,8 @@
         freight: 0,
         insurance: 0,
         other: 0,
+        // 关税与目的港费用，只在 DDP 下计入
+        duty: 0,
       },
       profitRate: 10,
       discountRate: 0,
@@ -258,8 +260,88 @@
    * amounts always equals the calculated pool — no more cent drift between the
    * subtotal and unit price × quantity.
    */
+  /*
+   * 贸易术语决定哪些费用计入报价（INCOTERMS 2020 卖方成本口径）：
+   *   EXW 工厂交货 —— 只含产品成本，内陆运输/报关由买方承担
+   *   FOB 装运港船上交货 —— 含内陆与报关，不含海运费、保险
+   *   CFR 成本加运费 —— FOB + 海运费
+   *   CIF 到岸价 —— CFR + 保险费
+   *   DDP 完税后交货 —— CIF + 关税与目的港费用
+   * 之前不分条款把四项费用全加上，选 FOB 也会把海运费和保险算进报价。
+   */
+  const TERM_RULES = {
+    EXW: {
+      domestic: false,
+      freight: false,
+      insurance: false,
+      duty: false,
+      note: '工厂交货：只含产品成本，内陆运输、报关、海运费、保险均由买方承担。',
+    },
+    FOB: {
+      domestic: true,
+      freight: false,
+      insurance: false,
+      duty: false,
+      note: '装运港船上交货：含内陆运输与报关，不含海运费、保险。',
+    },
+    CFR: {
+      domestic: true,
+      freight: true,
+      insurance: false,
+      duty: false,
+      note: '成本加运费：含内陆、报关与海运费，不含保险。',
+    },
+    CIF: {
+      domestic: true,
+      freight: true,
+      insurance: true,
+      duty: false,
+      note: '到岸价：含内陆、报关、海运费与保险费。',
+    },
+    DDP: {
+      domestic: true,
+      freight: true,
+      insurance: true,
+      duty: true,
+      note: '完税后交货：含内陆、报关、海运费、保险、关税与目的港费用。',
+    },
+  };
+
+  function termRule(term) {
+    const key = String(term || 'FOB').toUpperCase();
+    return { key: TERM_RULES[key] ? key : 'FOB', ...(TERM_RULES[key] || TERM_RULES.FOB) };
+  }
+
+  /** 按当前贸易术语刷新提示文案，并把不计入的费用项压暗。 */
+  function updateTermUi() {
+    const rule = termRule(quoteState.tradeTerm);
+    if (elementCache?.termHint) elementCache.termHint.textContent = rule.note;
+    const rows = [
+      [elementCache?.domesticField, rule.domestic, '内陆运输与报关'],
+      [elementCache?.freightField, rule.freight, '海运费'],
+      [elementCache?.insuranceField, rule.insurance, '保险费'],
+      [elementCache?.dutyField, rule.duty, '关税与目的港费用'],
+    ];
+    for (const [node, included, label] of rows) {
+      if (!node) continue;
+      node.classList.toggle('is-excluded', !included);
+      let note = node.querySelector('.quote-fee-note');
+      if (!included) {
+        if (!note) {
+          note = document.createElement('em');
+          note.className = 'quote-fee-note';
+          node.appendChild(note);
+        }
+        note.textContent = `${rule.key} 不计${label}`;
+      } else if (note) {
+        note.remove();
+      }
+    }
+  }
+
   function computeQuote() {
     const rate = currentRate();
+    const rule = termRule(quoteState.tradeTerm);
     const currency = quoteState.currency;
     const symbol = currencySymbol();
     const items = quoteState.items.map((item) => {
@@ -284,11 +366,18 @@
       items.reduce((total, item) => total + item.lineCostCny, 0)
     );
     const domestic = Math.max(0, numberOr(quoteState.fees.domestic, 0));
-    const totalCostCny = round2(productCostCny + domestic);
     const freight = Math.max(0, numberOr(quoteState.fees.freight, 0));
     const insurance = Math.max(0, numberOr(quoteState.fees.insurance, 0));
     const other = Math.max(0, numberOr(quoteState.fees.other, 0));
-    const extraQuote = round2(freight + insurance + other);
+    const duty = Math.max(0, numberOr(quoteState.fees.duty, 0));
+
+    // 只有条款覆盖的费用才进成本；未覆盖的仍保留在表单里，换条款即恢复。
+    const domesticIncluded = rule.domestic ? domestic : 0;
+    const freightIncluded = rule.freight ? freight : 0;
+    const insuranceIncluded = rule.insurance ? insurance : 0;
+    const dutyIncluded = rule.duty ? duty : 0;
+    const totalCostCny = round2(productCostCny + domesticIncluded);
+    const extraQuote = round2(freightIncluded + insuranceIncluded + other + dutyIncluded);
     const costInQuote = rate > 0 ? totalCostCny / rate : 0;
     const totalCostQuote = round2(costInQuote + extraQuote);
     const profitRate = Math.max(0, numberOr(quoteState.profitRate, 0));
@@ -304,7 +393,7 @@
     const costPoolCny = round2(
       costItems.reduce((total, item) => total + item.lineCostCny, 0)
     );
-    const overheadQuote = rate > 0 ? round2(extraQuote + domestic / rate) : extraQuote;
+    const overheadQuote = rate > 0 ? round2(extraQuote + domesticIncluded / rate) : extraQuote;
     const targetPool = round2(
       ((rate > 0 ? costPoolCny / rate : 0) + overheadQuote) * (1 + profitRate / 100)
     );
@@ -354,6 +443,11 @@
       items,
       productCostCny,
       domestic,
+      domesticIncluded,
+      freightIncluded,
+      insuranceIncluded,
+      dutyIncluded,
+      termRule: rule,
       totalCostCny,
       extraQuote,
       totalCostQuote,
@@ -516,6 +610,12 @@
       freight: document.getElementById('quoteFreight'),
       insurance: document.getElementById('quoteInsurance'),
       other: document.getElementById('quoteOther'),
+    duty: document.getElementById('quoteDuty'),
+    domesticField: document.getElementById('quoteDomesticField'),
+    freightField: document.getElementById('quoteFreightField'),
+    insuranceField: document.getElementById('quoteInsuranceField'),
+    dutyField: document.getElementById('quoteDutyField'),
+    termHint: document.getElementById('quoteTermHint'),
       profit: document.getElementById('quoteProfit'),
       discount: document.getElementById('quoteDiscount'),
     sellerCompany: document.getElementById('quoteSellerCompany'),
@@ -568,6 +668,7 @@
     els.freight.value = quoteState.fees.freight;
     els.insurance.value = quoteState.fees.insurance;
     els.other.value = quoteState.fees.other;
+    if (els.duty) els.duty.value = quoteState.fees.duty;
     els.profit.value = quoteState.profitRate;
     els.discount.value = quoteState.discountRate;
     els.sellerCompany.value = quoteState.seller.company;
@@ -733,6 +834,7 @@
   function renderComputed() {
     const model = computeQuote();
     const els = elementCache;
+    updateTermUi();
     els.metricCost.textContent = formatMoney(model.totalCostQuote);
     els.metricTotal.textContent = formatMoney(model.total);
     els.metricProfit.textContent = formatMoney(model.grossProfit);
@@ -1329,6 +1431,19 @@
       `客户：${quoteState.customer || '未填写'}${quoteState.contact ? `（${quoteState.contact}）` : ''}`
     );
     lines.push(`贸易术语：${quoteState.tradeTerm} · 目的港：${quoteState.destination || '未填写'} · 币种：${currency}`);
+    const termRuleNow = termRule(quoteState.tradeTerm);
+    lines.push(
+      `计入费用：${[
+        '产品成本',
+        termRuleNow.domestic ? '国内费用' : null,
+        termRuleNow.freight ? '海运费' : null,
+        termRuleNow.insurance ? '保险费' : null,
+        '其他费用',
+        termRuleNow.duty ? '关税与目的港费用' : null,
+      ]
+        .filter(Boolean)
+        .join(' + ')}`
+    );
     lines.push('产品明细：');
     model.items.forEach((item, index) => {
       lines.push(
@@ -1563,6 +1678,7 @@
       [els.freight, 'fees.freight', 0],
       [els.insurance, 'fees.insurance', 0],
       [els.other, 'fees.other', 0],
+      [els.duty, 'fees.duty', 0],
       [els.profit, 'profitRate', 0],
       [els.discount, 'discountRate', 0],
     ];
@@ -1602,6 +1718,7 @@
 
     els.tradeTerm.addEventListener('change', () => {
       quoteState.tradeTerm = els.tradeTerm.value;
+      updateTermUi();
       scheduleUpdate();
     });
 

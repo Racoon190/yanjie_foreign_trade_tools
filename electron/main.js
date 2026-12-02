@@ -2030,6 +2030,60 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 贸易术语必须改变计入的费用：EXW 只含产品，FOB 加国内费用，CFR 加海运，CIF 加保险，DDP 加关税。
+  await runCheck(
+    'incoterm-costing',
+    `(async function () {
+      const setValue = function (selector, value) {
+        const el = document.querySelector(selector);
+        if (!el) throw new Error('missing ' + selector);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const setTerm = function (term) {
+        const el = document.getElementById('quoteTradeTerm');
+        el.value = term;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setValue('[data-item-field="costCny"]', '900');
+      setValue('[data-item-field="qty"]', '1');
+      setValue('#quoteDomesticFee', '500');
+      setValue('#quoteFreight', '350');
+      setValue('#quoteInsurance', '630');
+      setValue('#quoteDuty', '1000');
+      setValue('#quoteOther', '200');
+      setValue('#quoteProfit', '0');
+      setValue('#quoteDiscount', '0');
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+
+      const totals = {};
+      for (const term of ['EXW', 'FOB', 'CFR', 'CIF', 'DDP']) {
+        setTerm(term);
+        await new Promise(function (resolve) { setTimeout(resolve, 120); });
+        totals[term] = window.QuoteApp.getComputed().total;
+      }
+      const model = window.QuoteApp.getComputed();
+      const domesticInQuote = model.rate > 0 ? 500 / model.rate : 0;
+      const near = function (a, b) { return Math.abs(a - b) < 0.06; };
+      const checks = {
+        exwToFob: near(totals.FOB - totals.EXW, domesticInQuote),
+        fobToCfr: near(totals.CFR - totals.FOB, 350),
+        cfrToCif: near(totals.CIF - totals.CFR, 630),
+        cifToDdp: near(totals.DDP - totals.CIF, 1000),
+        monotonic:
+          totals.EXW < totals.FOB && totals.FOB < totals.CFR && totals.CFR < totals.CIF && totals.CIF < totals.DDP,
+      };
+      const ok = Object.keys(checks).every(function (key) { return checks[key]; });
+      setTerm('CIF');
+      return {
+        ok: ok,
+        totals: totals,
+        domesticInQuote: Math.round(domesticInQuote * 100) / 100,
+        checks: checks,
+      };
+    })()`
+  );
+
   await runCheck(
     'quote-export-files',
     `(async function () {

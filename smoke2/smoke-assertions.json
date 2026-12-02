@@ -1,0 +1,228 @@
+[
+  {
+    "name": "nav-reorder",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "before": [
+        "translate",
+        "currency",
+        "time",
+        "chat",
+        "quote",
+        "social",
+        "whatsapp"
+      ],
+      "after": [
+        "whatsapp",
+        "quote",
+        "social",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ],
+      "dom": [
+        "whatsapp",
+        "quote",
+        "social",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ],
+      "stored": [
+        "whatsapp",
+        "quote",
+        "social",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ]
+    }
+  },
+  {
+    "name": "nav-reorder-restore",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "order": [
+        "translate",
+        "currency",
+        "time",
+        "chat",
+        "quote",
+        "social",
+        "whatsapp"
+      ]
+    }
+  },
+  {
+    "name": "social-tab-switch",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "tab": "linkedin"
+    }
+  },
+  {
+    "name": "social-linkedin-loaded",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "visible": true,
+      "guest": {
+        "key": "linkedin",
+        "nav": false,
+        "url": "https://www.linkedin.com/",
+        "webContentsId": 5,
+        "loaded": true,
+        "failed": false,
+        "state": "none"
+      }
+    }
+  },
+  {
+    "name": "whatsapp-tab",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "active": "whatsapp"
+    }
+  },
+  {
+    "name": "whatsapp-loaded",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "url": "https://web.whatsapp.com/",
+      "guest": {
+        "key": "whatsapp",
+        "nav": true,
+        "url": "https://web.whatsapp.com/",
+        "webContentsId": 6,
+        "loaded": true,
+        "failed": false,
+        "state": "none"
+      }
+    }
+  },
+  {
+    "name": "extensions-loaded",
+    "ok": true,
+    "value": [
+      {
+        "name": "小满助手",
+        "version": "3.2.94",
+        "id": "lkacpincnpeaopanmojlgibodfibghjc"
+      }
+    ]
+  },
+  {
+    "name": "passkey-guard-target",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "id": 5
+    }
+  },
+  {
+    "name": "passkey-guard",
+    "ok": true,
+    "value": {
+      "guarded": true,
+      "mediation": false,
+      "rejected": true
+    }
+  },
+  {
+    "name": "settings-modal",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "opened": true,
+      "applied": {
+        "company": "山东万驰机械有限公司",
+        "companyEn": "Shandong Wanchi Group Co., Ltd.",
+        "contact": "Racyn Zhai",
+        "phone": "+86 133 2511 9370",
+        "email": "info@wanchigroup.com",
+        "address": "山东省济南市",
+        "addressEn": "Jinan, Shandong, China"
+      },
+      "snapshot": {
+        "open": true,
+        "apiKeyPlaceholder": "sk-xxxxxxxxxxxxxxxx",
+        "sellerCompany": "山东万驰机械有限公司",
+        "mcpRows": 0
+      }
+    }
+  },
+  {
+    "name": "quote-english-translation",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "residue": [],
+      "preview": "Q Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com · Jinan, Shandong, China QUOTATION PRICE OFFER CUSTOMER Al Noor Trading LLC Lagos QUOTE NO. YJ-20261202-001 2026-12-02 · Valid until 2027-01-01 TRADE TERMFOB DESTINATIONLagos CURRENCYUSD # PRODUCT / SPECIFICATION QTY UNIT PRICE AMOU",
+      "pdfHasDumpTruck": true,
+      "excelHasDumpTruck": true
+    }
+  },
+  {
+    "name": "incoterm-costing",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "totals": {
+        "EXW": 335.08,
+        "FOB": 410.13,
+        "CFR": 760.13,
+        "CIF": 1390.13,
+        "DDP": 2390.13
+      },
+      "domesticInQuote": 75.05,
+      "checks": {
+        "exwToFob": true,
+        "fobToCfr": true,
+        "cfrToCif": true,
+        "cifToDdp": true,
+        "monotonic": true
+      }
+    }
+  },
+  {
+    "name": "quote-export-files",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "pdf": {
+        "ok": true,
+        "files": [
+          {
+            "path": "C:\\Users\\Administrator\\AccioWork\\2026-12-02-11-17-52-734-121b6da7\\repo\\smoke2\\export\\报价单-Al Noor Trading LLC-2026-12-02-中文.pdf",
+            "name": "报价单-Al Noor Trading LLC-2026-12-02-中文.pdf"
+          },
+          {
+            "path": "C:\\Users\\Administrator\\AccioWork\\2026-12-02-11-17-52-734-121b6da7\\repo\\smoke2\\export\\Quotation-Al Noor Trading LLC-2026-12-02-EN.pdf",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-02-EN.pdf"
+          }
+        ]
+      },
+      "excel": {
+        "ok": true,
+        "files": [
+          {
+            "path": "C:\\Users\\Administrator\\AccioWork\\2026-12-02-11-17-52-734-121b6da7\\repo\\smoke2\\export\\报价单-Al Noor Trading LLC-2026-12-02-中文.xlsx",
+            "name": "报价单-Al Noor Trading LLC-2026-12-02-中文.xlsx"
+          },
+          {
+            "path": "C:\\Users\\Administrator\\AccioWork\\2026-12-02-11-17-52-734-121b6da7\\repo\\smoke2\\export\\Quotation-Al Noor Trading LLC-2026-12-02-EN.xlsx",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-02-EN.xlsx"
+          }
+        ]
+      }
+    }
+  }
+]
