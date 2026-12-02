@@ -2084,6 +2084,92 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // PI：总额、定金/余款拆分、英文大写金额，以及单据内容不能出现成本与毛利。
+  await runCheck(
+    'pi-calculations',
+    `(async function () {
+      const shell = window.__YJ_TEST__;
+      shell.activate('quote');
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      window.PIApp.setTab('pi');
+      window.PIApp.setData({
+        buyer: 'Al Noor Trading LLC',
+        buyerAddress: 'Lagos, Nigeria',
+        portDestination: 'Lagos, Nigeria',
+        depositPct: 30,
+        currency: 'USD',
+        items: [{ description: 'HOWO 6x4 自卸车', qty: 2, unit: '台', unitPrice: 720 }],
+      });
+      const model = window.PIApp.getComputed();
+      window.PIApp.setPreviewLanguage('en');
+      const text = window.PIApp.getPreviewText();
+      const words = model.inWords;
+      return {
+        ok:
+          model.total === 1440 &&
+          model.deposit === 432 &&
+          model.balance === 1008 &&
+          words === 'SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY' &&
+          text.indexOf('PROFORMA INVOICE') >= 0 &&
+          text.indexOf('Dump Truck') >= 0 &&
+          text.indexOf('Deposit 30%') >= 0 &&
+          text.indexOf('$432.00') >= 0 &&
+          text.indexOf('毛利') < 0 &&
+          text.indexOf('成本') < 0,
+        total: model.total,
+        deposit: model.deposit,
+        balance: model.balance,
+        inWords: words,
+        sample: text.replace(/\\s+/g, ' ').slice(0, 260),
+      };
+    })()`
+  );
+
+  // PI：缺关键字段时必须拦住导出；补齐后能真的落盘，且草稿里写不进成本项。
+  await runCheck(
+    'pi-export',
+    `(async function () {
+      const setValue = function (id, value) {
+        const el = document.getElementById(id);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const blocked = await (async function () {
+        window.PIApp.setData({ buyer: '' });
+        return window.PIApp.exportPdf();
+      })();
+      window.PIApp.setData({ buyer: 'Al Noor Trading LLC', portDestination: 'Lagos, Nigeria' });
+      setValue('piExportScope', 'en');
+      document.getElementById('piExportNote').textContent = '';
+      const exported = await window.PIApp.exportPdf();
+      return {
+        ok:
+          blocked && blocked.canceled === true &&
+          Array.isArray(blocked.problems) && blocked.problems.length >= 1 &&
+          exported && exported.ok !== false && Array.isArray(exported.files) && exported.files.length === 1,
+        blocked: blocked && blocked.problems,
+        files: exported && exported.files,
+      };
+    })()`
+  );
+
+  // PI 的收款账户来自设置里的报价方资料，改了要立刻反映到单据上。
+  await runCheck(
+    'pi-bank-profile',
+    `(function () {
+      const profile = JSON.parse(window.localStorage.getItem('yanjie:seller:v1') || '{}');
+      profile.companyEn = 'Shandong Wanchi Group Co., Ltd.';
+      profile.bank = { beneficiary: 'SHANDONG WANCHI GROUP CO., LTD.', bankName: 'Test Bank HK', accountNo: 'TEST-0001', swift: 'TESTHKHH', bankAddress: 'Hong Kong' };
+      window.localStorage.setItem('yanjie:seller:v1', JSON.stringify(profile));
+      window.PIApp.onActivate();
+      const text = window.PIApp.getPreviewText();
+      return {
+        ok: text.indexOf('TESTHKHH') >= 0 && text.indexOf('TEST-0001') >= 0,
+        sample: text.replace(/\\s+/g, ' ').slice(-240),
+      };
+    })()`
+  );
+
   await runCheck(
     'quote-export-files',
     `(async function () {

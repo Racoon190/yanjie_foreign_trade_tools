@@ -931,6 +931,9 @@
     for (const key of SELLER_FIELDS) {
       if (profile[key] !== undefined) seller[key] = String(profile[key] ?? '').trim();
     }
+    if (profile.bank && typeof profile.bank === 'object') {
+      seller.bank = { ...(seller.bank || {}), ...profile.bank };
+    }
     quoteState.seller = seller;
     if (elementCache) {
       fillForm();
@@ -1609,7 +1612,16 @@
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(quoteState));
       // 报价方的改动同步到设置页，两个入口看到的是同一份资料。
-      window.localStorage.setItem(SELLER_PROFILE_KEY, JSON.stringify(quoteState.seller));
+      // bank 只在设置页维护（PI 用），这里原样带过去，不能被报价单的字段集合抹掉。
+      const existingProfile = readStoredProfile() || {};
+      window.localStorage.setItem(
+        SELLER_PROFILE_KEY,
+        JSON.stringify({
+          ...existingProfile,
+          ...quoteState.seller,
+          bank: quoteState.seller.bank || existingProfile.bank || {},
+        })
+      );
       if (elementCache?.saveState) {
         elementCache.saveState.innerHTML = `<span></span>已自动保存 ${timestamp()}`;
       }

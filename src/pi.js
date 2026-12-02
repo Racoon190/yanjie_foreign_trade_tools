@@ -1,0 +1,1157 @@
+'use strict';
+
+/*
+ * PI（Proforma Invoice，形式发票）制作。
+ *
+ * 与报价单的区别，也是这里的业务规则：
+ *   1. 只用成交单价，不出现成本、费用、毛利 —— PI 是给买方付款 / 开证用的商业文件；
+ *   2. 必须能算出定金与余款（按定金比例拆总额），并写清"定金到账后安排生产"；
+ *   3. 必须列出收款账户（受益人 / 开户行 / 账号 / SWIFT），否则买方无从付款；
+ *   4. 必须有大写金额（SAY ... ONLY）、随货单据、装运港 + 目的港、唛头与包装数据；
+ *   5. 贸易术语决定单据清单（CIF/DDP 自动带保险单）。
+ */
+(() => {
+  const STORAGE_KEY = 'yanjie:pi:current:v1';
+  const LIBRARY_KEY = 'yanjie:pi:library:v1';
+  const LIBRARY_LIMIT = 20;
+  const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
+
+  const CURRENCIES = {
+    USD: { symbol: '$', words: 'US DOLLARS' },
+    EUR: { symbol: '€', words: 'EURO' },
+    GBP: { symbol: '£', words: 'POUNDS STERLING' },
+    AED: { symbol: 'AED ', words: 'UAE DIRHAMS' },
+    SAR: { symbol: 'SAR ', words: 'SAUDI RIYALS' },
+    CNY: { symbol: '¥', words: 'CHINESE YUAN' },
+  };
+
+  const UNITS = ['台', '辆', '套', '件', '个', '吨', '米', '批'];
+  const UNIT_EN = { 台: 'unit', 辆: 'unit', 套: 'set', 件: 'pc', 个: 'pc', 吨: 'ton', 米: 'm', 批: 'lot' };
+
+  const TERM_NOTES = {
+    EXW: '工厂交货：PI 不含内陆运输、报关、海运与保险，由买方自理。',
+    FOB: '装运港船上交货：含内陆运输与报关，不含海运费与保险。',
+    CFR: '成本加运费：含海运费，不含保险。',
+    CIF: '到岸价：含海运费与保险，保险单随货。',
+    DDP: '完税后交货：含海运、保险、关税与目的港费用。',
+  };
+
+  const LABELS = {
+    zh: {
+      title: '形式发票',
+      subtitle: 'PROFORMA INVOICE',
+      piNo: 'PI 单号',
+      date: '开立日期',
+      validUntil: '有效期至',
+      seller: '卖方 / 受益人',
+      buyer: '买方 / 申请人',
+      tradeTerm: '贸易术语',
+      portLoading: '装运港',
+      portDestination: '目的港',
+      currency: '币种',
+      no: '#',
+      description: '品名 / 规格',
+      hsCode: 'HS 编码',
+      qty: '数量',
+      unit: '单位',
+      unitPrice: '单价',
+      amount: '金额',
+      subtotal: '小计',
+      total: '合计',
+      inWords: '金额大写',
+      payment: '付款方式',
+      deposit: '定金',
+      balance: '余款',
+      delivery: '交货期',
+      shipment: '装运',
+      packing: '包装',
+      packages: '件数',
+      grossWeight: '毛重',
+      volume: '体积',
+      marks: '唛头',
+      documents: '随货单据',
+      bankCharge: '银行费用',
+      warranty: '质保',
+      remarks: '备注',
+      bank: '收款账户',
+      beneficiary: '受益人',
+      bankName: '开户行',
+      accountNo: '账号',
+      swift: 'SWIFT',
+      bankAddress: '银行地址',
+      signature: '授权签字',
+      forCompany: '代表卖方',
+      footer: '本形式发票仅用于付款与开立信用证，最终以正式合同为准。',
+      itemTbd: '待填写品名',
+      months: '个月',
+      days: '天',
+      depositLine: (pct, amount) => `定金 ${pct}%：${amount}`,
+      balanceLine: (pct, amount) => `余款 ${pct}%：${amount}`,
+      notFilled: '未填写',
+      toBeAdvised: '待通知',
+    },
+    en: {
+      title: 'PROFORMA INVOICE',
+      subtitle: 'PROFORMA INVOICE',
+      piNo: 'PI No.',
+      date: 'Date',
+      validUntil: 'Valid until',
+      seller: 'Seller / Beneficiary',
+      buyer: 'Buyer / Applicant',
+      tradeTerm: 'Trade term',
+      portLoading: 'Port of loading',
+      portDestination: 'Port of destination',
+      currency: 'Currency',
+      no: 'No.',
+      description: 'Description / Specification',
+      hsCode: 'HS Code',
+      qty: 'Qty',
+      unit: 'Unit',
+      unitPrice: 'Unit price',
+      amount: 'Amount',
+      subtotal: 'Subtotal',
+      total: 'TOTAL',
+      inWords: 'Amount in words',
+      payment: 'Payment terms',
+      deposit: 'Deposit',
+      balance: 'Balance',
+      delivery: 'Delivery time',
+      shipment: 'Shipment',
+      packing: 'Packing',
+      packages: 'Packages',
+      grossWeight: 'Gross weight',
+      volume: 'Volume',
+      marks: 'Shipping marks',
+      documents: 'Documents',
+      bankCharge: 'Bank charges',
+      warranty: 'Warranty',
+      remarks: 'Remarks',
+      bank: 'Beneficiary bank details',
+      beneficiary: 'Beneficiary',
+      bankName: 'Bank name',
+      accountNo: 'Account No.',
+      swift: 'SWIFT code',
+      bankAddress: 'Bank address',
+      signature: 'Authorized signature',
+      forCompany: 'For and on behalf of',
+      footer: 'This Proforma Invoice is issued for payment and L/C purposes only, subject to the final contract.',
+      itemTbd: 'Item to be specified',
+      months: 'months',
+      days: 'days',
+      depositLine: (pct, amount) => `Deposit ${pct}%: ${amount}`,
+      balanceLine: (pct, amount) => `Balance ${pct}%: ${amount}`,
+      notFilled: 'Not specified',
+      toBeAdvised: 'To be advised',
+    },
+  };
+
+  let piState = null;
+  let elementCache = null;
+  let previewLanguage = 'en';
+  let itemCounter = 0;
+  let saveTimer = null;
+
+  /* ---------------- 基础工具 ---------------- */
+
+  const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const numberOr = (value, fallback = 0) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  const today = () => new Date().toISOString().slice(0, 10);
+  const addDays = (dateStr, days) => {
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return dateStr;
+    d.setDate(d.getDate() + Number(days || 0));
+    return d.toISOString().slice(0, 10);
+  };
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatNumber(value, digits = 2) {
+    const n = numberOr(value, 0);
+    return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
+  function formatMoney(value, currency = piState?.currency || 'USD') {
+    const symbol = CURRENCIES[currency]?.symbol || '';
+    const n = numberOr(value, 0);
+    return `${n < 0 ? '-' : ''}${symbol}${formatNumber(Math.abs(n))}`;
+  }
+
+  function tr(value, language = previewLanguage) {
+    if (language !== 'en') return typeof value === 'string' ? value : String(value ?? '');
+    const text = typeof value === 'string' ? value : String(value ?? '');
+    return window.QuoteI18n ? window.QuoteI18n.translate(text) : text;
+  }
+
+  /* ---------------- 金额大写 ---------------- */
+
+  const ONES = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN',
+    'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN', 'SEVENTEEN', 'EIGHTEEN', 'NINETEEN'];
+  const TENS = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
+
+  function chunkToWords(n) {
+    if (n < 20) return ONES[n];
+    if (n < 100) return `${TENS[Math.floor(n / 10)]}${n % 10 ? `-${ONES[n % 10]}` : ''}`;
+    const hundreds = `${ONES[Math.floor(n / 100)]} HUNDRED`;
+    const rest = n % 100;
+    return rest ? `${hundreds} AND ${chunkToWords(rest)}` : hundreds;
+  }
+
+  function integerToWords(value) {
+    let n = Math.floor(Math.abs(value));
+    if (n === 0) return 'ZERO';
+    const parts = [];
+    const scales = [
+      [1_000_000_000, 'BILLION'],
+      [1_000_000, 'MILLION'],
+      [1_000, 'THOUSAND'],
+    ];
+    for (const [size, name] of scales) {
+      if (n >= size) {
+        parts.push(`${chunkToWords(Math.floor(n / size))} ${name}`);
+        n %= size;
+      }
+    }
+    if (n > 0) parts.push(chunkToWords(n));
+    return parts.join(' ');
+  }
+
+  function amountInWords(value, currency) {
+    const total = round2(numberOr(value, 0));
+    const whole = Math.floor(total);
+    const cents = Math.round((total - whole) * 100);
+    const unit = CURRENCIES[currency]?.words || String(currency || '');
+    let text = `${unit} ${integerToWords(whole)}`;
+    if (cents > 0) text += ` AND ${chunkToWords(cents)} CENTS`;
+    return `SAY ${text} ONLY`;
+  }
+
+  /* ---------------- 状态 ---------------- */
+
+  function newItem(data = {}) {
+    itemCounter += 1;
+    return {
+      id: `pi-item-${Date.now()}-${itemCounter}`,
+      description: data.description || '',
+      hsCode: data.hsCode || '',
+      qty: data.qty ?? 1,
+      unit: data.unit || '台',
+      unitPrice: data.unitPrice ?? 0,
+    };
+  }
+
+  function defaultDocuments(term) {
+    const base = ['Commercial Invoice', 'Packing List', 'Bill of Lading', 'Certificate of Origin'];
+    if (term === 'CIF' || term === 'DDP') base.push('Insurance Policy');
+    return base.join('\n');
+  }
+
+  function defaultState() {
+    return {
+      piNo: '',
+      date: today(),
+      validityDays: 15,
+      currency: 'USD',
+      tradeTerm: 'FOB',
+      portLoading: 'Qingdao, China',
+      portDestination: '',
+      buyer: '',
+      buyerAddress: '',
+      buyerContact: '',
+      buyerPhone: '',
+      buyerEmail: '',
+      items: [newItem()],
+      packages: 0,
+      grossWeight: 0,
+      volume: 0,
+      marks: 'N/M',
+      shipmentMode: 'Sea',
+      partialAllowed: false,
+      transshipment: false,
+      depositPct: 30,
+      payment: '30% T/T 定金，余款发货前付清',
+      delivery: '收到定金后 30 天内',
+      bankCharge: 'All bank charges outside the seller’s bank are for the buyer’s account.',
+      documents: defaultDocuments('FOB'),
+      warranty: '12 个月或 20,000 公里，以先到为准',
+      remarks: '',
+    };
+  }
+
+  function loadState() {
+    const base = defaultState();
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return base;
+      const merged = { ...base, ...raw };
+      merged.items = Array.isArray(raw.items) && raw.items.length
+        ? raw.items.map((item) => newItem(item))
+        : base.items;
+      return merged;
+    } catch {
+      return base;
+    }
+  }
+
+  function saveNow() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(piState));
+      if (elementCache?.saveState) {
+        elementCache.saveState.innerHTML = `<span></span>已自动保存 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+      }
+    } catch {
+      /* 本地存储不可用时只丢失草稿。 */
+    }
+  }
+
+  function scheduleSave() {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(saveNow, 400);
+  }
+
+  function createPiNo() {
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const rand = String(Math.floor(Math.random() * 900) + 100);
+    return `PI-${stamp}-${rand}`;
+  }
+
+  function ensurePiNo() {
+    if (!piState.piNo) piState.piNo = createPiNo();
+    return piState.piNo;
+  }
+
+  /* ---------------- 计算 ---------------- */
+
+  function computePi() {
+    const items = piState.items.map((item) => {
+      const qty = Math.max(0, numberOr(item.qty, 0));
+      const unitPrice = Math.max(0, numberOr(item.unitPrice, 0));
+      return { ...item, qty, unitPrice, amount: round2(qty * unitPrice) };
+    });
+    const subtotal = round2(items.reduce((sum, item) => sum + item.amount, 0));
+    const total = subtotal;
+    const depositPct = Math.min(100, Math.max(0, numberOr(piState.depositPct, 0)));
+    const deposit = round2((total * depositPct) / 100);
+    const balance = round2(total - deposit);
+    return {
+      items,
+      subtotal,
+      total,
+      depositPct,
+      deposit,
+      balance,
+      validityUntil: addDays(piState.date, piState.validityDays),
+      inWords: amountInWords(total, piState.currency),
+      tradeTerm: String(piState.tradeTerm || 'FOB').toUpperCase(),
+    };
+  }
+
+  /* ---------------- 渲染：表单 ---------------- */
+
+  function getElements() {
+    const $ = (id) => document.getElementById(id);
+    return {
+      saveState: $('piSaveState'),
+      metricTotal: $('piMetricTotal'),
+      metricCount: $('piMetricCount'),
+      metricDeposit: $('piMetricDeposit'),
+      metricDepositPct: $('piMetricDepositPct'),
+      metricBalance: $('piMetricBalance'),
+      metricBalanceNote: $('piMetricBalanceNote'),
+      buyer: $('piBuyer'),
+      buyerAddress: $('piBuyerAddress'),
+      buyerContact: $('piBuyerContact'),
+      buyerPhone: $('piBuyerPhone'),
+      buyerEmail: $('piBuyerEmail'),
+      piNo: $('piNo'),
+      date: $('piDate'),
+      validity: $('piValidity'),
+      currency: $('piCurrency'),
+      tradeTerm: $('piTradeTerm'),
+      termHint: $('piTermHint'),
+      portLoading: $('piPortLoading'),
+      portDestination: $('piPortDestination'),
+      items: $('piItems'),
+      addItem: $('piAddItem'),
+      packages: $('piPackages'),
+      grossWeight: $('piGrossWeight'),
+      volume: $('piVolume'),
+      shipmentMode: $('piShipmentMode'),
+      marks: $('piMarks'),
+      partial: $('piPartial'),
+      transship: $('piTransship'),
+      depositPct: $('piDepositPct'),
+      payment: $('piPayment'),
+      delivery: $('piDelivery'),
+      bankCharge: $('piBankCharge'),
+      documents: $('piDocuments'),
+      warranty: $('piWarranty'),
+      remarks: $('piRemarks'),
+      bankSummary: $('piBankSummary'),
+      exportScope: $('piExportScope'),
+      exportPdf: $('piExportPdf'),
+      copySummary: $('piCopySummary'),
+      saveLibrary: $('piSaveLibrary'),
+      clearDraft: $('piClearDraft'),
+      libraryCount: $('piLibraryCount'),
+      paper: $('piPaper'),
+      previewLabel: $('piPreviewLabel'),
+      i18nHint: $('piI18nHint'),
+      langButtons: Array.from(document.querySelectorAll('[data-pi-lang]')),
+      tabs: Array.from(document.querySelectorAll('[data-quote-tab]')),
+      panes: Array.from(document.querySelectorAll('[data-quote-pane]')),
+    };
+  }
+
+  function fillForm() {
+    const els = elementCache;
+    if (!els) return;
+    els.buyer.value = piState.buyer;
+    els.buyerAddress.value = piState.buyerAddress;
+    els.buyerContact.value = piState.buyerContact;
+    els.buyerPhone.value = piState.buyerPhone;
+    els.buyerEmail.value = piState.buyerEmail;
+    els.piNo.value = ensurePiNo();
+    els.date.value = piState.date;
+    els.validity.value = piState.validityDays;
+    els.currency.value = piState.currency;
+    els.tradeTerm.value = piState.tradeTerm;
+    els.portLoading.value = piState.portLoading;
+    els.portDestination.value = piState.portDestination;
+    els.packages.value = piState.packages;
+    els.grossWeight.value = piState.grossWeight;
+    els.volume.value = piState.volume;
+    els.shipmentMode.value = piState.shipmentMode;
+    els.marks.value = piState.marks;
+    els.partial.checked = Boolean(piState.partialAllowed);
+    els.transship.checked = Boolean(piState.transshipment);
+    els.depositPct.value = piState.depositPct;
+    els.payment.value = piState.payment;
+    els.delivery.value = piState.delivery;
+    els.bankCharge.value = piState.bankCharge;
+    els.documents.value = piState.documents;
+    els.warranty.value = piState.warranty;
+    els.remarks.value = piState.remarks;
+  }
+
+  function itemMarkup(item) {
+    return `
+      <div class="quote-item" data-item-id="${item.id}">
+        <div class="quote-item-row">
+          <label class="quote-field quote-item-desc">
+            <span>品名 / 规格</span>
+            <input data-item-field="description" type="text" value="${escapeHtml(item.description)}" placeholder="例如：HOWO 6x4 自卸车 / 371HP / 国五" />
+          </label>
+          <label class="quote-field quote-item-hs">
+            <span>HS 编码</span>
+            <input data-item-field="hsCode" type="text" value="${escapeHtml(item.hsCode)}" placeholder="8704.23" />
+          </label>
+          <label class="quote-field quote-item-qty">
+            <span>数量</span>
+            <input data-item-field="qty" type="number" min="0" step="1" inputmode="numeric" value="${item.qty}" />
+          </label>
+          <label class="quote-field quote-item-unit">
+            <span>单位</span>
+            <select data-item-field="unit">
+              ${UNITS.map((unit) => `<option value="${unit}"${unit === item.unit ? ' selected' : ''}>${unit}</option>`).join('')}
+            </select>
+          </label>
+          <label class="quote-field quote-item-price">
+            <span>单价</span>
+            <input data-item-field="unitPrice" type="number" min="0" step="10" inputmode="decimal" value="${item.unitPrice}" />
+          </label>
+          <div class="quote-item-amount">
+            <span>金额</span>
+            <strong data-item-amount>${formatMoney(item.qty * item.unitPrice, piState.currency)}</strong>
+          </div>
+          <button class="quote-item-remove" type="button" data-item-remove title="删除该行" aria-label="删除该行">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderItems() {
+    if (!elementCache) return;
+    elementCache.items.innerHTML = piState.items.map(itemMarkup).join('');
+  }
+
+  function updateBankSummary() {
+    if (!elementCache?.bankSummary) return;
+    const seller = readSellerProfile();
+    const bank = seller.bank || {};
+    if (!bank.accountNo && !bank.beneficiary) {
+      elementCache.bankSummary.textContent =
+        '尚未填写收款银行信息 —— 到「设置 → 报价方信息」补受益人、开户行、账号与 SWIFT，PI 会自动带出。';
+      elementCache.bankSummary.classList.add('is-missing');
+      return;
+    }
+    elementCache.bankSummary.classList.remove('is-missing');
+    elementCache.bankSummary.textContent = [
+      bank.beneficiary || seller.companyEn || seller.company,
+      bank.bankName,
+      bank.accountNo ? `A/C ${bank.accountNo}` : '',
+      bank.swift ? `SWIFT ${bank.swift}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  /* ---------------- 渲染：单据 ---------------- */
+
+  function sellerDisplay(language) {
+    const seller = readSellerProfile();
+    const company = language === 'en'
+      ? (seller.companyEn || tr(seller.company, 'en'))
+      : seller.company;
+    const address = language === 'en'
+      ? (seller.addressEn || tr(seller.address, 'en'))
+      : seller.address;
+    return {
+      company: company || (language === 'en' ? 'Your Company Name' : '你的公司名称'),
+      address: address || '',
+      contact: seller.contact || '',
+      phone: seller.phone || '',
+      email: seller.email || '',
+      bank: seller.bank || {},
+    };
+  }
+
+  function unitDisplay(unit, language, qty) {
+    if (language !== 'en') return unit;
+    const en = UNIT_EN[unit] || tr(unit, 'en');
+    return numberOr(qty, 0) > 1 ? `${en}s` : en;
+  }
+
+  function buildPaperHtml(language) {
+    const L = LABELS[language] || LABELS.en;
+    const model = computePi();
+    const seller = sellerDisplay(language);
+    const bank = seller.bank || {};
+    const currency = piState.currency;
+    const buyerName = tr(piState.buyer, language) || (language === 'en' ? 'Buyer Name' : '买方名称');
+    const docs = String(piState.documents || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const shipping = [
+      piState.shipmentMode === 'Sea' ? (language === 'en' ? 'By sea' : '海运') : piState.shipmentMode,
+      piState.partialAllowed ? (language === 'en' ? 'partial shipment allowed' : '允许分批') : (language === 'en' ? 'partial shipment not allowed' : '不允许分批'),
+      piState.transshipment ? (language === 'en' ? 'transshipment allowed' : '允许转运') : (language === 'en' ? 'transshipment not allowed' : '不允许转运'),
+    ].join(' · ');
+
+    const rows = model.items
+      .map((item, index) => `
+        <tr>
+          <td class="paper-index">${String(index + 1).padStart(2, '0')}</td>
+          <td class="paper-product">
+            <strong>${escapeHtml(tr(item.description, language) || L.itemTbd)}</strong>
+            ${item.hsCode ? `<span>HS ${escapeHtml(item.hsCode)}</span>` : ''}
+          </td>
+          <td class="paper-qty">${formatNumber(item.qty, 0)} ${escapeHtml(unitDisplay(item.unit, language, item.qty))}</td>
+          <td class="paper-price">${formatMoney(item.unitPrice, currency)}</td>
+          <td class="paper-amount">${formatMoney(item.amount, currency)}</td>
+        </tr>`)
+      .join('');
+
+    const bankRows = [
+      [L.beneficiary, bank.beneficiary || seller.company],
+      [L.bankName, bank.bankName],
+      [L.accountNo, bank.accountNo],
+      [L.swift, bank.swift],
+      [L.bankAddress, bank.bankAddress],
+    ]
+      .filter(([, value]) => Boolean(value))
+      .map(([label, value]) => `<div><b>${escapeHtml(label)}</b><span>${escapeHtml(value)}</span></div>`)
+      .join('');
+
+    const packing = [
+      piState.packages ? `${L.packages}: ${formatNumber(piState.packages, 0)}` : '',
+      piState.grossWeight ? `${L.grossWeight}: ${formatNumber(piState.grossWeight, 0)} KGS` : '',
+      piState.volume ? `${L.volume}: ${formatNumber(piState.volume, 2)} CBM` : '',
+      piState.marks ? `${L.marks}: ${tr(piState.marks, language)}` : '',
+    ].filter(Boolean).join('  ·  ');
+
+    return `
+      <header class="paper-head">
+        <div class="paper-brand">
+          <div class="paper-logo">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4h9l3 3v13H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M9 10h6M9 13.5h6M9 17h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+          </div>
+          <div>
+            <strong>${escapeHtml(seller.company)}</strong>
+            <small>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</small>
+          </div>
+        </div>
+        <div class="paper-title">
+          <h1>${escapeHtml(L.title)}</h1>
+          <span>${escapeHtml(L.subtitle)}</span>
+        </div>
+        <div class="paper-meta">
+          <div><span>${escapeHtml(L.piNo)}</span><b>${escapeHtml(piState.piNo || '—')}</b></div>
+          <div><span>${escapeHtml(L.date)}</span><b>${escapeHtml(piState.date)}</b></div>
+          <div><span>${escapeHtml(L.validUntil)}</span><b>${escapeHtml(model.validityUntil)}</b></div>
+        </div>
+      </header>
+
+      <section class="paper-parties">
+        <div>
+          <small>${escapeHtml(L.seller)}</small>
+          <strong>${escapeHtml(seller.company)}</strong>
+          <p>${escapeHtml(seller.address || L.notFilled)}</p>
+          <p>${escapeHtml([seller.contact, seller.phone].filter(Boolean).join('  ·  '))}</p>
+          <p>${escapeHtml(seller.email || '')}</p>
+        </div>
+        <div>
+          <small>${escapeHtml(L.buyer)}</small>
+          <strong>${escapeHtml(buyerName)}</strong>
+          <p>${escapeHtml(tr(piState.buyerAddress, language) || L.notFilled)}</p>
+          <p>${escapeHtml([tr(piState.buyerContact, language), piState.buyerPhone].filter(Boolean).join('  ·  '))}</p>
+          <p>${escapeHtml(piState.buyerEmail || '')}</p>
+        </div>
+      </section>
+
+      <div class="paper-terms-line">
+        <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(model.tradeTerm)}</span>
+        <span><b>${escapeHtml(L.portLoading)}</b>${escapeHtml(tr(piState.portLoading, language) || '—')}</span>
+        <span><b>${escapeHtml(L.portDestination)}</b>${escapeHtml(tr(piState.portDestination, language) || '—')}</span>
+        <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(currency)}</span>
+      </div>
+
+      <table class="paper-table">
+        <thead>
+          <tr>
+            <th class="paper-index">${escapeHtml(L.no)}</th>
+            <th>${escapeHtml(L.description)}</th>
+            <th class="paper-qty">${escapeHtml(L.qty)}</th>
+            <th class="paper-price">${escapeHtml(L.unitPrice)}</th>
+            <th class="paper-amount">${escapeHtml(L.amount)}</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+
+      <section class="paper-total-box">
+        <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal, currency)}</strong></div>
+        <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total, currency)}</strong></div>
+        <div class="paper-words"><b>${escapeHtml(L.inWords)}</b>${escapeHtml(model.inWords)}</div>
+      </section>
+
+      <section class="paper-note-grid">
+        <div>
+          <p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>
+          <p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>
+          <p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>
+          <p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>
+          <p><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>
+          ${packing ? `<p><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : ''}
+        </div>
+        <div>
+          ${docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : ''}
+          <p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>
+          ${piState.warranty ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>` : ''}
+          ${piState.remarks ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>` : ''}
+        </div>
+      </section>
+
+      <section class="paper-bank">
+        <h3>${escapeHtml(L.bank)}</h3>
+        ${bankRows || `<p>${escapeHtml(L.toBeAdvised)}</p>`}
+      </section>
+
+      <footer class="paper-foot">
+        <div class="paper-sign">
+          <span>${escapeHtml(L.forCompany)} ${escapeHtml(seller.company)}</span>
+          <i></i>
+          <small>${escapeHtml(L.signature)}</small>
+        </div>
+        <div class="paper-foot-note">
+          <small>${escapeHtml(L.footer)}</small>
+        </div>
+      </footer>
+    `;
+  }
+
+  function renderPreview() {
+    if (!elementCache?.paper) return;
+    elementCache.paper.innerHTML = buildPaperHtml(previewLanguage);
+    for (const button of elementCache.langButtons) {
+      button.classList.toggle('is-active', button.dataset.piLang === previewLanguage);
+    }
+    if (elementCache.previewLabel) {
+      elementCache.previewLabel.textContent = previewLanguage === 'en' ? 'Live preview (EN)' : '实时预览';
+    }
+    updateI18nHint();
+  }
+
+  function updateI18nHint() {
+    const hint = elementCache?.i18nHint;
+    if (!hint) return;
+    if (previewLanguage !== 'en' || !window.QuoteI18n) {
+      hint.hidden = true;
+      return;
+    }
+    const probe = [
+      piState.buyer,
+      piState.buyerAddress,
+      piState.portLoading,
+      piState.portDestination,
+      piState.payment,
+      piState.delivery,
+      piState.warranty,
+      piState.remarks,
+      ...piState.items.map((item) => item.description),
+    ];
+    const residue = new Set();
+    for (const field of probe) {
+      for (const run of window.QuoteI18n.untranslated(window.QuoteI18n.translate(field || ''))) residue.add(run);
+    }
+    if (!residue.size) {
+      hint.hidden = true;
+      hint.textContent = '';
+      return;
+    }
+    hint.hidden = false;
+    hint.textContent = `${residue.size} 处未翻译`;
+    hint.title = `术语表未收录：${Array.from(residue).join('、')}`;
+  }
+
+  function renderComputed() {
+    const model = computePi();
+    const els = elementCache;
+    if (!els) return;
+    els.metricTotal.textContent = formatMoney(model.total, piState.currency);
+    els.metricCount.textContent = `${model.items.length} 项产品`;
+    els.metricDeposit.textContent = formatMoney(model.deposit, piState.currency);
+    els.metricDepositPct.textContent = `${model.depositPct}%`;
+    els.metricBalance.textContent = formatMoney(model.balance, piState.currency);
+    els.metricBalanceNote.textContent = `${round2(100 - model.depositPct)}%`;
+    if (els.termHint) els.termHint.textContent = TERM_NOTES[model.tradeTerm] || '';
+    els.libraryCount.textContent = String(readLibrary().length);
+    updateBankSummary();
+    renderPreview();
+  }
+
+  function refreshAmounts() {
+    if (!elementCache) return;
+    for (const node of elementCache.items.querySelectorAll('.quote-item')) {
+      const id = node.dataset.itemId;
+      const item = piState.items.find((entry) => entry.id === id);
+      const amountNode = node.querySelector('[data-item-amount]');
+      if (item && amountNode) {
+        amountNode.textContent = formatMoney(numberOr(item.qty, 0) * numberOr(item.unitPrice, 0), piState.currency);
+      }
+    }
+  }
+
+  /* ---------------- 设置里的报价方资料 ---------------- */
+
+  function readSellerProfile() {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(SELLER_PROFILE_KEY) || 'null');
+      if (stored && typeof stored === 'object') return stored;
+    } catch {
+      /* fall through to quote module */
+    }
+    return window.QuoteApp?.getSellerProfile?.() || {};
+  }
+
+  /* ---------------- 库与摘要 ---------------- */
+
+  function readLibrary() {
+    try {
+      const list = JSON.parse(window.localStorage.getItem(LIBRARY_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveToLibrary() {
+    const model = computePi();
+    const entry = {
+      id: `pi-${Date.now()}`,
+      piNo: ensurePiNo(),
+      buyer: piState.buyer,
+      date: piState.date,
+      currency: piState.currency,
+      total: model.total,
+      snapshot: JSON.parse(JSON.stringify(piState)),
+    };
+    const list = [entry, ...readLibrary()].slice(0, LIBRARY_LIMIT);
+    try {
+      window.localStorage.setItem(LIBRARY_KEY, JSON.stringify(list));
+    } catch {
+      notify('本地存储不可用，未能存入 PI 库');
+      return;
+    }
+    elementCache.libraryCount.textContent = String(list.length);
+    notify(`已存入 PI 库：${entry.piNo}`);
+  }
+
+  function buildSummaryText() {
+    const model = computePi();
+    const lines = [];
+    lines.push(`【PI 摘要 · 内部】${ensurePiNo()} · ${piState.date}`);
+    lines.push(`买方：${piState.buyer || '未填写'}`);
+    lines.push(`条款：${model.tradeTerm} · 装运港 ${piState.portLoading || '未填'} → 目的港 ${piState.portDestination || '未填'}`);
+    for (const item of model.items) {
+      lines.push(`· ${item.description || '未命名产品'} ${item.qty}${item.unit} × ${formatMoney(item.unitPrice, piState.currency)} = ${formatMoney(item.amount, piState.currency)}`);
+    }
+    lines.push(`合计：${formatMoney(model.total, piState.currency)}（${model.inWords}）`);
+    lines.push(`定金 ${model.depositPct}%：${formatMoney(model.deposit, piState.currency)}；余款 ${round2(100 - model.depositPct)}%：${formatMoney(model.balance, piState.currency)}`);
+    lines.push(`付款：${piState.payment}`);
+    lines.push(`交期：${piState.delivery}`);
+    return lines.join('\n');
+  }
+
+  function notify(message) {
+    if (window.YanjieShell?.showToast) window.YanjieShell.showToast(message);
+  }
+
+  /* ---------------- 导出 ---------------- */
+
+  function pdfStyles() {
+    return `
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 28px 34px; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; color: #1d2a26; font-size: 12px; }
+      .paper-head { display: flex; align-items: flex-start; gap: 18px; border-bottom: 2px solid #1f4d3d; padding-bottom: 12px; }
+      .paper-brand { display: flex; gap: 10px; align-items: center; flex: 1; }
+      .paper-logo { width: 34px; height: 34px; border-radius: 9px; background: #1f4d3d; color: #fff; display: flex; align-items: center; justify-content: center; }
+      .paper-logo svg { width: 22px; height: 22px; }
+      .paper-brand strong { display: block; font-size: 16px; }
+      .paper-brand small { color: #6b7a73; font-size: 10.5px; }
+      .paper-title h1 { margin: 0; font-size: 21px; letter-spacing: 1.4px; }
+      .paper-title span { font-size: 9.5px; color: #8b988f; letter-spacing: 2px; }
+      .paper-meta div { display: flex; justify-content: space-between; gap: 14px; font-size: 10.5px; }
+      .paper-meta span { color: #7d8b84; }
+      .paper-parties { display: flex; gap: 22px; margin: 14px 0 10px; }
+      .paper-parties > div { flex: 1; }
+      .paper-parties small { color: #8b988f; font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase; }
+      .paper-parties strong { display: block; font-size: 13px; margin: 2px 0 3px; }
+      .paper-parties p { margin: 0 0 2px; color: #4c5c55; font-size: 10.5px; }
+      .paper-terms-line { display: flex; gap: 16px; padding: 7px 0; border-top: 1px solid #e2e5de; border-bottom: 1px solid #e2e5de; font-size: 10.5px; }
+      .paper-terms-line b { color: #8b988f; margin-right: 5px; font-weight: 500; }
+      .paper-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+      .paper-table th { background: #f3f6f2; font-size: 9.5px; text-transform: uppercase; letter-spacing: .6px; color: #5c6b64; padding: 7px 8px; text-align: left; }
+      .paper-table td { padding: 8px; border-bottom: 1px solid #eef1ec; font-size: 11px; vertical-align: top; }
+      .paper-table .paper-index { width: 26px; color: #8b988f; }
+      .paper-table .paper-qty, .paper-table .paper-price, .paper-table .paper-amount { text-align: right; white-space: nowrap; }
+      .paper-product strong { display: block; }
+      .paper-product span { color: #8b988f; font-size: 9.5px; }
+      .paper-total-box { margin: 12px 0 0 auto; width: 46%; }
+      .paper-total-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 11px; }
+      .paper-total-row.is-grand { border-top: 1.5px solid #1f4d3d; font-size: 13px; font-weight: 700; }
+      .paper-words { margin-top: 6px; font-size: 9.8px; color: #4c5c55; line-height: 1.5; }
+      .paper-words b { display: block; color: #8b988f; font-weight: 500; letter-spacing: .5px; }
+      .paper-note-grid { display: flex; gap: 18px; margin-top: 14px; }
+      .paper-note-grid > div { flex: 1; }
+      .paper-note-grid p { margin: 0 0 4px; font-size: 10.3px; line-height: 1.5; color: #3d4d46; }
+      .paper-note-grid b { color: #8b988f; font-weight: 500; margin-right: 4px; }
+      .paper-bank { margin-top: 14px; border: 1px solid #e2e5de; border-radius: 8px; padding: 10px 12px; }
+      .paper-bank h3 { margin: 0 0 6px; font-size: 10px; letter-spacing: 1px; color: #8b988f; text-transform: uppercase; }
+      .paper-bank div { display: flex; gap: 10px; font-size: 10.5px; margin-bottom: 3px; }
+      .paper-bank b { width: 88px; color: #7d8b84; font-weight: 500; }
+      .paper-foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; }
+      .paper-sign { min-width: 220px; }
+      .paper-sign span { font-size: 10px; color: #5c6b64; }
+      .paper-sign i { display: block; height: 34px; border-bottom: 1px solid #b9c3bc; margin: 4px 0 3px; }
+      .paper-sign small { font-size: 9.5px; color: #8b988f; }
+      .paper-foot-note { max-width: 46%; }
+      .paper-foot-note small { font-size: 9px; color: #97a39c; line-height: 1.5; }
+    `;
+  }
+
+  function buildPdfHtml(language) {
+    const L = LABELS[language] || LABELS.en;
+    return `<!DOCTYPE html>
+<html lang="${language === 'en' ? 'en' : 'zh-CN'}">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(piState.piNo || 'PI')} · ${escapeHtml(L.title)}</title>
+<style>${pdfStyles()}</style>
+</head>
+<body>
+${buildPaperHtml(language)}
+</body>
+</html>`;
+  }
+
+  function exportBaseName(language) {
+    const buyer = (tr(piState.buyer, language) || (language === 'en' ? 'Buyer' : '买方'))
+      .replace(/[\\/:*?"<>|]/g, ' ')
+      .trim();
+    const suffix = language === 'en' ? 'EN' : 'CN';
+    return `${piState.piNo || 'PI'}-${buyer}-${suffix}.pdf`;
+  }
+
+  function validateForExport() {
+    const problems = [];
+    if (!String(piState.buyer || '').trim()) problems.push('买方公司名称');
+    if (!String(piState.portDestination || '').trim()) problems.push('目的港');
+    const validItems = piState.items.filter(
+      (item) => String(item.description || '').trim() && numberOr(item.qty, 0) > 0 && numberOr(item.unitPrice, 0) > 0
+    );
+    if (!validItems.length) problems.push('至少一行产品（品名、数量、单价）');
+    if (!String(piState.payment || '').trim()) problems.push('付款方式');
+    return problems;
+  }
+
+  async function exportPdf() {
+    const problems = validateForExport();
+    if (problems.length) {
+      notify(`导出前请补全：${problems.join('、')}`);
+      return { canceled: true, problems };
+    }
+    const scope = elementCache.exportScope.value;
+    const languages = scope === 'both' ? ['zh', 'en'] : [scope];
+    const documents = languages.map((language) => ({
+      html: buildPdfHtml(language),
+      fileName: exportBaseName(language),
+    }));
+    try {
+      const result = await window.desktop.exportQuotePdf({ documents });
+      if (result?.canceled) return result;
+      notify(`已导出 PI PDF（${result.files?.length || 0} 个文件）`);
+      return result;
+    } catch (error) {
+      notify(error.message || '导出失败');
+      return { ok: false, error: String(error && error.message) };
+    }
+  }
+
+  async function copySummary() {
+    const text = buildSummaryText();
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('PI 摘要已复制');
+      return text;
+    } catch {
+      window.desktop.copyText?.(text);
+      notify('PI 摘要已复制');
+      return text;
+    }
+  }
+
+  /* ---------------- 事件 ---------------- */
+
+  function bindEvents() {
+    const els = elementCache;
+    const textBindings = [
+      [els.buyer, 'buyer'],
+      [els.buyerAddress, 'buyerAddress'],
+      [els.buyerContact, 'buyerContact'],
+      [els.buyerPhone, 'buyerPhone'],
+      [els.buyerEmail, 'buyerEmail'],
+      [els.piNo, 'piNo'],
+      [els.date, 'date'],
+      [els.portLoading, 'portLoading'],
+      [els.portDestination, 'portDestination'],
+      [els.marks, 'marks'],
+      [els.payment, 'payment'],
+      [els.delivery, 'delivery'],
+      [els.bankCharge, 'bankCharge'],
+      [els.documents, 'documents'],
+      [els.warranty, 'warranty'],
+      [els.remarks, 'remarks'],
+    ];
+    for (const [node, key] of textBindings) {
+      if (!node) continue;
+      node.addEventListener('input', () => {
+        piState[key] = node.value;
+        renderComputed();
+        scheduleSave();
+      });
+    }
+
+    const numberBindings = [
+      [els.validity, 'validityDays', 15, 1, 180],
+      [els.packages, 'packages', 0, 0, 99999],
+      [els.grossWeight, 'grossWeight', 0, 0, 999999],
+      [els.volume, 'volume', 0, 0, 9999],
+      [els.depositPct, 'depositPct', 30, 0, 100],
+    ];
+    for (const [node, key, min, max] of numberBindings) {
+      if (!node) continue;
+      node.addEventListener('input', () => {
+        const value = Math.min(max, Math.max(min, numberOr(node.value, min)));
+        piState[key] = value;
+        renderComputed();
+        scheduleSave();
+      });
+    }
+
+    for (const [node, key] of [[els.currency, 'currency'], [els.tradeTerm, 'tradeTerm'], [els.shipmentMode, 'shipmentMode']]) {
+      if (!node) continue;
+      node.addEventListener('change', () => {
+        piState[key] = node.value;
+        if (key === 'currency') renderItems();
+        if (key === 'tradeTerm' && !piState.documents) piState.documents = defaultDocuments(node.value);
+        renderComputed();
+        scheduleSave();
+      });
+    }
+
+    for (const [node, key] of [[els.partial, 'partialAllowed'], [els.transship, 'transshipment']]) {
+      if (!node) continue;
+      node.addEventListener('change', () => {
+        piState[key] = node.checked;
+        renderComputed();
+        scheduleSave();
+      });
+    }
+
+    els.addItem?.addEventListener('click', () => {
+      piState.items.push(newItem());
+      renderItems();
+      renderComputed();
+      scheduleSave();
+    });
+
+    els.items?.addEventListener('input', (event) => {
+      const field = event.target.closest('[data-item-field]');
+      if (!field) return;
+      const row = field.closest('.quote-item');
+      const item = piState.items.find((entry) => entry.id === row?.dataset.itemId);
+      if (!item) return;
+      const name = field.dataset.itemField;
+      item[name] = name === 'qty' || name === 'unitPrice' ? numberOr(field.value, 0) : field.value;
+      refreshAmounts();
+      renderComputed();
+      scheduleSave();
+    });
+
+    els.items?.addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-item-remove]');
+      if (!remove) return;
+      const row = remove.closest('.quote-item');
+      if (!row) return;
+      if (piState.items.length <= 1) {
+        notify('至少保留一行产品');
+        return;
+      }
+      piState.items = piState.items.filter((entry) => entry.id !== row.dataset.itemId);
+      renderItems();
+      renderComputed();
+      scheduleSave();
+    });
+
+    for (const button of els.langButtons) {
+      button.addEventListener('click', () => {
+        previewLanguage = button.dataset.piLang === 'en' ? 'en' : 'zh';
+        renderPreview();
+      });
+    }
+
+    els.exportScope?.addEventListener('change', () => {
+      const scope = els.exportScope.value;
+      const note = document.getElementById('piExportNote');
+      if (note) {
+        note.textContent =
+          scope === 'both' ? '一次生成中文版 + English 版' : scope === 'en' ? '只导出 English 版' : '只导出中文版';
+      }
+    });
+
+    els.exportPdf?.addEventListener('click', exportPdf);
+    els.copySummary?.addEventListener('click', copySummary);
+    els.saveLibrary?.addEventListener('click', saveToLibrary);
+    els.clearDraft?.addEventListener('click', () => {
+      const keepNo = piState.piNo;
+      piState = defaultState();
+      piState.piNo = createPiNo();
+      previewLanguage = 'en';
+      fillForm();
+      renderItems();
+      renderComputed();
+      saveNow();
+      notify(`已清空，新单号 ${piState.piNo}${keepNo ? '' : ''}`);
+    });
+  }
+
+  /* ---------------- 外观与激活 ---------------- */
+
+  function setTab(tab) {
+    const next = tab === 'pi' ? 'pi' : 'quote';
+    if (!elementCache) return next;
+    for (const button of elementCache.tabs) {
+      const on = button.dataset.quoteTab === next;
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    for (const pane of elementCache.panes) {
+      pane.hidden = pane.dataset.quotePane !== next;
+    }
+    if (next === 'pi') renderComputed();
+    return next;
+  }
+
+  function init() {
+    piState = loadState();
+    elementCache = getElements();
+    ensurePiNo();
+    fillForm();
+    renderItems();
+    renderComputed();
+    bindEvents();
+    setTab('quote');
+    saveNow();
+  }
+
+  function onActivate() {
+    if (!elementCache) init();
+    updateBankSummary();
+    renderComputed();
+  }
+
+  /* ---------------- 对外接口 ---------------- */
+
+  window.PIApp = {
+    init,
+    onActivate,
+    setTab,
+    getTab: () => (elementCache?.panes.find((pane) => !pane.hidden)?.dataset.quotePane || 'quote'),
+    getData: () => JSON.parse(JSON.stringify(piState)),
+    getComputed: () => computePi(),
+    setData: (patch = {}) => {
+      piState = { ...piState, ...patch };
+      if (Array.isArray(patch.items)) piState.items = patch.items.map((item) => newItem(item));
+      fillForm();
+      renderItems();
+      renderComputed();
+      saveNow();
+      return piState;
+    },
+    applySellerProfile: () => {
+      updateBankSummary();
+      renderComputed();
+    },
+    exportPdf,
+    buildPdfHtml,
+    buildSummaryText,
+    getPreviewLanguage: () => previewLanguage,
+    setPreviewLanguage: (language) => {
+      previewLanguage = language === 'en' ? 'en' : 'zh';
+      renderPreview();
+      return previewLanguage;
+    },
+    getPreviewText: () => elementCache?.paper?.innerText || '',
+    amountInWords,
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})();

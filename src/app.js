@@ -144,6 +144,11 @@ const elements = {
   settingsSellerEmail: document.getElementById('settingsSellerEmail'),
   settingsSellerAddress: document.getElementById('settingsSellerAddress'),
   settingsSellerAddressEn: document.getElementById('settingsSellerAddressEn'),
+  settingsBankBeneficiary: document.getElementById('settingsBankBeneficiary'),
+  settingsBankName: document.getElementById('settingsBankName'),
+  settingsBankAccount: document.getElementById('settingsBankAccount'),
+  settingsBankSwift: document.getElementById('settingsBankSwift'),
+  settingsBankAddress: document.getElementById('settingsBankAddress'),
   settingsSellerStatus: document.getElementById('settingsSellerStatus'),
   settingsSaveSeller: document.getElementById('settingsSaveSeller'),
   mcpList: document.getElementById('mcpList'),
@@ -391,6 +396,7 @@ function updateTabUi() {
     updateNavigationButtons();
     updateStatusBar();
     window.QuoteApp?.onActivate();
+    window.PIApp?.onActivate();
     return;
   }
 
@@ -1089,6 +1095,12 @@ function fillSellerForm() {
   elements.settingsSellerEmail.value = seller.email || '';
   elements.settingsSellerAddress.value = seller.address || '';
   elements.settingsSellerAddressEn.value = seller.addressEn || '';
+  const bank = seller.bank || {};
+  elements.settingsBankBeneficiary.value = bank.beneficiary || '';
+  elements.settingsBankName.value = bank.bankName || '';
+  elements.settingsBankAccount.value = bank.accountNo || '';
+  elements.settingsBankSwift.value = bank.swift || '';
+  elements.settingsBankAddress.value = bank.bankAddress || '';
   setSettingsStatus(elements.settingsSellerStatus, '');
 }
 
@@ -1101,9 +1113,17 @@ function saveSellerSettings() {
     email: elements.settingsSellerEmail.value.trim(),
     address: elements.settingsSellerAddress.value.trim(),
     addressEn: elements.settingsSellerAddressEn.value.trim(),
+    bank: {
+      beneficiary: elements.settingsBankBeneficiary.value.trim(),
+      bankName: elements.settingsBankName.value.trim(),
+      accountNo: elements.settingsBankAccount.value.trim(),
+      swift: elements.settingsBankSwift.value.trim(),
+      bankAddress: elements.settingsBankAddress.value.trim(),
+    },
   };
   writeJson(SELLER_PROFILE_KEY, profile);
   const applied = window.QuoteApp?.applySellerProfile?.(profile);
+  window.PIApp?.onActivate?.();
   setSettingsStatus(
     elements.settingsSellerStatus,
     applied === false ? '已保存，报价页未就绪，重新打开报价页后生效。' : '已保存并应用到报价单。',
@@ -1347,6 +1367,13 @@ function bindUi() {
     button.addEventListener('click', () => setSocialTab(button.dataset.socialTab));
   }
 
+  // 报价工作台的两个页签：报价单 / PI 形式发票
+  for (const button of document.querySelectorAll('[data-quote-tab]')) {
+    button.addEventListener('click', () => {
+      window.PIApp?.setTab(button.dataset.quoteTab);
+    });
+  }
+
   elements.settingsButton?.addEventListener('click', openSettings);
   elements.settingsClose?.addEventListener('click', closeSettings);
   elements.settingsModal?.addEventListener('click', (event) => {
@@ -1463,7 +1490,7 @@ async function bootstrap() {
     attachWebviewEvents(key, webview);
   }
 
-  const version = info?.version || '1.8.1';
+  const version = info?.version || '1.9.0';
   elements.appVersion.textContent = `v${version}`;
   elements.modalVersion.textContent = `言界 ${version}`;
   if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;

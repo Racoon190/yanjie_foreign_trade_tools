@@ -1,12 +1,62 @@
 {
   "name": "yanjie-desktop",
-  "version": "1.8.1",
-  "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间与中英双语报价单的一体化桌面工作台",
+  "version": "1.9.0",
+  "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间、报价单、社媒与 WhatsApp 的一体化桌面工作台",
   "main": "electron/main.js",
   "author": "YanJie",
   "license": "MIT",
   "private": true,
   "dependencies": {
     "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test",
+    "build:win": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "com.yanjie.desk",
+    "productName": "YanJie Desk",
+    "copyright": "Copyright © 2026 YanJie",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "YanJie-Desk-${version}-portable.exe",
+      "requestExecutionLevel": "user"
+    },
+    "extraResources": [
+      {
+        "from": "extensions",
+        "to": "extensions",
+        "filter": [
+          "**/*",
+          "!README.md"
+        ]
+      }
+    ]
   }
 }
