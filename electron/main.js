@@ -16,6 +16,7 @@ const {
 } = require('electron');
 const path = require('node:path');
 const { loadExtensions, extensionRoots } = require('./extensions');
+const accioBridge = require('./accio-bridge');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1642,6 +1643,16 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('accio:status', () => accioBridge.status());
+
+  ipcMain.handle('accio:configure', async (_event, patch) => {
+    const result = await accioBridge.configure(patch || {});
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('accio:changed', result);
+    }
+    return result;
+  });
+
   ipcMain.handle('app:extensions', () => ({
     loaded: extensionState.loaded,
     failed: extensionState.failed,
@@ -2325,6 +2336,149 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 回归：设置里的「+ 添加服务」必须真的加出一行（原 bug：被存储里的旧数据覆盖）
+  await runCheck(
+    'mcp-add-row',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.openSettings();
+      await new Promise(function (r) { setTimeout(r, 300); });
+      const before = document.querySelectorAll('#mcpList .mcp-row').length;
+      document.getElementById('mcpAdd').click();
+      await new Promise(function (r) { setTimeout(r, 200); });
+      const afterAdd = document.querySelectorAll('#mcpList .mcp-row').length;
+      const nameInput = document.querySelector('#mcpList .mcp-row [data-mcp-field="name"]');
+      const focused = document.activeElement === nameInput;
+      document.querySelector('#mcpList .mcp-row [data-mcp-remove]').click();
+      await new Promise(function (r) { setTimeout(r, 200); });
+      const afterRemove = document.querySelectorAll('#mcpList .mcp-row').length;
+      api.closeSettings();
+      return {
+        ok: afterAdd === before + 1 && Boolean(nameInput) && afterRemove === before,
+        before: before,
+        afterAdd: afterAdd,
+        afterRemove: afterRemove,
+        focused: focused,
+      };
+    })()`
+  );
+
+  // 回归：进网页版后必须还能切回 API 对话（原 bug：模式开关随 API 面板一起被隐藏）
+  await runCheck(
+    'chat-mode-roundtrip',
+    `(async function () {
+      const api = window.__YJ_TEST__;
+      api.closeSettings();
+      api.activate('chat');
+      await new Promise(function (r) { setTimeout(r, 400); });
+      const tabs = Array.from(document.querySelectorAll('.chat-mode-btn'));
+      const tabVisible = function () {
+        const head = document.querySelector('.chat-head');
+        return head ? head.getBoundingClientRect().height > 20 : false;
+      };
+      const webBtn = tabs.find(function (b) { return b.dataset.chatMode === 'web'; });
+      webBtn.click();
+      await new Promise(function (r) { setTimeout(r, 600); });
+      const inWeb = {
+        mode: api.stats().chatMode,
+        headerVisible: tabVisible(),
+        apiHidden: document.getElementById('chatApi').hidden,
+        webHidden: document.getElementById('chatWeb').hidden,
+      };
+      const apiBtn = tabs.find(function (b) { return b.dataset.chatMode === 'api'; });
+      const apiBtnBox = apiBtn.getBoundingClientRect();
+      apiBtn.click();
+      await new Promise(function (r) { setTimeout(r, 600); });
+      const backToApi = {
+        mode: api.stats().chatMode,
+        apiHidden: document.getElementById('chatApi').hidden,
+        webHidden: document.getElementById('chatWeb').hidden,
+        headerVisible: tabVisible(),
+      };
+      const ok =
+        inWeb.headerVisible === true &&
+        inWeb.webHidden === false &&
+        apiBtnBox.width > 0 &&
+        backToApi.mode === 'api' &&
+        backToApi.apiHidden === false &&
+        backToApi.webHidden === true;
+      return { ok: ok, tabs: tabs.length, inWeb: inWeb, backToApi: backToApi, apiBtnWidth: Math.round(apiBtnBox.width) };
+    })()`
+  );
+
+  // 猫头鹰插件必须随包加载，并且能在 WhatsApp 页签里注入
+  await runCheck(
+    'owl-extension',
+    `(async function () {
+      const info = await window.desktop.getExtensions();
+      const loaded = info.loaded || [];
+      const owl = loaded.find(function (item) { return /猫头鹰/.test(item.name); });
+      const failed = (info.failed || []).filter(function (item) { return /owl-translate/.test(item.directory || ''); });
+      return {
+        ok: Boolean(owl) && failed.length === 0,
+        names: loaded.map(function (item) { return item.name; }),
+        owl: owl || null,
+        failed: failed,
+      };
+    })()`
+  );
+
+  // 猫头鹰内容脚本要真的注入到 WhatsApp 页面里（不只看扩展有没有加载）
+  try {
+    await win.webContents.executeJavaScript(`window.__YJ_TEST__.activate('whatsapp')`);
+    await delay(6000);
+    const target = webContents
+      .getAllWebContents()
+      .find((wc) => /web\.whatsapp\.com/.test(wc.getURL()));
+    if (!target) {
+      assertions.push({ name: 'owl-content-script', ok: false, error: 'whatsapp webview not found' });
+    } else {
+      // 内容脚本跑在隔离世界，变量读不到；只看它写进 DOM 的标记与元素
+      const value = await target.executeJavaScript(
+        `(function () {
+          return {
+            ok: document.documentElement.dataset.owl === 'ready',
+            bar: !!document.querySelector('.owl-bar'),
+            tag: document.documentElement.dataset.owl || '',
+            url: location.href,
+          };
+        })()`
+      );
+      assertions.push({ name: 'owl-content-script', ok: Boolean(value && value.ok), value });
+      console.log('[smoke] check owl-content-script: ' + JSON.stringify(value));
+    }
+  } catch (error) {
+    assertions.push({ name: 'owl-content-script', ok: false, error: String(error && error.message) });
+  }
+
+  // Accio 通道桥接必须起来；HTTP 从主进程直接打，避免渲染进程 CSP 干扰
+  try {
+    const st = accioBridge.status();
+    let body = null;
+    let blockedStatus = 0;
+    let blockedReason = '';
+    if (st.running) {
+      const res = await net.fetch('http://127.0.0.1:' + st.port + '/health');
+      body = await res.json();
+      const blocked = await net.fetch('http://127.0.0.1:' + st.port + '/v1/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texts: ['hello'], target: 'zh-CN' }),
+      });
+      blockedStatus = blocked.status;
+      blockedReason = ((await blocked.json()) || {}).reason || '';
+    }
+    assertions.push({
+      name: 'accio-bridge',
+      ok: Boolean(st.running && body && body.ok),
+      value: { running: st.running, port: st.port, gateway: body && body.gateway, translateStatus: blockedStatus, translateReason: blockedReason },
+    });
+    console.log('[smoke] check accio-bridge:', JSON.stringify(assertions[assertions.length - 1]));
+  } catch (error) {
+    assertions.push({ name: 'accio-bridge', ok: false, error: String(error && error.message) });
+  }
+
+
   fs.writeFileSync(
     path.join(SMOKE_DIR, 'smoke-result.json'),
     JSON.stringify({ screenshots: results, assertions }, null, 2),
@@ -2357,6 +2511,14 @@ app.whenReady().then(async () => {
   registerIpc();
   registerDeepseekIpc();
   createWindow();
+
+  // 本地通道：只绑 127.0.0.1，给页签里的扩展用；失败不影响主流程
+  try {
+    const bridge = await accioBridge.start({});
+    console.log('[accio-bridge] ' + JSON.stringify(bridge));
+  } catch (error) {
+    console.error('[accio-bridge] start failed:', error && error.message);
+  }
 
   // 扩展必须挂在 webview 用的那个会话上（persist:yanjie），装完再让页面去加载。
   try {

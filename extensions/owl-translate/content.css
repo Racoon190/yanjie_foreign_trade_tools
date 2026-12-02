@@ -1,0 +1,301 @@
+/* 猫头鹰实时翻译 · 注入样式（不覆盖 WhatsApp 布局，只做附加层） */
+
+#main div.message-in,
+#main div.message-out {
+  position: relative;
+}
+
+/* 每条消息的 🦉 按钮 */
+.owl-tr {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(17, 27, 33, 0.1);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 3px rgba(11, 20, 26, 0.12);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  z-index: 3;
+}
+
+#main div.message-in:hover .owl-tr,
+#main div.message-out:hover .owl-tr,
+.owl-tr:focus-visible {
+  opacity: 1;
+}
+
+.owl-tr:hover {
+  transform: scale(1.08);
+}
+
+/* 译文块 */
+.owl-block {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 2px solid #f6a21b;
+  border-radius: 4px;
+  background: rgba(246, 162, 27, 0.08);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #22303c;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.owl-block.is-error {
+  border-left-color: #d92d20;
+  background: rgba(217, 45, 32, 0.08);
+  color: #912018;
+}
+
+.owl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.owl-tag {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a6a1f;
+  opacity: 0.8;
+}
+
+.owl-mini {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 10.5px;
+  color: #667781;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.owl-mini:hover {
+  color: #111b21;
+}
+
+/* 折叠原文 */
+#main div.owl-fold > .copyable-text {
+  display: none !important;
+}
+
+#main div.owl-busy {
+  opacity: 0.85;
+}
+
+/* 输入框上方的状态条 */
+.owl-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 78px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(17, 27, 33, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 4px 14px rgba(11, 20, 26, 0.1);
+  font-size: 12px;
+  color: #3b4a54;
+  backdrop-filter: blur(6px);
+}
+
+.owl-brand {
+  font-weight: 600;
+  color: #111b21;
+  white-space: nowrap;
+}
+
+.owl-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.owl-field select,
+.owl-engine,
+.owl-bridge {
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 6px;
+  background: #fff;
+  color: #111b21;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+.owl-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.owl-switch input {
+  display: none;
+}
+
+.owl-switch i {
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  background: #cfd6dd;
+  position: relative;
+  transition: background 0.16s ease;
+}
+
+.owl-switch i::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.16s ease;
+}
+
+.owl-switch input:checked + i {
+  background: #f6a21b;
+}
+
+.owl-switch input:checked + i::after {
+  transform: translateX(14px);
+}
+
+.owl-act {
+  border: 1px solid rgba(17, 27, 33, 0.14);
+  border-radius: 6px;
+  background: #f7f8fa;
+  color: #3b4a54;
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.owl-act:hover:not(:disabled) {
+  background: #eef1f4;
+}
+
+.owl-act:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.owl-gear {
+  padding: 3px 6px;
+}
+
+.owl-bar-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: #8696a0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.owl-bar-note.is-warn {
+  color: #b54708;
+}
+
+/* 设置面板 */
+.owl-menu {
+  position: fixed;
+  right: 28px;
+  bottom: 120px;
+  z-index: 2147483000;
+  width: 328px;
+  padding: 12px 14px 10px;
+  border: 1px solid rgba(17, 27, 33, 0.1);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 34px rgba(11, 20, 26, 0.18);
+  font-size: 12.5px;
+  color: #111b21;
+}
+
+.owl-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.owl-ver {
+  font-weight: 400;
+  font-size: 11px;
+  color: #8696a0;
+}
+
+.owl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.owl-row input[type='text'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.owl-row-actions {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.owl-row-check {
+  justify-content: flex-start;
+}
+
+.owl-menu-foot {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(17, 27, 33, 0.08);
+  font-size: 11px;
+  color: #8696a0;
+  line-height: 1.5;
+}
+
+/* 划词翻译气泡 */
+.owl-pop {
+  position: fixed;
+  z-index: 2147483000;
+  max-width: 320px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #111b21;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-shadow: 0 8px 22px rgba(11, 20, 26, 0.28);
+}
+
+/* 总开关关闭时隐藏所有注入元素 */
+html.owl-off .owl-bar,
+html.owl-off .owl-tr,
+html.owl-off .owl-block {
+  display: none !important;
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>猫头鹰实时翻译</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <div class="brand">
+        <img src="icons/owl48.png" alt="" />
+        <div>
+          <h1>猫头鹰实时翻译</h1>
+          <p>WhatsApp 网页版 · 双向即时翻译</p>
+        </div>
+      </div>
+      <label class="switch" title="总开关">
+        <input type="checkbox" id="enabled" />
+        <i></i>
+      </label>
+    </header>
+
+    <section class="card">
+      <div class="row">
+        <span class="label">译成</span>
+        <select id="target"></select>
+      </div>
+      <div class="row">
+        <span class="label">来消息自动翻译</span>
+        <label class="switch small"><input type="checkbox" id="auto" /><i></i></label>
+      </div>
+      <div class="row">
+        <span class="label">保留原文可折叠</span>
+        <label class="switch small"><input type="checkbox" id="orig" /><i></i></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <span class="label">翻译引擎</span>
+        <select id="engine">
+          <option value="google">Google 翻译（免费）</option>
+          <option value="accio">本地桥接（言界 / Accio 通道）</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="label">桥接地址</span>
+        <input id="bridge" type="text" spellcheck="false" placeholder="http://127.0.0.1:47821" />
+      </div>
+      <button class="ghost" id="ping" type="button">测试桥接连接</button>
+      <p class="note" id="bridgeNote">桥接由言界（YanJie Desk）提供，未启动时自动回退 Google 翻译。</p>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <span class="label">缓存</span>
+        <span class="value" id="cache">…</span>
+      </div>
+      <button class="ghost" id="clear" type="button">清空翻译缓存</button>
+    </section>
+
+    <footer class="foot">
+      <span>术语保护：HOWO · SHACMAN · CIF · FOB · 6x4</span>
+      <span class="ver">v1.0.0</span>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -761,8 +761,10 @@
   function setMode(mode, options = {}) {
     state.mode = mode === 'web' ? 'web' : 'api';
     storeMode(state.mode);
-    els.panel.hidden = state.mode !== 'api';
+    // 只切换 API 面板与网页版；header（含模式开关）始终可见，避免进了网页版无法退回
+    if (els.api) els.api.hidden = state.mode !== 'api';
     els.web.hidden = state.mode !== 'web';
+    els.panel.classList.toggle('is-web', state.mode === 'web');
     for (const button of els.modeButtons) {
       const active = button.dataset.chatMode === state.mode;
       button.classList.toggle('is-active', active);
@@ -877,6 +879,7 @@
   function cacheElements() {
     return {
       panel: document.getElementById('chatPanel'),
+      api: document.getElementById('chatApi'),
       web: document.getElementById('chatWeb'),
       thread: document.getElementById('chatThread'),
       messages: document.getElementById('chatMessages'),

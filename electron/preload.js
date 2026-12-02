@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('desktop', {
   getExtensions: () => ipcRenderer.invoke('app:extensions'),
   openExtensionUi: (id) => ipcRenderer.invoke('extensions:open-ui', id),
   openExtensionsDir: () => ipcRenderer.invoke('app:open-extensions-dir'),
+  accioStatus: () => ipcRenderer.invoke('accio:status'),
+  accioConfigure: (patch) => ipcRenderer.invoke('accio:configure', patch),
   onExtensionsChanged: (callback) => subscribe('extensions:changed', callback),
   copyText: (text) => ipcRenderer.invoke('app:copy-text', text),
   exportQuotePdf: (payload) => ipcRenderer.invoke('quote:export-pdf', payload),

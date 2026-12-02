@@ -81,6 +81,7 @@ const EXTRA_GUEST_KEYS = ['linkedin'];
 const NAV_ORDER_KEY = 'yanjie:nav:order:v1';
 const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
 const MCP_SERVERS_KEY = 'yanjie:mcp:servers:v1';
+const ACCIO_KEY = 'yanjie:accio:channel:v1';
 const ZOOM_MIN = -3;
 const ZOOM_MAX = 4;
 
@@ -156,6 +157,12 @@ const elements = {
   mcpAdd: document.getElementById('mcpAdd'),
   mcpExport: document.getElementById('mcpExport'),
   mcpSave: document.getElementById('mcpSave'),
+  settingsAccioGateway: document.getElementById('settingsAccioGateway'),
+  settingsAccioToken: document.getElementById('settingsAccioToken'),
+  settingsAccioStatus: document.getElementById('settingsAccioStatus'),
+  settingsAccioTest: document.getElementById('settingsAccioTest'),
+  settingsAccioCopy: document.getElementById('settingsAccioCopy'),
+  settingsAccioSave: document.getElementById('settingsAccioSave'),
   extensionList: document.getElementById('extensionList'),
   extensionStatus: document.getElementById('extensionStatus'),
   extensionRefresh: document.getElementById('extensionRefresh'),
@@ -1004,6 +1011,7 @@ async function openSettings() {
   fillSellerForm();
   renderMcpList();
   renderExtensions();
+  renderAccioChannel();
   setSettingsStatus(elements.settingsApiStatus, '正在读取本机配置…');
   try {
     const config = (await window.deepseekApi?.getConfig?.()) || {};
@@ -1167,6 +1175,86 @@ async function renderExtensions() {
   }
 }
 
+/* ---------------- Accio 通道 ---------------- */
+
+function loadAccioChannel() {
+  const stored = readJson(ACCIO_KEY, null);
+  return {
+    gateway: (stored && stored.gateway) || 'http://127.0.0.1:4097',
+    token: (stored && stored.token) || '',
+  };
+}
+
+function saveAccioChannel(patch) {
+  const next = { ...loadAccioChannel(), ...patch };
+  writeJson(ACCIO_KEY, next);
+  return next;
+}
+
+async function renderAccioChannel() {
+  if (!elements.settingsAccioGateway) return;
+  const cfg = loadAccioChannel();
+  elements.settingsAccioGateway.value = cfg.gateway;
+  elements.settingsAccioToken.value = '';
+  elements.settingsAccioToken.placeholder = cfg.token ? '已保存口令 · 留空则保持不变' : '粘贴 Accio 网关口令';
+  setSettingsStatus(elements.settingsAccioStatus, '正在读取通道状态…');
+  try {
+    const info = await window.desktop?.accioStatus?.();
+    if (!info) {
+      setSettingsStatus(elements.settingsAccioStatus, '当前版本没有通道能力', 'error');
+      return;
+    }
+    const gw = info.lastProbe || {};
+    const port = info.port || '未启动';
+    const desc = info.running
+      ? `桥接已启动 127.0.0.1:${port}${gw.reachable ? ` · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}` : ' · Accio 网关未连通'}`
+      : '桥接未启动';
+    setSettingsStatus(elements.settingsAccioStatus, desc, gw.reachable ? 'ok' : '');
+  } catch (error) {
+    setSettingsStatus(elements.settingsAccioStatus, error.message || '读取通道失败', 'error');
+  }
+}
+
+async function saveAccioChannelSettings() {
+  const gateway = elements.settingsAccioGateway.value.trim() || 'http://127.0.0.1:4097';
+  const typed = elements.settingsAccioToken.value.trim();
+  const cfg = saveAccioChannel({ gateway, ...(typed ? { token: typed } : {}) });
+  setSettingsStatus(elements.settingsAccioStatus, '正在检测…');
+  try {
+    const result = await window.desktop.accioConfigure({ gatewayUrl: cfg.gateway, token: cfg.token });
+    const gw = (result && result.gateway) || {};
+    elements.settingsAccioToken.value = '';
+    elements.settingsAccioToken.placeholder = '已保存口令 · 留空则保持不变';
+    setSettingsStatus(
+      elements.settingsAccioStatus,
+      gw.reachable
+        ? `通道可用 · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0} 个 · 桥接 127.0.0.1:${result.port}`
+        : `已保存，但网关未连通：${gw.error || '请确认 Accio Work 正在运行，且口令正确'}`,
+      gw.reachable ? 'ok' : 'error'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsAccioStatus, error.message || '检测失败', 'error');
+  }
+}
+
+async function testAccioChannel() {
+  const cfg = loadAccioChannel();
+  setSettingsStatus(elements.settingsAccioStatus, '正在检测…');
+  try {
+    const result = await window.desktop.accioConfigure({ gatewayUrl: cfg.gateway, token: cfg.token });
+    const gw = (result && result.gateway) || {};
+    setSettingsStatus(
+      elements.settingsAccioStatus,
+      gw.reachable
+        ? `连通正常 · 工具 ${gw.tools || 0} 个 · 桥接 127.0.0.1:${result.port}`
+        : `未连通：${gw.error || 'Accio Work 未运行或口令不对'}`,
+      gw.reachable ? 'ok' : 'error'
+    );
+  } catch (error) {
+    setSettingsStatus(elements.settingsAccioStatus, error.message || '检测失败', 'error');
+  }
+}
+
 function loadMcpServers() {
   const stored = readJson(MCP_SERVERS_KEY, null);
   state.mcpServers = Array.isArray(stored) ? stored : [];
@@ -1200,15 +1288,17 @@ function escapeAttribute(value) {
     .replace(/>/g, '&gt;');
 }
 
-function renderMcpList() {
-  const servers = loadMcpServers();
+function renderMcpList(servers) {
+  // 传了就用传进来的那份（新加/编辑中的行），否则才从本地存储读；
+  // 否则刚 push 进去的空行会被旧数据覆盖，表现为「点了添加没反应」。
+  const list = Array.isArray(servers) ? servers : loadMcpServers();
   if (!elements.mcpList) return;
-  elements.mcpList.innerHTML = servers.length
-    ? servers.map((server, index) => mcpRowMarkup(server, index)).join('')
+  elements.mcpList.innerHTML = list.length
+    ? list.map((server, index) => mcpRowMarkup(server, index)).join('')
     : '<div class="mcp-empty">还没有登记 MCP 服务。点「+ 添加服务」开始。</div>';
   setSettingsStatus(
     elements.mcpStatus,
-    servers.length ? `本机已登记 ${servers.length} 个 MCP 服务。` : ''
+    list.length ? `本机已登记 ${list.length} 个 MCP 服务。` : ''
   );
 }
 
@@ -1227,7 +1317,7 @@ function readMcpRows() {
 function addMcpServer() {
   state.mcpServers = readMcpRows();
   state.mcpServers.push({ name: '', type: 'stdio', target: '' });
-  renderMcpList();
+  renderMcpList(state.mcpServers);
   const rows = elements.mcpList.querySelectorAll('.mcp-row');
   rows[rows.length - 1]?.querySelector('[data-mcp-field="name"]')?.focus();
 }
@@ -1241,7 +1331,7 @@ function saveMcpServers() {
   }
   state.mcpServers = servers;
   const ok = writeJson(MCP_SERVERS_KEY, servers);
-  renderMcpList();
+  renderMcpList(servers);
   setSettingsStatus(
     elements.mcpStatus,
     ok ? `已保存 ${servers.length} 个 MCP 服务。` : '本地存储不可用，未能保存。',
@@ -1385,6 +1475,14 @@ function bindUi() {
   elements.mcpAdd?.addEventListener('click', addMcpServer);
   elements.mcpSave?.addEventListener('click', saveMcpServers);
   elements.mcpExport?.addEventListener('click', copyMcpJson);
+  elements.settingsAccioSave?.addEventListener('click', saveAccioChannelSettings);
+  elements.settingsAccioTest?.addEventListener('click', testAccioChannel);
+  elements.settingsAccioCopy?.addEventListener('click', async () => {
+    const info = await window.desktop?.accioStatus?.();
+    const url = `http://127.0.0.1:${(info && info.port) || 47821}`;
+    await window.desktop.copyText?.(url);
+    setSettingsStatus(elements.settingsAccioStatus, `桥接地址已复制：${url}（扩展里填这个）`, 'ok');
+  });
   elements.extensionRefresh?.addEventListener('click', renderExtensions);
   elements.extensionList?.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-extension-open]');
@@ -1413,7 +1511,7 @@ function bindUi() {
       state.mcpServers = readMcpRows();
       state.mcpServers.splice(Number(remove.dataset.mcpRemove), 1);
       writeJson(MCP_SERVERS_KEY, state.mcpServers);
-      renderMcpList();
+      renderMcpList(state.mcpServers);
       return;
     }
     const probe = event.target.closest('[data-mcp-probe]');
@@ -1479,6 +1577,12 @@ async function bootstrap() {
   applyNavOrder(readStoredNavOrder() || DEFAULT_TAB_ORDER.slice());
   initializeModuleState();
 
+  // 把已保存的 Accio 通道口令在启动时交给主进程，桥接才能带着鉴权去探测工具目录
+  const accioCfg = loadAccioChannel();
+  if (accioCfg.token) {
+    window.desktop?.accioConfigure?.({ gatewayUrl: accioCfg.gateway, token: accioCfg.token }).catch(() => {});
+  }
+
   try {
     await window.ChatApp?.init?.();
   } catch (error) {
@@ -1500,7 +1604,7 @@ async function bootstrap() {
     attachWebviewEvents(key, webview);
   }
 
-  const version = info?.version || '1.9.1';
+  const version = info?.version || '1.10.0';
   elements.appVersion.textContent = `v${version}`;
   elements.modalVersion.textContent = `言界 ${version}`;
   if (elements.settingsVersion) elements.settingsVersion.textContent = `言界 ${version}`;
@@ -1566,7 +1670,12 @@ window.__YJ_TEST__ = {
     apiKeyPlaceholder: elements.settingsApiKey?.placeholder || '',
     sellerCompany: elements.settingsSellerCompany?.value || '',
     mcpRows: elements.mcpList?.querySelectorAll('.mcp-row').length || 0,
+    accioStatus: elements.settingsAccioStatus?.textContent || '',
   }),
+  accioChannel: async () => {
+    const info = await window.desktop?.accioStatus?.();
+    return info || null;
+  },
   stats: () => ({
     active: state.activeTab,
     socialTab: state.socialTab,

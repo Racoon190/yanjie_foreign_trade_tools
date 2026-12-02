@@ -34,6 +34,8 @@ package-lock.json
 # 第三方扩展本体不进仓库（体积大且属厂商版权），只保留说明
 extensions/*
 !extensions/README.md
+!extensions/owl-translate/
+!extensions/owl-translate/**
 _ext/
 
 # 冒烟测试产物（任意目录名）

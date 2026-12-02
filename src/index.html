@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src https:; connect-src 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src https:; connect-src 'self' http://127.0.0.1:* http://localhost:*;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>言界</title>
@@ -473,9 +473,10 @@
                            <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="2.9" stroke="currentColor" stroke-width="1.6" /><path d="M12 4.2v1.6M12 18.2v1.6M4.2 12h1.6M18.2 12h1.6M6.6 6.6l1.2 1.2M16.2 16.2l1.2 1.2M17.4 6.6l-1.2 1.2M7.8 16.2l-1.2 1.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
                          </button>
                        </div>
-                     </header>
+                      </header>
 
-                     <div class="chat-body" id="chatBody">
+                      <div class="chat-api" id="chatApi">
+                      <div class="chat-body" id="chatBody">
                        <div class="chat-thread" id="chatThread">
                          <div class="chat-empty" id="chatEmpty">
                            <div class="chat-empty-mark">
@@ -511,8 +512,10 @@
                            <button type="button" class="chat-stop" id="chatStop" hidden>停止</button>
                          </div>
                        </div>
-                     </form>
-                   </section>
+                      </form>
+                      </div>
+                    </section>
+
 
                    <div class="chat-web" id="chatWeb" hidden>
                      <webview
@@ -1085,7 +1088,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 7 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.9.1</span>
+            <span id="appVersion">v1.10.0</span>
           </div>
         </footer>
       </main>
@@ -1244,6 +1247,32 @@
 
           <section class="settings-section">
             <header>
+              <h3>Accio 通道</h3>
+              <p>
+                连接本机 Accio Work 网关（默认 <code>127.0.0.1:4097</code>），把它的 MCP 工具目录开放给页签内的浏览器扩展。
+                填的是 Accio 的网关口令，只存本机；通道只开工具，不做模型计费。
+              </p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field">
+                <span>网关地址</span>
+                <input id="settingsAccioGateway" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:4097" />
+              </label>
+              <label class="quote-field">
+                <span>访问口令 <small>Gateway Token</small></span>
+                <input id="settingsAccioToken" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Accio 网关口令" />
+              </label>
+            </div>
+            <p class="settings-status" id="settingsAccioStatus"></p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="settingsAccioTest" type="button">检测通道</button>
+              <button class="ghost-btn" id="settingsAccioCopy" type="button">复制桥接地址</button>
+              <button class="primary-btn" id="settingsAccioSave" type="button">保存通道</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
               <h3>浏览器扩展</h3>
               <p>装进内置浏览器（Facebook / LinkedIn / WhatsApp）的 Chrome 扩展，挂在与页面共用的 <code>persist:yanjie</code> 会话上；重启应用后生效。</p>
             </header>
@@ -1319,7 +1348,7 @@
 
         <div class="modal-foot">
           <span>侧边栏可拖拽排序 · Ctrl + , 随时打开设置</span>
-          <span id="settingsVersion">言界 1.9.1</span>
+          <span id="settingsVersion">言界 1.10.0</span>
         </div>
       </div>
     </div>

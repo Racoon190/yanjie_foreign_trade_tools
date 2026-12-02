@@ -34,6 +34,24 @@
   display: none !important;
 }
 
+/* API 面板与网页版并列在 header 之下：header 常驻，两个视图各自隐藏 */
+.chat-api {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.chat-api[hidden] {
+  display: none !important;
+}
+
+.chat-panel.is-web .chat-key-state,
+.chat-panel.is-web .chat-model-wrap {
+  display: none;
+}
+
 /* ---------- Header ---------- */
 
 .chat-head {

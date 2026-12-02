@@ -11,6 +11,14 @@
 3. `<userData>/extensions`，默认 `%APPDATA%\YanJieDesk\extensions`，可在「设置 → 浏览器扩展」
    点「打开扩展目录」直达
 
+## 已内置：猫头鹰实时翻译 1.0.0 🦉
+
+- 目录：`extensions/owl-translate/`（本仓库自研，随包分发，无需联网安装）
+- 作用：WhatsApp 网页版内联双语、自动翻译、输入框先译后发、划词翻译
+- 引擎：Google 翻译（免费，无需 Key），术语表保护 HOWO / SHACMAN / CIF / FOB / 6x4 等
+- 装进谷歌浏览器：`chrome://extensions` → 打开「开发者模式」→「加载已解压的扩展程序」→ 选本目录
+- 装进言界：放本目录即可，启动后自动加载；也可以在「设置 → 浏览器扩展」点「打开」看它的弹窗
+
 ## 已安装：小满助手 3.2.94
 
 - 来源：Chrome 应用商店，扩展 ID `lkacpincnpeaopanmojlgibodfibghjc`
