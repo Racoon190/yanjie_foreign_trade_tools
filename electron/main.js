@@ -17,6 +17,7 @@ const {
 const path = require('node:path');
 
 const accioBridge = require('./accio-bridge');
+const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1407,6 +1408,113 @@ function registerDeepseekIpc() {
     const controller = deepseekRequests.get(asText(requestId));
     if (controller) controller.abort();
   });
+
+  /* ---------------- Accio 默认引擎 ---------------- */
+
+  // 引擎状态：Accio 网关连没连上、有没有推理路由，DeepSeek 有没有 Key
+  ipcMain.handle('ai:engine', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const bridge = accioBridge.status();
+    let inference = { available: false, route: '', reason: '网关未连通' };
+    if (bridge.configured) {
+      try {
+        inference = await accioBridge.inferenceProbe(true);
+      } catch (error) {
+        inference = { available: false, route: '', reason: String((error && error.message) || error) };
+      }
+    }
+    const config = readDeepseekConfig();
+    return {
+      accio: {
+        configured: Boolean(bridge.configured),
+        running: Boolean(bridge.running),
+        reachable: Boolean(bridge.lastProbe?.reachable || inference.available),
+        tools: bridge.lastProbe?.tools || 0,
+        appVersion: bridge.lastProbe?.appVersion || '',
+        inference: Boolean(inference.available),
+        route: inference.route || '',
+        reason: inference.reason || '',
+      },
+      deepseek: { hasKey: Boolean(decryptSecret(config.apiKey)), model: config.model || DEEPSEEK_MODELS[0] },
+    };
+  });
+
+  // 非流式提问：Accio 有推理路由就用 Accio，否则用 DeepSeek
+  ipcMain.handle('ai:ask', async (event, payload = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const messages = sanitizeMessages(payload?.messages);
+    if (!messages.length) return { ok: false, reason: '消息为空', engine: 'none' };
+    try {
+      const probe = await accioBridge.inferenceProbe();
+      if (probe.available) {
+        const out = await accioBridge.chat(messages);
+        if (out.ok) return { ok: true, text: out.text, engine: 'Accio', route: out.route };
+      }
+      const config = readDeepseekConfig();
+      const apiKey = decryptSecret(config.apiKey);
+      if (!apiKey) return { ok: false, reason: 'Accio 网关没有推理接口，且未配置 DeepSeek Key', engine: 'none' };
+      const text = await callDeepseekText(messages, { maxTokens: Number(payload?.maxTokens) || 2048 });
+      return { ok: true, text, engine: 'DeepSeek' };
+    } catch (error) {
+      return { ok: false, reason: String((error && error.message) || error), engine: 'none' };
+    }
+  });
+
+  // 检查单据：本地规则已在渲染进程跑过，这里只做 AI 复核
+  ipcMain.handle('ai:check', async (event, payload = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const messages = buildReviewPrompt(payload);
+    try {
+      const probe = await accioBridge.inferenceProbe();
+      if (probe.available) {
+        const out = await accioBridge.chat(messages);
+        if (out.ok) {
+          return { ok: true, engine: 'Accio', route: out.route, issues: normalizeIssues(out.text) };
+        }
+      }
+      const config = readDeepseekConfig();
+      const apiKey = decryptSecret(config.apiKey);
+      if (!apiKey) {
+        return {
+          ok: false,
+          engine: 'none',
+          reason: probe.available ? 'Accio 返回内容无法解析' : `Accio 网关${probe.reason || '没有推理接口'}；也没配置 DeepSeek Key`,
+        };
+      }
+      const text = await callDeepseekText(messages, { maxTokens: 1200, temperature: 0.2 });
+      return { ok: true, engine: 'DeepSeek', issues: normalizeIssues(text) };
+    } catch (error) {
+      return { ok: false, engine: 'none', reason: String((error && error.message) || error) };
+    }
+  });
+}
+
+/* 非流式补全，给「检查单据」和 Accio 兜底用 */
+async function callDeepseekText(messages, options = {}) {
+  const config = readDeepseekConfig();
+  const apiKey = decryptSecret(config.apiKey);
+  if (!apiKey) throw new Error('未配置 DeepSeek API Key');
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  const response = await net.fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model: pickModel(config.model, DEEPSEEK_MODELS[0]),
+      messages,
+      temperature: Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.3,
+      max_tokens: Math.min(4096, Math.max(256, Number(options.maxTokens) || 1200)),
+      stream: false,
+    }),
+    signal: AbortSignal.timeout(120000),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(describeDeepseekError(response.status, body));
+  }
+  const data = await response.json().catch(() => null);
+  const text = data?.choices?.[0]?.message?.content || '';
+  if (!String(text).trim()) throw new Error('DeepSeek 返回空内容');
+  return String(text);
 }
 
 /* ------------------------------------------------------------------ *
@@ -2054,11 +2162,17 @@ async function runSmokeTest(win) {
         buyer: 'Al Noor Trading LLC',
         buyerAddress: 'Lagos, Nigeria',
         portDestination: 'Lagos, Nigeria',
-        depositPct: 30,
-        currency: 'USD',
-        items: [{ description: 'HOWO 6x4 自卸车', qty: 2, unit: '台', unitPrice: 720 }],
-      });
-      const model = window.PIApp.getComputed();
+         depositPct: 30,
+         currency: 'USD',
+         // 这一条只验定金/余款和大写金额；用 FOB 把运费/保险这两项排除在外，
+         // 免得上一轮草稿里的 CIF 费用把总额带偏
+         tradeTerm: 'FOB',
+         freight: 0,
+         insurance: 0,
+         insuranceMode: 'manual',
+         items: [{ description: 'HOWO 6x4 自卸车', qty: 2, unit: '台', unitPrice: 720 }],
+       });
+       const model = window.PIApp.getComputed();
       window.PIApp.setPreviewLanguage('en');
       const text = window.PIApp.getPreviewText();
       const words = model.inWords;
@@ -2096,7 +2210,15 @@ async function runSmokeTest(win) {
         window.PIApp.setData({ buyer: '' });
         return window.PIApp.exportPdf();
       })();
-      window.PIApp.setData({ buyer: 'Al Noor Trading LLC', portDestination: 'Lagos, Nigeria' });
+      // 导出这一条自带完整数据，不依赖上一条用例留下的结算方式与费用
+      window.PIApp.setData({
+        buyer: 'Al Noor Trading LLC',
+        portDestination: 'Lagos, Nigeria',
+        tradeTerm: 'CIF',
+        freight: 2500,
+        insurance: 120,
+        insuranceMode: 'manual',
+      });
       setValue('piExportScope', 'en');
       document.getElementById('piExportNote').textContent = '';
       const exported = await window.PIApp.exportPdf();
@@ -3059,6 +3181,231 @@ async function runSmokeTest(win) {
         backToApi.apiHidden === false &&
         backToApi.webHidden === true;
       return { ok: ok, tabs: tabs.length, inWeb: inWeb, backToApi: backToApi, apiBtnWidth: Math.round(apiBtnBox.width) };
+    })()`
+  );
+
+  // ---- v1.12.0：Accio 默认引擎、带入单据、保险费自动算、字段校验、检查单据 ----
+
+  await runCheck(
+    'chat-accio-default',
+    `(function () {
+      const tabs = Array.from(document.querySelectorAll('[data-chat-mode]')).map(function (b) { return b.dataset.chatMode; });
+      const prompts = document.getElementById('chatPrompts');
+      window.ChatApp.setMode('accio');
+      const active = document.querySelector('[data-chat-mode].is-active');
+      const menu = document.getElementById('chatDocMenu');
+      return {
+        ok: tabs[0] === 'accio' && tabs.length === 3 && !prompts && Boolean(active && active.dataset.chatMode === 'accio') && Boolean(menu),
+        tabs: tabs,
+        active: active ? active.dataset.chatMode : '',
+        hasPrompts: Boolean(prompts),
+      };
+    })()`
+  );
+
+  // Accio 在言界里到底能不能用：状态、工具数、有没有推理路由，全部拿真实探测结果
+  await runCheck(
+    'chat-accio-engine',
+    `(async function () {
+      const info = await window.desktop.aiEngine();
+      await window.ChatApp.__test.refreshEngine();
+      await new Promise(function (r) { setTimeout(r, 300); });
+      const badge = document.getElementById('chatKeyState').textContent.trim();
+      const accio = (info && info.accio) || {};
+      return {
+        ok: Boolean(info && typeof accio.inference === 'boolean' && info.deepseek),
+        accio: accio,
+        deepseek: info ? info.deepseek : null,
+        badge: badge,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'chat-doc-context',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.PIApp.setData({
+        buyer: 'Al Noor Trading LLC',
+        buyerAddress: 'Plot 12, Jebel Ali Free Zone, Dubai, UAE',
+        piNo: 'PI-20261202-229',
+        date: '2026-12-02',
+        tradeTerm: 'CIF',
+        currency: 'USD',
+        portLoading: 'Qingdao, China',
+        portDestination: 'Lagos, Nigeria',
+        payment: '30% T/T deposit, balance before shipment',
+        delivery: 'Within 30 days after deposit',
+        packages: 2,
+        grossWeight: 24000,
+        volume: 96,
+        freight: 2600,
+        insuranceMode: 'auto',
+        items: [{ description: 'HOWO 6x4 Dump Truck', spec: '371hp / 20CBM', hsCode: '8704.23', qty: 2, unit: 'UNIT', unitPrice: 52000 }],
+      });
+      await wait(350);
+      const ci = window.ChatApp.__test.docContextText('ci');
+      const pi = window.ChatApp.__test.docContextText('pi');
+      const quote = window.ChatApp.__test.docContextText('quote');
+      window.ChatApp.__test.setDocContext('ci');
+      const label = document.getElementById('chatDocLabel').textContent;
+      document.getElementById('chatDocContext').click();
+      await wait(200);
+      const opts = document.querySelectorAll('#chatDocMenu [data-doc]');
+      const menuOpen = !document.getElementById('chatDocMenu').hidden;
+      document.getElementById('chatDocContext').click();
+      return {
+        ok: /商业发票/.test(ci) && /Al Noor Trading/.test(ci) && /106714\.4|106,714\.40/.test(ci)
+          && /PI 形式发票/.test(pi) && label.indexOf('商业发票') >= 0 && opts.length === 7 && menuOpen,
+        label: label,
+        options: opts.length,
+        menuOpen: menuOpen,
+        hasQuote: Boolean(quote),
+        ciHead: ci.slice(0, 160),
+      };
+    })()`
+  );
+
+  await runCheck(
+    'pi-insurance-auto',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.__YJ_TEST__.activate('quote');
+      window.PIApp.setTab('pi');
+      window.PIApp.setData({
+        tradeTerm: 'CIF',
+        currency: 'USD',
+        freight: 2600,
+        insuranceMode: 'auto',
+        items: [{ description: 'HOWO 6x4 Dump Truck', qty: 2, unit: 'UNIT', unitPrice: 52000 }],
+      });
+      await wait(350);
+      const autoModel = window.PIApp.getComputed();
+      const shown = document.getElementById('piInsurance').value;
+      const hint = (document.getElementById('piInsuranceHint') || {}).textContent || '';
+      const autoActive = document.querySelector('[data-ins-mode="auto"]').classList.contains('is-active');
+
+      document.querySelector('[data-ins-mode="manual"]').click();
+      await wait(200);
+      const box = document.getElementById('piInsurance');
+      box.value = '120';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(300);
+      const manualModel = window.PIApp.getComputed();
+      const manualActive = document.querySelector('[data-ins-mode="manual"]').classList.contains('is-active');
+
+      return {
+        ok: autoModel.insurance === 114.4 && autoModel.total === 106714.4 && shown === '114.4'
+          && autoActive && /0\.1%/.test(hint)
+          && manualModel.insurance === 120 && manualModel.total === 106720 && manualActive,
+        autoInsurance: autoModel.insurance,
+        autoTotal: autoModel.total,
+        shown: shown,
+        hint: hint,
+        manualInsurance: manualModel.insurance,
+        manualTotal: manualModel.total,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'field-format-validation',
+    `(function () {
+      function fire(node, type) { node.dispatchEvent(new Event(type, { bubbles: true })); }
+      const email = document.getElementById('piBuyerEmail');
+      const field = email.closest('.quote-field');
+      email.value = 'al noor@@example';
+      fire(email, 'input');
+      fire(email, 'blur');
+      const badEmail = {
+        invalid: field.classList.contains('is-invalid'),
+        warn: (field.querySelector('.field-warn') || {}).textContent || '',
+      };
+      email.value = 'ahmed@alnoor.example';
+      fire(email, 'input');
+      fire(email, 'blur');
+      const goodEmail = { invalid: field.classList.contains('is-invalid') };
+
+      const phone = document.getElementById('piBuyerPhone');
+      const phoneField = phone.closest('.quote-field');
+      phone.value = '12';
+      fire(phone, 'blur');
+      const badPhone = phoneField.classList.contains('is-invalid');
+      phone.value = '+971 50 123 4567';
+      fire(phone, 'blur');
+      const goodPhone = phoneField.classList.contains('is-invalid');
+
+      return {
+        ok: badEmail.invalid && /邮箱/.test(badEmail.warn) && !goodEmail.invalid && badPhone && !goodPhone,
+        badEmail: badEmail,
+        goodEmailInvalid: goodEmail.invalid,
+        badPhone: badPhone,
+        goodPhoneInvalid: goodPhone,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'doc-check-rules',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.PIApp.setData({
+        buyer: 'Al Noor Trading LLC',
+        buyerAddress: 'Plot 12, Jebel Ali Free Zone, Dubai, UAE',
+        buyerContact: 'Ahmed Al Noor',
+        buyerPhone: '+971 50 123 4567',
+        buyerEmail: 'ahmed@alnoor.example',
+        piNo: 'PI-20261202-229',
+        date: '2026-12-02',
+        validityDays: 15,
+        tradeTerm: 'CIF',
+        currency: 'USD',
+        portLoading: 'Qingdao, China',
+        portDestination: 'Lagos, Nigeria',
+        payment: '30% T/T deposit, balance before shipment',
+        delivery: 'Within 30 days after deposit',
+        packages: 2,
+        grossWeight: 24000,
+        volume: 96,
+        freight: 2600,
+        insuranceMode: 'auto',
+        items: [{ description: 'HOWO 6x4 Dump Truck', spec: '371hp / 20CBM', hsCode: '8704.23', qty: 2, unit: 'UNIT', unitPrice: 52000 }],
+      });
+      window.PIApp.setTab('doc');
+      await wait(600);
+      window.DocApp.setDoc('ci');
+      window.DocApp.regenerate('ci');
+      await wait(300);
+      const result = await window.DocCheck.run('doc');
+      const titles = result.issues.map(function (row) { return row.title; });
+      const panel = document.getElementById('docCheckResult');
+      return {
+        ok: Array.isArray(result.issues) && result.issues.length > 0
+          && titles.some(function (t) { return /收货人|通知人|船名|开船日|件数/.test(t); })
+          && !panel.hidden && Boolean(panel.querySelector('.doc-check-badge')),
+        count: result.issues.length,
+        titles: titles.slice(0, 8),
+        aiOk: result.ai ? result.ai.ok : null,
+        engine: result.ai ? result.ai.engine : '',
+        reason: result.ai ? String(result.ai.reason || '').slice(0, 120) : '',
+      };
+    })()`
+  );
+
+  await runCheck(
+    'doc-check-ai-fallback',
+    `(async function () {
+      const result = await window.DocCheck.run('pi');
+      const panel = document.getElementById('piCheckResult');
+      const badge = (panel.querySelector('.doc-check-badge') || {}).textContent || '';
+      return {
+        ok: Boolean(result.ai && typeof result.ai.ok === 'boolean') && !panel.hidden && Boolean(badge),
+        aiOk: result.ai ? result.ai.ok : null,
+        engine: result.ai ? result.ai.engine : '',
+        reason: result.ai ? String(result.ai.reason || '').slice(0, 160) : '',
+        badge: badge,
+        issues: result.issues.length,
+      };
     })()`
   );
 

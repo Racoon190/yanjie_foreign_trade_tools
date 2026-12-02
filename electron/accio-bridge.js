@@ -219,6 +219,104 @@ async function probe() {
   return state.lastProbe;
 }
 
+/* ---------------- 推理能力探测 ----------------
+ *
+ * 言界的对话与「检查单据」默认走 Accio 通道，但必须先确认这个网关
+ * 到底有没有推理能力，而不是假设它有。实测（Accio 0.40.1）：
+ *   POST /v1/chat/completions → 404 Route not found
+ *   POST /chat                → 200，但把入参原样回显（echo）
+ * 所以这里做两层判定：先试 OpenAI 兼容路由，再试 /chat 并比对是否回显。
+ * 结果只说明「有没有」，不做任何伪造。
+ */
+let inferenceCache = { at: 0, value: null };
+
+async function inferenceProbe(force) {
+  const now = Date.now();
+  if (!force && inferenceCache.value && now - inferenceCache.at < 60000) return inferenceCache.value;
+
+  const marker = 'yj-probe-' + now;
+  let openaiDetail = '';
+  try {
+    const openai = await gwFetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content: marker }], max_tokens: 8 }),
+      timeoutMs: 8000,
+    });
+    if (openai.ok && openai.data && (openai.data.choices || openai.data.message)) {
+      inferenceCache = { at: now, value: { available: true, route: '/v1/chat/completions', reason: '' } };
+      return inferenceCache.value;
+    }
+    openaiDetail = openai.status === 404 ? '/v1/chat/completions 不存在' : `HTTP ${openai.status}`;
+  } catch (error) {
+    openaiDetail = String((error && error.message) || error);
+  }
+
+  try {
+    const chat = await gwFetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: marker }),
+      timeoutMs: 8000,
+    });
+    const reply = chat.ok && chat.data && typeof chat.data.message === 'string' ? chat.data.message : '';
+    if (reply && reply.trim() && reply.trim() !== marker) {
+      inferenceCache = { at: now, value: { available: true, route: '/chat', reason: '' } };
+      return inferenceCache.value;
+    }
+    inferenceCache = {
+      at: now,
+      value: {
+        available: false,
+        route: '',
+        reason: chat.ok
+          ? `/chat 是回显接口（原样返回发送内容），没有推理能力；${openaiDetail}`
+          : `推理路由不可用：${openaiDetail}`,
+      },
+    };
+    return inferenceCache.value;
+  } catch (error) {
+    inferenceCache = {
+      at: now,
+      value: { available: false, route: '', reason: `连接网关失败：${String((error && error.message) || error)}` },
+    };
+    return inferenceCache.value;
+  }
+}
+
+/* 有推理路由时按它对话；没有就明确返回不可用，不编答案 */
+async function chat(messages) {
+  const probe = await inferenceProbe();
+  if (!probe.available) return { ok: false, reason: probe.reason };
+  const lastUser = [...(messages || [])].reverse().find((m) => m.role === 'user');
+  const system = (messages || []).find((m) => m.role === 'system');
+  if (!lastUser) return { ok: false, reason: '没有用户消息' };
+
+  if (probe.route === '/v1/chat/completions') {
+    const out = await gwFetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'auto', messages, temperature: 0.4 }),
+      timeoutMs: 120000,
+    });
+    if (!out.ok) return { ok: false, reason: `网关返回 HTTP ${out.status}` };
+    const text =
+      out.data?.choices?.[0]?.message?.content || out.data?.message || out.data?.data?.message || '';
+    return String(text).trim() ? { ok: true, text: String(text).trim(), route: probe.route } : { ok: false, reason: '网关返回空内容' };
+  }
+
+  const prompt = [system ? system.content : '', lastUser.content].filter(Boolean).join('\n\n');
+  const out = await gwFetch('/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: prompt }),
+    timeoutMs: 120000,
+  });
+  if (!out.ok) return { ok: false, reason: `网关返回 HTTP ${out.status}` };
+  const text = typeof out.data?.message === 'string' ? out.data.message : '';
+  return text.trim() ? { ok: true, text: text.trim(), route: probe.route } : { ok: false, reason: '网关返回空内容' };
+}
+
 /* ---------------- HTTP 服务 ---------------- */
 
 function cors(res) {
@@ -420,4 +518,5 @@ function stop() {
   }
 }
 
-module.exports = { start, stop, configure, status, probe };
+module.exports = { start, stop, configure, status, probe, inferenceProbe, chat };
+

@@ -315,6 +315,8 @@
       bankCharge: 'All bank charges outside the seller’s bank are for the buyer’s account.',
       freight: 0,
       insurance: 0,
+      // 保险费默认按「货值 × 110% × 0.1%」自动算，也可以切成手工填写
+      insuranceMode: 'auto',
       showPacking: true,
       showPayment: true,
       showDocs: true,
@@ -380,7 +382,13 @@
     const subtotal = round2(items.reduce((sum, item) => sum + item.amount, 0));
     const includes = termIncludes(piState.tradeTerm);
     const freight = includes.freight ? round2(Math.max(0, numberOr(piState.freight, 0))) : 0;
-    const insurance = includes.insurance ? round2(Math.max(0, numberOr(piState.insurance, 0))) : 0;
+    const insuranceAuto = () => round2((subtotal * 1.1) / 1000);
+    const insurance =
+      includes.insurance && piState.insuranceMode === 'auto'
+        ? insuranceAuto()
+        : includes.insurance
+          ? round2(Math.max(0, numberOr(piState.insurance, 0)))
+          : 0;
     const total = round2(subtotal + freight + insurance);
     const depositPct = Math.min(100, Math.max(0, numberOr(piState.depositPct, 0)));
     const deposit = round2((total * depositPct) / 100);
@@ -391,6 +399,7 @@
       freight,
       insurance,
       includes,
+      insuranceMode: piState.insuranceMode === 'manual' ? 'manual' : 'auto',
       total,
       depositPct,
       deposit,
@@ -428,6 +437,8 @@
       portDestination: $('piPortDestination'),
       freight: $('piFreight'),
       insurance: $('piInsurance'),
+      insuranceMode: $('piInsuranceMode'),
+      insuranceHint: $('piInsuranceHint'),
       showFlags: Array.from(document.querySelectorAll('[data-pi-show]')),
       items: $('piItems'),
       addItem: $('piAddItem'),
@@ -481,7 +492,10 @@
     els.portLoading.value = piState.portLoading;
     els.portDestination.value = piState.portDestination;
     if (els.freight) els.freight.value = piState.freight || '';
-    if (els.insurance) els.insurance.value = piState.insurance || '';
+    if (els.insurance) {
+      const preview = computePi();
+      els.insurance.value = piState.insuranceMode === 'manual' ? piState.insurance || '' : preview.insurance || '';
+    }
     for (const input of els.showFlags || []) {
       input.checked = piState[input.dataset.piShow] !== false;
     }
@@ -580,6 +594,7 @@
       contact: seller.contact || '',
       phone: seller.phone || '',
       email: seller.email || '',
+      website: seller.website || '',
       bank: seller.bank || {},
     };
   }
@@ -686,7 +701,7 @@
           ${window.YanJieLogos ? window.YanJieLogos.html('PI') : '<div class="paper-mark">PI</div>'}
           <div>
             <strong>${escapeHtml(seller.company)}</strong>
-            <span>${escapeHtml([seller.contact, seller.phone, seller.email].filter(Boolean).join('  ·  '))}</span>
+            <span>${escapeHtml([seller.contact, seller.phone, seller.email, seller.website].filter(Boolean).join('  ·  '))}</span>
           </div>
         </div>
         <div class="paper-title">
@@ -828,9 +843,25 @@
       els.freight.placeholder = inc.freight ? '0.00' : '该术语不含运费';
     }
     if (els.insurance) {
+      const auto = piState.insuranceMode !== 'manual';
       els.insurance.disabled = !inc.insurance;
+      els.insurance.classList.toggle('is-auto', auto && inc.insurance);
       els.insurance.closest('.quote-field')?.classList.toggle('is-excluded', !inc.insurance);
       els.insurance.placeholder = inc.insurance ? '0.00' : '该术语不含保险';
+      if (inc.insurance && auto) els.insurance.value = model.insurance ? model.insurance : '';
+      for (const btn of els.insuranceMode ? els.insuranceMode.querySelectorAll('[data-ins-mode]') : []) {
+        const on = btn.dataset.insMode === (auto ? 'auto' : 'manual');
+        btn.classList.toggle('is-active', on);
+        btn.disabled = !inc.insurance;
+      }
+      if (els.insuranceHint) {
+        els.insuranceHint.textContent = !inc.insurance
+          ? '该术语由买方投保'
+          : auto
+            ? '货值 × 110% × 0.1% = ' + formatMoney(model.insurance, piState.currency)
+            : '按保单实际金额填写';
+        els.insuranceHint.classList.toggle('is-auto', auto && inc.insurance);
+      }
     }
     els.libraryCount.textContent = String(readLibrary().length);
     window.QuoteI18n?.prefetch?.(
@@ -1168,6 +1199,11 @@ ${buildPaperHtml(language)}
       });
     }
 
+    // 直接改保险费数字就当作手填，避免和自动公式互相覆盖
+    els.insurance?.addEventListener('input', () => {
+      if (piState.insuranceMode !== 'manual') piState.insuranceMode = 'manual';
+    });
+
     const numberBindings = [
       [els.validity, 'validityDays', 15, 1, 180],
       [els.packages, 'packages', 0, 0, 99999],
@@ -1222,6 +1258,21 @@ ${buildPaperHtml(language)}
         scheduleSave();
       });
     }
+
+    document.addEventListener('click', (event) => {
+      const btn = event.target && event.target.closest ? event.target.closest('[data-ins-mode]') : null;
+      if (!btn || btn.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const mode = btn.dataset.insMode === 'manual' ? 'manual' : 'auto';
+      if (mode === 'manual' && !numberOr(piState.insurance, 0)) {
+        // 切到手工时用当前自动值做起点，避免输入框突然清空
+        piState.insurance = computePi().insurance;
+      }
+      piState.insuranceMode = mode;
+      renderComputed();
+      scheduleSave();
+    });
 
     els.addItem?.addEventListener('click', () => {
       piState.items.push(newItem());

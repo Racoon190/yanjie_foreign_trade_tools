@@ -262,7 +262,8 @@
 
   /* ---------------- 数据装配 ---------------- */
 
-  function deal() {
+  function deal(docId) {
+    const id = docId || state.docId;
     const pi = (window.PIApp && window.PIApp.getData && window.PIApp.getData()) || {};
     const computed = (window.PIApp && window.PIApp.getComputed && window.PIApp.getComputed()) || {};
     const seller = readSeller();
@@ -278,11 +279,12 @@
       amount: num(item.qty) * num(item.unitPrice),
     }));
     const subtotal = computed.subtotal != null ? computed.subtotal : items.reduce((s, i) => s + i.amount, 0);
-    const freight = num(pi.freight);
-    const insurance = num(pi.insurance);
+    // 保险费在 PI 里可能是自动算的，以计算结果为准，别再读回手填的旧值
+    const freight = computed.freight != null ? num(computed.freight) : num(pi.freight);
+    const insurance = computed.insurance != null ? num(computed.insurance) : num(pi.insurance);
     const total = computed.total != null ? computed.total : subtotal + freight + insurance;
     const x = {};
-    for (const key of FIELD_KEYS) x[key] = effective(state.docId, key);
+    for (const key of FIELD_KEYS) x[key] = effective(id, key);
     return {
       pi,
       seller,
@@ -340,7 +342,7 @@
 
   function sellerBlock(seller) {
     const name = seller.companyEn || seller.company || 'SELLER';
-    const bits = [seller.addressEn || seller.address || '', seller.phone || '', seller.email || ''].filter(Boolean);
+    const bits = [seller.addressEn || seller.address || '', seller.phone || '', seller.email || '', seller.website || ''].filter(Boolean);
     const mark = window.YanJieLogos ? window.YanJieLogos.html('YJ') : '<div class="paper-mark">YJ</div>';
     return `<div class="paper-brand">${mark}<div><strong>${esc(name)}</strong><span>${esc(bits.join(' · '))}</span></div></div>`;
   }
@@ -707,6 +709,57 @@ body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,"PingFang SC","
     </style></head><body>${body}</body></html>`;
   }
 
+  /* 把任意一张单据摊平成纯数据，供「检查单据」和聊天「带入单据」使用 */
+  function snapshot(docId) {
+    const id = BUILDERS[docId] ? docId : state.docId;
+    const d = deal(id);
+    const doc = DOCS.find((item) => item.id === id) || DOCS[0];
+    return {
+      docId: id,
+      docLabel: doc.zh,
+      docEn: doc.en,
+      file: doc.file,
+      invoiceNo: d.invoiceNo,
+      invoiceDate: d.invoiceDate,
+      contractNo: d.contractNo,
+      lcNo: d.lcNo,
+      blNo: d.blNo,
+      vessel: d.vessel,
+      voyage: d.voyage,
+      etd: d.etd,
+      eta: d.eta,
+      consignee: d.consignee,
+      notifyParty: d.notifyParty,
+      packageType: d.packageType,
+      packageCount: d.packageCount,
+      grossWeight: d.grossWeight,
+      netWeight: d.netWeight,
+      measurement: d.measurement,
+      draftNo: d.draftNo,
+      draftTenor: d.draftTenor,
+      draftPayee: d.draftPayee,
+      currency: d.currency,
+      subtotal: d.subtotal,
+      freight: d.freight,
+      insurance: d.insurance,
+      total: d.total,
+      items: d.items,
+      buyer: d.buyer.name,
+      buyerAddress: d.buyer.address,
+      buyerContact: d.buyer.contact,
+      buyerPhone: d.buyer.phone,
+      buyerEmail: d.buyer.email,
+      buyerContactText: [d.buyer.contact, d.buyer.phone, d.buyer.email].filter(Boolean).join(' · '),
+      term: d.term,
+      portLoading: d.portLoading,
+      portDestination: d.portDestination,
+      payment: d.payment,
+      delivery: d.delivery,
+      marks: d.marks,
+      bank: d.bank,
+    };
+  }
+
   function fileName() {
     const d = deal();
     const doc = DOCS.find((item) => item.id === state.docId) || DOCS[0];
@@ -1013,7 +1066,8 @@ body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,"PingFang SC","
     regenerate,
     chain: CHAIN,
     render,
-    build: (id) => (BUILDERS[id || state.docId] || buildCI)(deal()),
+    build: (id) => (BUILDERS[id || state.docId] || buildCI)(deal(id)),
+    snapshot,
     buildPdfHtml: pdfPage,
     exportPdf,
     copyBrief,

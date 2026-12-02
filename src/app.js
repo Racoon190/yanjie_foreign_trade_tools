@@ -113,6 +113,7 @@ const elements = {
   settingsSellerContact: document.getElementById('settingsSellerContact'),
   settingsSellerPhone: document.getElementById('settingsSellerPhone'),
   settingsSellerEmail: document.getElementById('settingsSellerEmail'),
+  settingsSellerWebsite: document.getElementById('settingsSellerWebsite'),
   settingsSellerAddress: document.getElementById('settingsSellerAddress'),
   settingsSellerAddressEn: document.getElementById('settingsSellerAddressEn'),
   settingsBankBeneficiary: document.getElementById('settingsBankBeneficiary'),
@@ -1461,12 +1462,14 @@ function sellerProfileFromAnywhere() {
 }
 
 function fillSellerForm() {
+  window.YanJieValidate?.bindAll?.(document);
   const seller = sellerProfileFromAnywhere();
   elements.settingsSellerCompany.value = seller.company || '';
   elements.settingsSellerCompanyEn.value = seller.companyEn || '';
   elements.settingsSellerContact.value = seller.contact || '';
   elements.settingsSellerPhone.value = seller.phone || '';
   elements.settingsSellerEmail.value = seller.email || '';
+  if (elements.settingsSellerWebsite) elements.settingsSellerWebsite.value = seller.website || '';
   elements.settingsSellerAddress.value = seller.address || '';
   elements.settingsSellerAddressEn.value = seller.addressEn || '';
   const bank = seller.bank || {};
@@ -1566,6 +1569,7 @@ function saveSellerSettings() {
     contact: elements.settingsSellerContact.value.trim(),
     phone: elements.settingsSellerPhone.value.trim(),
     email: elements.settingsSellerEmail.value.trim(),
+    website: elements.settingsSellerWebsite ? elements.settingsSellerWebsite.value.trim() : '',
     address: elements.settingsSellerAddress.value.trim(),
     addressEn: elements.settingsSellerAddressEn.value.trim(),
     bank: {
@@ -2543,6 +2547,10 @@ window.__YJ_TEST__ = {
     }),
   }),
 };
+
+window.addEventListener('load', () => {
+  window.setTimeout(() => window.YanJieValidate && window.YanJieValidate.bindAll && window.YanJieValidate.bindAll(document), 600);
+});
 
 bootstrap().catch((error) => {
   console.error('[yanjie] bootstrap failed', error);

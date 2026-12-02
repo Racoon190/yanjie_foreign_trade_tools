@@ -1,0 +1,455 @@
+/* 检查单据 —— 本地规则先跑一遍，再让 AI（默认走 Accio 通道）复核。
+ *
+ * 设计原则：
+ *   1. 本地规则永远可用，不依赖 Key，也不依赖网络；AI 只做补充。
+ *   2. 每条问题都能定位到具体输入框，点一下跳过去。
+ *   3. AI 不可用时明说原因，不假装检查过。
+ */
+(function () {
+  'use strict';
+
+  const DOC_LABEL = { pi: 'PI 形式发票', ci: '商业发票', pl: '装箱单', sc: '商业合同', sa: '装船通知', draft: '汇票' };
+
+  const num = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const round2 = (value) => Math.round(num(value) * 100) / 100;
+  const blank = (value) => String(value == null ? '' : value).trim() === '';
+  const money = (value, currency) =>
+    `${currency || 'USD'} ${round2(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  function issue(level, title, detail, target) {
+    return { level, title, detail: detail || '', target: target || '' };
+  }
+
+  /* ---------------- 取数 ---------------- */
+
+  function piModel() {
+    const data = window.PIApp?.getData?.() || {};
+    const computed = window.PIApp?.getComputed?.() || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const subtotal = round2(items.reduce((sum, item) => sum + num(item.qty) * num(item.unitPrice), 0));
+    return {
+      kind: 'pi',
+      label: DOC_LABEL.pi,
+      buyer: data.buyer || '',
+      buyerAddress: data.buyerAddress || '',
+      buyerContact: data.buyerContact || '',
+      buyerPhone: data.buyerPhone || '',
+      buyerEmail: data.buyerEmail || '',
+      items,
+      currency: data.currency || 'USD',
+      subtotal: computed.subtotal != null ? round2(computed.subtotal) : subtotal,
+      freight: round2(computed.freight != null ? computed.freight : data.freight),
+      insurance: round2(computed.insurance != null ? computed.insurance : data.insurance),
+      total: round2(computed.total != null ? computed.total : subtotal + num(data.freight) + num(data.insurance)),
+      deposit: round2(computed.deposit),
+      balance: round2(computed.balance),
+      depositPct: num(data.depositPct),
+      term: String(data.tradeTerm || 'FOB').toUpperCase(),
+      portLoading: data.portLoading || '',
+      portDestination: data.portDestination || '',
+      payment: data.payment || '',
+      delivery: data.delivery || '',
+      piNo: data.piNo || '',
+      date: data.date || '',
+      validityDays: num(data.validityDays),
+      bank: (window.QuoteApp?.getSellerProfile?.() || {}).bank || {},
+      seller: window.QuoteApp?.getSellerProfile?.() || {},
+      insuranceMode: data.insuranceMode || 'manual',
+      source: 'pi',
+    };
+  }
+
+  function docModel(docId) {
+    const snapshot = window.DocApp?.snapshot?.(docId);
+    if (!snapshot) return null;
+    return { ...snapshot, kind: 'doc', label: DOC_LABEL[docId] || docId };
+  }
+
+  /* ---------------- 规则 ---------------- */
+
+  function checkMoney(model, out) {
+    const sum = round2(model.items.reduce((acc, item) => acc + num(item.qty) * num(item.unitPrice), 0));
+    if (Math.abs(sum - model.subtotal) > 0.02) {
+      out.push(
+        issue(
+          'error',
+          '货值合计与行金额不符',
+          `逐行算出来 ${money(sum, model.currency)}，表头写的是 ${money(model.subtotal, model.currency)}`,
+          ''
+        )
+      );
+    }
+    const expected = round2(model.subtotal + model.freight + model.insurance);
+    if (Math.abs(expected - model.total) > 0.02) {
+      out.push(
+        issue(
+          'error',
+          '总额不等于 货值 + 运费 + 保险',
+          `应为 ${money(expected, model.currency)}，当前 ${money(model.total, model.currency)}`,
+          ''
+        )
+      );
+    }
+  }
+
+  function checkItems(model, out) {
+    if (!model.items.length) {
+      out.push(issue('error', '没有任何货物明细', '至少填一行：货描、数量、单价', model.kind === 'pi' ? '#piItems' : ''));
+      return;
+    }
+    model.items.forEach((item, index) => {
+      const no = index + 1;
+      if (blank(item.description) && blank(item.name)) {
+        out.push(issue('error', `第 ${no} 行没有货描`, '商业发票与合同都要求写清品名与规格', ''));
+      }
+      if (num(item.qty) <= 0) out.push(issue('error', `第 ${no} 行数量为 0`, '数量必须有值', ''));
+      if (num(item.unitPrice) <= 0) out.push(issue('warn', `第 ${no} 行单价为 0`, '免费样品请在备注里说明，否则客户会认为漏报价', ''));
+    });
+  }
+
+  function checkTermCosts(model, out) {
+    const needsInsurance = ['CIF', 'CIP', 'DDP'].includes(model.term);
+    const needsFreight = ['CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP'].includes(model.term);
+    if (needsInsurance && model.insurance <= 0) {
+      out.push(
+        issue('error', `${model.term} 必须有保险费`, '按 Incoterms 2020，卖方要投保并在发票上分列保费', model.kind === 'pi' ? '#piInsurance' : '')
+      );
+    }
+    if (!needsInsurance && model.insurance > 0) {
+      out.push(
+        issue('warn', `${model.term} 通常不含保险费`, `当前填了 ${money(model.insurance, model.currency)}，客户可能据此质疑报价口径`, model.kind === 'pi' ? '#piInsurance' : '')
+      );
+    }
+    if (needsFreight && model.freight <= 0) {
+      out.push(issue('warn', `${model.term} 的海运费为 0`, 'CFR/CIF 类条款要把海运费算进去，否则总额偏低', model.kind === 'pi' ? '#piFreight' : ''));
+    }
+    if (model.kind === 'pi' && model.insuranceMode === 'auto' && needsInsurance) {
+      const expected = round2((model.subtotal * 1.1) / 1000);
+      if (Math.abs(expected - model.insurance) > 0.02) {
+        out.push(
+          issue('warn', '保险费与自动公式不一致', `按货值 × 110% × 0.1% 应为 ${money(expected, model.currency)}`, '#piInsurance')
+        );
+      }
+    }
+  }
+
+  function checkParties(model, out) {
+    if (blank(model.buyer)) out.push(issue('error', '买方名称未填', 'PI 与发票都必须有买方抬头', model.kind === 'pi' ? '#piBuyer' : ''));
+    else if (blank(model.buyerAddress)) out.push(issue('warn', '买方地址未填', '合同与信用证通常要求完整地址', model.kind === 'pi' ? '#piBuyerAddress' : ''));
+    const email = model.buyerEmail || '';
+    if (email) {
+      const message = window.YanJieValidate?.check('email', email);
+      if (message) out.push(issue('warn', '买方邮箱格式可疑', message, model.kind === 'pi' ? '#piBuyerEmail' : ''));
+    }
+    const phone = model.buyerPhone || '';
+    if (phone) {
+      const message = window.YanJieValidate?.check('phone', phone);
+      if (message) out.push(issue('warn', '买方电话格式可疑', message, model.kind === 'pi' ? '#piBuyerPhone' : ''));
+    }
+    if (blank(model.portLoading)) out.push(issue('warn', '装运港未填', '提单与报关都要用', model.kind === 'pi' ? '#piPortLoading' : ''));
+    if (blank(model.portDestination)) out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', model.kind === 'pi' ? '#piPortDestination' : ''));
+  }
+
+  function checkDates(model, out) {
+    if (model.kind === 'pi') {
+      if (blank(model.date)) out.push(issue('error', '开立日期未填', 'PI 的生效与有效期都从这一天算', '#piDate'));
+      if (model.validityDays <= 0) out.push(issue('warn', '有效期天数为 0', '建议 15–30 天，给客户留决策时间', '#piValidityDays'));
+      return;
+    }
+    if (blank(model.invoiceDate)) out.push(issue('error', '单据日期未填', '发票、装箱单、合同的出单日都要有', ''));
+    if (model.etd && model.eta && model.eta < model.etd) {
+      out.push(issue('error', '到港日早于开船日', `ETD ${model.etd} / ETA ${model.eta}，请核对船期`, '[data-doc-field="eta"]'));
+    }
+    if (!model.etd) out.push(issue('warn', '开船日 ETD 未填', '装船通知与提单确认都要用', '[data-doc-field="etd"]'));
+    if (!model.eta) out.push(issue('warn', '到港日 ETA 未填', '客户安排清关与提货需要', '[data-doc-field="eta"]'));
+  }
+
+  function checkPacking(model, out) {
+    if (model.kind === 'pi') return;
+    if (!num(model.packageCount)) out.push(issue('warn', '件数为 0', '装箱单与提单的件数必须一致', '[data-doc-field="packageCount"]'));
+    if (!num(model.grossWeight)) out.push(issue('warn', '毛重未填', '订舱与陆运都需要毛重', '[data-doc-field="grossWeight"]'));
+    if (num(model.netWeight) > num(model.grossWeight) && num(model.grossWeight) > 0) {
+      out.push(issue('error', '净重大于毛重', `毛重 ${model.grossWeight} / 净重 ${model.netWeight}`, '[data-doc-field="netWeight"]'));
+    }
+    if (!num(model.measurement)) out.push(issue('warn', '体积未填', '散杂货与拼箱按体积计费', '[data-doc-field="measurement"]'));
+  }
+
+  function checkDocNumbers(model, out) {
+    if (model.kind === 'pi') {
+      if (blank(model.piNo)) out.push(issue('error', 'PI 单号未生成', '导出文件按单号命名，便于检索', '#piNo'));
+      else if (!/^PI-\d{8}-\d{3}$/.test(model.piNo)) {
+        out.push(issue('warn', 'PI 单号不是标准格式', '建议 PI-YYYYMMDD-NNN，客户回头查附件时好认', '#piNo'));
+      }
+      return;
+    }
+    if (blank(model.invoiceNo)) out.push(issue('error', '发票号未填', '发票、装箱单、汇票都要引用同一个发票号', '[data-doc-field="invoiceNo"]'));
+    if (model.docId === 'sc' && blank(model.contractNo)) out.push(issue('error', '合同号未填', '合同必须有独立编号', '[data-doc-field="contractNo"]'));
+    if (model.docId === 'draft' && blank(model.draftNo)) out.push(issue('warn', '汇票号未填', '银行议付时按汇票号归档', '[data-doc-field="draftNo"]'));
+    if (model.docId === 'draft' && blank(model.draftTenor)) out.push(issue('error', '汇票付款期限未填', 'AT SIGHT / 30 DAYS AFTER B/L DATE 二选一', '[data-doc-field="draftTenor"]'));
+    if (['ci', 'pl', 'sa'].includes(model.docId) && blank(model.consignee)) {
+      out.push(issue('warn', '收货人未填', '提单用 TO ORDER，发票也要写清收货人', '[data-doc-field="consignee"]'));
+    }
+    if (['ci', 'pl', 'sa'].includes(model.docId) && blank(model.notifyParty)) {
+      out.push(issue('warn', '通知人未填', '提单与发票的通知人通常同收货人', '[data-doc-field="notifyParty"]'));
+    }
+    if (['ci', 'pl', 'sa'].includes(model.docId) && blank(model.vessel)) {
+      out.push(issue('warn', '船名未填', '装船后由货代回填，出口报关前要补齐', '[data-doc-field="vessel"]'));
+    }
+  }
+
+  function checkPayment(model, out) {
+    if (model.kind !== 'pi') return;
+    if (blank(model.payment)) out.push(issue('warn', '付款方式未填', '至少写清 T/T 比例或 L/C 类型', '#piPayment'));
+    if (blank(model.delivery)) out.push(issue('warn', '交货期未填', '客户常用这一条卡交期', '#piDelivery'));
+    const { depositPct, deposit, balance, total } = model;
+    if (depositPct <= 0) out.push(issue('warn', '定金比例为 0', '全额前 T/T 风险较高，建议至少 30%', '#piDepositPct'));
+    if (depositPct >= 100) out.push(issue('warn', '定金 100%', '确认客户接受全额预付，否则改 30/70', '#piDepositPct'));
+    if (Math.abs(round2(deposit + balance) - total) > 0.02) {
+      out.push(issue('error', '定金与余款加起来不等于总额', `${money(deposit, model.currency)} + ${money(balance, model.currency)} ≠ ${money(total, model.currency)}`, ''));
+    }
+    const bank = model.bank || {};
+    if (blank(bank.accountNo)) out.push(issue('warn', '收款账号未填', 'PI 上没有账号，客户无法安排付款', '#settingsBankPaste'));
+    if (blank(bank.swift)) out.push(issue('warn', 'SWIFT 未填', '跨境电汇必须有 SWIFT/BIC', '#settingsBankPaste'));
+    else {
+      const message = window.YanJieValidate?.check('swift', bank.swift);
+      if (message) out.push(issue('warn', 'SWIFT 格式可疑', message, '#settingsBankPaste'));
+    }
+  }
+
+  function checkConsistency(model, out) {
+    const pi = window.PIApp?.getComputed?.() || {};
+    if (model.kind === 'doc' && pi.total != null && Math.abs(round2(pi.total) - model.total) > 0.02) {
+      out.push(
+        issue(
+          'warn',
+          '单据金额与 PI 不一致',
+          `PI ${money(pi.total, model.currency)}，本单据 ${money(model.total, model.currency)}；确认是有意改动还是漏同步`,
+          ''
+        )
+      );
+    }
+    if (model.kind === 'doc') {
+      const piData = window.PIApp?.getData?.() || {};
+      if (String(piData.tradeTerm || '').toUpperCase() !== String(model.term || '').toUpperCase()) {
+        out.push(issue('warn', '贸易术语与 PI 不一致', `PI ${piData.tradeTerm} / 本单据 ${model.term}`, ''));
+      }
+    }
+  }
+
+  function rulesFor(model) {
+    const out = [];
+    if (!model) return [issue('error', '读不到单据数据', '请先在 PI 页签填写内容', '')];
+    checkParties(model, out);
+    checkItems(model, out);
+    checkMoney(model, out);
+    checkTermCosts(model, out);
+    checkDates(model, out);
+    checkPacking(model, out);
+    checkDocNumbers(model, out);
+    checkPayment(model, out);
+    checkConsistency(model, out);
+
+    // 表单里其它挂了格式校验的字段也一并收进来
+    for (const item of window.YanJieValidate?.collect?.(document) || []) {
+      if (out.some((row) => row.target && item.field && row.target.includes(item.field))) continue;
+      out.push(issue('warn', `字段格式：${item.field}`, item.message, item.field ? `#${item.field.replace(/^#/, '')}` : ''));
+    }
+    return out;
+  }
+
+  /* ---------------- AI ---------------- */
+
+  function compact(model) {
+    return {
+      单据类型: model.label,
+      单号: model.piNo || model.invoiceNo || '',
+      日期: model.date || model.invoiceDate || '',
+      贸易术语: model.term,
+      币种: model.currency,
+      货值: model.subtotal,
+      运费: model.freight,
+      保险费: model.insurance,
+      总额: model.total,
+      买方: { 名称: model.buyer, 地址: model.buyerAddress, 联系人: model.buyerContact, 电话: model.buyerPhone, 邮箱: model.buyerEmail },
+      装运港: model.portLoading,
+      目的港: model.portDestination,
+      付款: model.payment,
+      交货期: model.delivery,
+      定金比例: model.depositPct,
+      定金: model.deposit,
+      余款: model.balance,
+      货物: (model.items || []).slice(0, 12).map((item) => ({
+        名称: item.description || item.name || '',
+        规格: item.spec || '',
+        HS: item.hsCode || '',
+        数量: num(item.qty),
+        单位: item.unit || '',
+        单价: num(item.unitPrice),
+      })),
+      包装: {
+        件数: model.packageCount,
+        毛重: model.grossWeight,
+        净重: model.netWeight,
+        体积: model.measurement,
+      },
+    };
+  }
+
+  async function aiReview(model, localIssues) {
+    const api = window.desktop?.aiCheck;
+    if (typeof api !== 'function') {
+      return { ok: false, reason: '当前运行环境没有 AI 通道（旧版本或浏览器预览）', engine: 'none' };
+    }
+    try {
+      const result = await api({
+        kind: model.kind,
+        docId: model.docId || '',
+        docLabel: model.label,
+        document: compact(model),
+        localIssues: localIssues.map((row) => ({ level: row.level, title: row.title, detail: row.detail })),
+      });
+      return result || { ok: false, reason: 'AI 通道没有返回内容', engine: 'none' };
+    } catch (error) {
+      return { ok: false, reason: String((error && error.message) || error), engine: 'none' };
+    }
+  }
+
+  /* ---------------- 渲染 ---------------- */
+
+  const LEVEL_TEXT = { error: '必须改', warn: '建议核对' };
+
+  function render(container, payload) {
+    if (!container) return;
+    const { issues, ai, engine, elapsed } = payload;
+    const errors = issues.filter((row) => row.level === 'error');
+    const warns = issues.filter((row) => row.level === 'warn');
+    const badge =
+      errors.length > 0
+        ? { text: `${errors.length} 处必须改`, cls: 'is-error' }
+        : warns.length > 0
+          ? { text: `${warns.length} 处建议核对`, cls: 'is-warn' }
+          : { text: '未发现明显问题', cls: 'is-ok' };
+
+    const row = (item) =>
+      `<li class="doc-check-item is-${item.level}"${item.target ? ` data-target="${encodeURIComponent(item.target)}"` : ''}>
+        <span class="doc-check-level">${LEVEL_TEXT[item.level] || '提示'}</span>
+        <div><b>${escapeHtml(item.title)}</b>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ''}</div>
+      </li>`;
+
+    const aiBlock = () => {
+      if (!ai) return '';
+      if (!ai.ok) {
+        return `<p class="doc-check-ai is-muted">AI 复核未执行：${escapeHtml(ai.reason || '未知原因')}（上面的结果来自本地规则）</p>`;
+      }
+      const list = Array.isArray(ai.issues) ? ai.issues : [];
+      if (!list.length) {
+        return `<p class="doc-check-ai is-ok">AI 复核（${escapeHtml(engine) }）：没有补充意见，与本地规则一致。</p>`;
+      }
+      return `<div class="doc-check-ai"><b>AI 复核（${escapeHtml(engine)}）补充 ${list.length} 条</b>
+        <ul>${list
+          .map(
+            (item) =>
+              `<li class="doc-check-item is-${item.level === 'error' ? 'error' : 'warn'}">
+                <span class="doc-check-level">${item.level === 'error' ? '必须改' : '建议核对'}</span>
+                <div><b>${escapeHtml(item.title || '')}</b>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ''}</div>
+              </li>`
+          )
+          .join('')}</ul></div>`;
+    };
+
+    container.hidden = false;
+    container.innerHTML = `
+      <div class="doc-check-head">
+        <span class="doc-check-badge ${badge.cls}">${badge.text}</span>
+        <span class="doc-check-meta">${escapeHtml(payload.label || '')} · 本地规则 ${issues.length} 条${
+          elapsed ? ` · ${elapsed} ms` : ''
+        }</span>
+      </div>
+      ${issues.length ? `<ul class="doc-check-list">${issues.map(row).join('')}</ul>` : '<p class="doc-check-empty">没有命中任何规则：金额勾稽、日期顺序、条款与港口都对得上。</p>'}
+      ${aiBlock()}`;
+
+    container.querySelectorAll('[data-target]').forEach((node) => {
+      node.addEventListener('click', () => {
+        const selector = decodeURIComponent(node.dataset.target || '');
+        if (!selector) return;
+        const target = document.querySelector(selector);
+        if (!target) return;
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.focus({ preventScroll: true });
+        target.classList.add('is-flash');
+        window.setTimeout(() => target.classList.remove('is-flash'), 1600);
+      });
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => {
+      const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+      return map[c];
+    });
+  }
+
+  function setBusy(container, text) {
+    if (!container) return;
+    container.hidden = false;
+    container.innerHTML = `<p class="doc-check-busy"><i></i>${escapeHtml(text)}</p>`;
+  }
+
+  /* ---------------- 入口 ---------------- */
+
+  async function run(kind, options = {}) {
+    const model = kind === 'pi' ? piModel() : docModel(options.docId || window.DocApp?.getDocId?.());
+    const container = document.getElementById(kind === 'pi' ? 'piCheckResult' : 'docCheckResult');
+    const button = document.getElementById(kind === 'pi' ? 'piCheckDoc' : 'docCheck');
+    const started = Date.now();
+    if (button) button.disabled = true;
+    setBusy(container, '正在按出口单据规则检查…');
+
+    const issues = rulesFor(model);
+    let ai = null;
+    let engine = 'none';
+    if (model) {
+      setBusy(container, '本地规则已跑完，正在让 AI 复核…');
+      const review = await aiReview(model, issues);
+      ai = review;
+      engine = review.engine || 'none';
+      if (review.ok && Array.isArray(review.issues)) {
+        // 和本地规则重复的条目不重复展示
+        const seen = new Set(issues.map((row) => String(row.title).replace(/\s/g, '')));
+        ai.issues = review.issues.filter((row) => row.title && !seen.has(String(row.title).replace(/\s/g, '')));
+      }
+    }
+
+    const payload = {
+      issues,
+      ai,
+      engine,
+      label: model ? model.label : '',
+      elapsed: Date.now() - started,
+    };
+    render(container, payload);
+    if (button) button.disabled = false;
+    return { issues, ai, engine };
+  }
+
+  function bind() {
+    const piBtn = document.getElementById('piCheckDoc');
+    const docBtn = document.getElementById('docCheck');
+    if (piBtn && piBtn.dataset.bound !== '1') {
+      piBtn.dataset.bound = '1';
+      piBtn.addEventListener('click', () => run('pi'));
+    }
+    if (docBtn && docBtn.dataset.bound !== '1') {
+      docBtn.dataset.bound = '1';
+      docBtn.addEventListener('click', () => run('doc'));
+    }
+  }
+
+  window.DocCheck = { run, bind, rulesFor, piModel, docModel, compact };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+  else window.setTimeout(bind, 400);
+})();
