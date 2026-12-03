@@ -1,0 +1,13 @@
+const fs = require('fs');
+const { MiniWebSocket } = require('./_mini-ws');
+const cfg = JSON.parse(fs.readFileSync(process.env.USERPROFILE + '\\.accio\\accounts\\1780355222\\.accio\\runtime\\gateway-cli.json', 'utf8'));
+const auth = 'Basic ' + Buffer.from(cfg.username + ':' + cfg.password).toString('base64');
+const clientId = 'yanjie-probe-' + Date.now();
+const ws = new MiniWebSocket('ws://127.0.0.1:4097/websocket/connect?clientId=' + clientId, { Authorization: auth });
+ws.on('open', () => console.log('OPEN clientId=' + clientId));
+ws.on('rejected', (r) => console.log('REJECTED', r.status, r.body));
+ws.on('message', (m) => console.log('MSG', m.length > 600 ? m.slice(0, 600) + '…' : m));
+ws.on('error', (e) => console.log('ERR', e.message));
+ws.on('close', () => console.log('CLOSE'));
+ws.connect();
+setTimeout(() => { ws.close(); process.exit(0); }, 7000);

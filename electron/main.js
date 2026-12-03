@@ -18,6 +18,7 @@ const path = require('node:path');
 
 const accioBridge = require('./accio-bridge');
 const { parseImageTemplate } = require('./image-template');
+const { accioChat } = require('./accio-chat');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
@@ -1474,9 +1475,25 @@ function registerDeepseekIpc() {
         inference = { available: false, route: '', reason: String((error && error.message) || error) };
       }
     }
+    // 顺带把「对话通道」的绑定情况带出来：握手成功才有 connectionId + binding token
+    let stream = { ready: false, hasBinding: false, connectionId: '' };
+    if (bridge.configured) {
+      try {
+        accioChat.configure({ endpoint: accioBridge.gatewayBase(), token: await accioBridge.authHeader() });
+        const state = await accioChat.open();
+        stream = {
+          ready: Boolean(state.ready),
+          hasBinding: Boolean(state.hasBinding),
+          connectionId: state.connectionId || '',
+        };
+      } catch (error) {
+        stream = { ready: false, hasBinding: false, connectionId: '', reason: String((error && error.message) || error) };
+      }
+    }
     const config = readDeepseekConfig();
     return {
       accio: {
+        stream,
         configured: Boolean(bridge.configured),
         running: Boolean(bridge.running),
         reachable: Boolean(bridge.lastProbe?.reachable || inference.available),
@@ -1496,10 +1513,23 @@ function registerDeepseekIpc() {
     const messages = sanitizeMessages(payload?.messages);
     if (!messages.length) return { ok: false, reason: '消息为空', engine: 'none' };
     try {
-      const probe = await accioBridge.inferenceProbe();
-      if (probe.available) {
-        const out = await accioBridge.chat(messages);
-        if (out.ok) return { ok: true, text: out.text, engine: 'Accio', route: out.route };
+      const bridge = accioBridge.status();
+      if (bridge.configured) {
+        const last = [...messages].reverse().find((message) => message.role === 'user');
+        const accio = await askAccio((last && last.content) || '', { conversationId: payload?.conversationId });
+        if (accio.ok && String(accio.text || '').trim()) {
+          return {
+            ok: true,
+            text: accio.text,
+            engine: 'Accio',
+            conversationId: accio.conversationId,
+            usage: accio.usage || null,
+          };
+        }
+        if (accio.error && !/超时/.test(accio.error)) {
+          // 网关在但这次没成，说明原因，别吞掉
+          return { ok: false, engine: 'none', code: 'ACCIO_TURN_FAILED', reason: accio.error };
+        }
       }
       const config = readDeepseekConfig();
       if (!config.fallbackToDeepseek) {
@@ -1507,7 +1537,7 @@ function registerDeepseekIpc() {
           ok: false,
           code: 'NO_ACCIO_INFERENCE',
           engine: 'none',
-          reason: 'Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。',
+          reason: 'Accio 对话通道没有返回结果。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。',
         };
       }
       const apiKey = config.disconnected ? '' : decryptSecret(config.apiKey);
@@ -1527,11 +1557,20 @@ function registerDeepseekIpc() {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
     const messages = buildReviewPrompt(payload);
     try {
-      const probe = await accioBridge.inferenceProbe();
-      if (probe.available) {
-        const out = await accioBridge.chat(messages);
-        if (out.ok) {
-          return { ok: true, engine: 'Accio', route: out.route, issues: normalizeIssues(out.text) };
+      const bridge = accioBridge.status();
+      if (bridge.configured) {
+        const last = [...messages].reverse().find((message) => message.role === 'user');
+        const accio = await askAccio((last && last.content) || '', { conversationId: payload?.conversationId });
+        if (accio.ok && String(accio.text || '').trim()) {
+          return {
+            ok: true,
+            engine: 'Accio',
+            conversationId: accio.conversationId,
+            issues: normalizeIssues(accio.text),
+          };
+        }
+        if (accio.error && !/超时/.test(accio.error)) {
+          return { ok: false, engine: 'none', reason: accio.error };
         }
       }
       const config = readDeepseekConfig();
@@ -1552,6 +1591,21 @@ function registerDeepseekIpc() {
       return { ok: false, engine: 'none', reason: String((error && error.message) || error) };
     }
   });
+}
+
+/* 走 Accio 自己那条对话通道（WS 握手拿绑定令牌 → /chat/send-query → 观察会话流）
+   注意：每次都是一次完整 agent 运行，扣 Accio 积分 */
+async function askAccio(question, options = {}) {
+  try {
+    accioChat.configure({ endpoint: accioBridge.gatewayBase(), token: await accioBridge.authHeader() });
+    const out = await accioChat.ask({
+      question,
+      conversationId: options.conversationId || accioChat.status().conversationId || '',
+    });
+    return out;
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) };
+  }
 }
 
 /* 非流式补全，给「检查单据」和 Accio 兜底用 */
@@ -3608,6 +3662,41 @@ async function runSmokeTest(win) {
       };
     })()`
   );
+
+  // Accio 对话通道：握手拿到的 connectionId / 绑定令牌是 /chat/send-query 的前置条件
+  await runCheck(
+    'accio-chat-bind',
+    `(async function () {
+      const engine = await window.desktop.aiEngine();
+      const stream = (engine && engine.accio && engine.accio.stream) || {};
+      return {
+        ok: Boolean(stream.ready && stream.hasBinding && String(stream.connectionId || '').length > 4),
+        ready: stream.ready,
+        hasBinding: stream.hasBinding,
+        connectionId: String(stream.connectionId || '').slice(0, 18),
+        reason: stream.reason || '',
+      };
+    })()`
+  );
+
+  // 可选：真的发一条问 Accio（会扣积分、要 10–60 秒），只在我显式打开时才跑
+  if (process.env.YANJIE_SMOKE_ACCIO === '1') {
+    await runCheck(
+      'accio-chat-answer',
+      `(async function () {
+        const out = await window.desktop.aiAsk({
+          messages: [{ role: 'user', content: '只回一句话：言界接入成功。不要调用任何工具。' }],
+        });
+        return {
+          ok: Boolean(out && out.ok && /接入成功/.test(String(out.text || ''))),
+          engine: out && out.engine,
+          text: String((out && out.text) || '').slice(0, 80),
+          conversationId: String((out && out.conversationId) || '').slice(0, 30),
+          reason: (out && out.reason) || '',
+        };
+      })()`
+    );
+  }
 
   // 报价单也能自检：走 UI 路径跑一遍，并直接验两条规则（有效期 / 单号格式），
   // 同时确认报价单不会误报只有出口单据才有的 ETD、收货人这类条目
