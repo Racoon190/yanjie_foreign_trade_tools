@@ -52,6 +52,20 @@ function readConfig(file) {
  * @param {object} input {scriptPath, command, args}
  * @returns {{ok:boolean, changed:boolean, file?:string, reason?:string, entry?:object}}
  */
+function stillValid(entry) {
+  const slots = [].concat(entry.command || [], entry.args || []);
+  if (!slots.length) return false;
+  return slots.every((item) => {
+    if (!item || typeof item !== 'string') return false;
+    if (!/[\\/]/.test(item)) return true; // 裸命令名（node）交给 PATH，不算失效
+    try {
+      return fs.existsSync(item);
+    } catch {
+      return false;
+    }
+  });
+}
+
 function ensure(input = {}) {
   const scriptPath = input.scriptPath;
   if (!scriptPath) return { ok: false, changed: false, reason: '缺少脚本路径' };
@@ -74,6 +88,19 @@ function ensure(input = {}) {
   };
 
   const current = data.servers[SERVER_NAME];
+
+  // 便携版每次解压到临时目录、冒烟跑在 dist\win-unpacked 下：这些路径下次就没了。
+  // 已有登记若本身指向仍然存在的文件，就别用临时路径覆盖它。
+  if (input.ephemeral && current && stillValid(current)) {
+    return {
+      ok: true,
+      changed: false,
+      file,
+      reason: '当前运行在临时/构建目录，保留已有登记',
+      entry: current,
+    };
+  }
+
   const same =
     current &&
     JSON.stringify(current.command) === JSON.stringify(desired.command) &&

@@ -1630,6 +1630,14 @@ function registerDeepseekIpc() {
 
 /* 把随包的 MCP 脚本释放到用户数据目录，并自动登记到 Accio；
    换机器 / 换账号 / Accio 升级后都会在启动时重跑一次，缺了就补、路径变了就更新 */
+function isEphemeralPath(target) {
+  const value = String(target || '').toLowerCase();
+  if (!value) return false;
+  const temp = String(os.tmpdir() || '').toLowerCase();
+  if (temp && value.startsWith(temp)) return true;
+  return value.includes('\\dist\\win-unpacked\\') || value.includes('/dist/win-unpacked/');
+}
+
 function ensureYanjieMcp() {
   try {
     const source = path.join(__dirname, 'yanjie-mcp.js');
@@ -1641,6 +1649,8 @@ function ensureYanjieMcp() {
       scriptPath: target,
       command: process.execPath,
       environment: { ELECTRON_RUN_AS_NODE: '1' },
+      // dist\win-unpacked 与便携版解压目录都是临时的，不能拿它们覆盖用户已有的登记
+      ephemeral: isEphemeralPath(process.execPath),
     });
     console.log('[mcp] 言界 MCP 登记：', JSON.stringify({ ok: result.ok, changed: result.changed, file: result.file }));
     return { ...result, scriptPath: target };
