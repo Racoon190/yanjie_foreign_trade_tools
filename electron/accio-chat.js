@@ -175,12 +175,15 @@ class AccioChat {
     this.ready = false;
     this.listening = new Set();
     this.conversationId = '';
+    // 握手里的 version 用网关自报的应用版本，换机器/升级后不会因为写死而失配
+    this.version = '0.39.3';
   }
 
-  configure({ endpoint, token }) {
+  configure({ endpoint, token, version }) {
     const changed = endpoint !== this.endpoint || token !== this.token;
     this.endpoint = endpoint || '';
     this.token = token || '';
+    if (version) this.version = version;
     if (changed) this.reset();
   }
 
@@ -224,7 +227,7 @@ class AccioChat {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('连接 Accio 网关超时')), OPEN_TIMEOUT);
       socket.on('open', () => {
-        socket.send({ type: 'hello', version: '0.39.3', clientId, clientType: 'desktop' });
+        socket.send({ type: 'hello', version: this.version, clientId, clientType: 'desktop' });
       });
       socket.on('message', (raw) => {
         let msg = null;

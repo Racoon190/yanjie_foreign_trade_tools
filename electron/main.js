@@ -1479,7 +1479,11 @@ function registerDeepseekIpc() {
     let stream = { ready: false, hasBinding: false, connectionId: '' };
     if (bridge.configured) {
       try {
-        accioChat.configure({ endpoint: accioBridge.gatewayBase(), token: await accioBridge.authHeader() });
+        accioChat.configure({
+          endpoint: await accioBridge.gatewayEndpoint(),
+          token: await accioBridge.authHeader(),
+          version: (bridge.lastProbe && bridge.lastProbe.appVersion) || '',
+        });
         const state = await accioChat.open();
         stream = {
           ready: Boolean(state.ready),
@@ -1598,7 +1602,11 @@ function registerDeepseekIpc() {
    注意：每次都是一次完整 agent 运行，扣 Accio 积分 */
 async function askAccio(question, options = {}) {
   try {
-    accioChat.configure({ endpoint: accioBridge.gatewayBase(), token: await accioBridge.authHeader() });
+    accioChat.configure({
+      endpoint: await accioBridge.gatewayEndpoint(),
+      token: await accioBridge.authHeader(),
+      version: (accioBridge.status().lastProbe || {}).appVersion || '',
+    });
     const out = await accioChat.ask({
       question,
       conversationId: options.conversationId || accioChat.status().conversationId || '',

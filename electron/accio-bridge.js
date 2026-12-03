@@ -519,10 +519,32 @@ function stop() {
 }
 
 // 供 accio-chat 复用：直接拿现成的 Basic 头，避免重复扫描凭据文件
+// 凭据文件里如果带 url，就以它为准（换机器时网关端口可能不是 4097）
+async function gatewayEndpoint() {
+  try {
+    const cred = await resolveAuth();
+    if (cred && cred.url && /^https?:\/\//i.test(cred.url)) return cred.url.replace(/\/+$/, '');
+  } catch {
+    /* 落到默认地址 */
+  }
+  return gatewayBase();
+}
+
 async function authHeader() {
   const cred = await resolveAuth();
   return cred ? basicHeader(cred) : '';
 }
 
-module.exports = { start, stop, configure, status, probe, inferenceProbe, chat, authHeader, gatewayBase };
+module.exports = {
+  start,
+  stop,
+  configure,
+  status,
+  probe,
+  inferenceProbe,
+  chat,
+  authHeader,
+  gatewayBase,
+  gatewayEndpoint,
+};
 
