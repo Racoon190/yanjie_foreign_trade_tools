@@ -1216,8 +1216,35 @@ function previewZoomValue() {
   return Math.min(2, Math.max(0.5, raw));
 }
 
+/* 面板宽度 / A4 宽 = 刚好放得下的比例 */
+function fittedPreviewZoom() {
+  const pane = document.querySelector('.quote-paper-scroll');
+  if (!pane) return 1;
+  const available = pane.clientWidth - 56;
+  if (!available || available <= 0) return 1;
+  return Math.max(0.4, Math.min(1, available / 794));
+}
+
+function previewZoomAuto() {
+  try {
+    return window.localStorage.getItem('yanjie:preview:zoom:auto') !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function setPreviewZoomAuto(on) {
+  try {
+    window.localStorage.setItem('yanjie:preview:zoom:auto', on ? '1' : '0');
+  } catch {
+    /* 忽略 */
+  }
+}
+
 function applyPreviewZoom(value) {
-  const zoom = value || previewZoomValue();
+  // 手动调过就不再自动适配，否则每次重绘都会被拉回去
+  if (value) setPreviewZoomAuto(false);
+  const zoom = value || (previewZoomAuto() ? fittedPreviewZoom() : previewZoomValue());
   const targets = document.querySelectorAll('.quote-paper-scroll .quote-paper');
   for (const node of targets) {
     node.style.zoom = zoom === 1 ? '' : String(zoom);
@@ -1225,6 +1252,11 @@ function applyPreviewZoom(value) {
   const labels = document.querySelectorAll('[id^="previewZoomLabel"]');
   for (const label of labels) label.textContent = Math.round(zoom * 100) + '%';
 }
+
+// 窗口尺寸变了就重算，前提是用户没手动调过
+window.addEventListener('resize', () => {
+  if (previewZoomAuto()) applyPreviewZoom();
+});
 
 let ctrlHeld = false;
 

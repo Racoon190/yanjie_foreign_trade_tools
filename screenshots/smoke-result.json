@@ -21,14 +21,14 @@
         },
         "tabHistory": [
           {
-            "at": 1796267671614,
+            "at": 1796268034289,
             "key": "translate",
-            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2459:3)"
+            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2491:3)"
           },
           {
-            "at": 1796267687655,
+            "at": 1796268050316,
             "key": "translate",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           }
         ],
         "ui": {
@@ -176,19 +176,19 @@
         },
         "tabHistory": [
           {
-            "at": 1796267671614,
+            "at": 1796268034289,
             "key": "translate",
-            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2459:3)"
+            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2491:3)"
           },
           {
-            "at": 1796267687655,
+            "at": 1796268050316,
             "key": "translate",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267695287,
+            "at": 1796268057976,
             "key": "currency",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           }
         ],
         "ui": {
@@ -336,24 +336,24 @@
         },
         "tabHistory": [
           {
-            "at": 1796267671614,
+            "at": 1796268034289,
             "key": "translate",
-            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2459:3)"
+            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2491:3)"
           },
           {
-            "at": 1796267687655,
+            "at": 1796268050316,
             "key": "translate",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267695287,
+            "at": 1796268057976,
             "key": "currency",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267702947,
+            "at": 1796268065620,
             "key": "time",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           }
         ],
         "ui": {
@@ -501,29 +501,29 @@
         },
         "tabHistory": [
           {
-            "at": 1796267671614,
+            "at": 1796268034289,
             "key": "translate",
-            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2459:3)"
+            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2491:3)"
           },
           {
-            "at": 1796267687655,
+            "at": 1796268050316,
             "key": "translate",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267695287,
+            "at": 1796268057976,
             "key": "currency",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267702947,
+            "at": 1796268065620,
             "key": "time",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267710635,
+            "at": 1796268073255,
             "key": "chat",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           }
         ],
         "ui": {
@@ -671,34 +671,34 @@
         },
         "tabHistory": [
           {
-            "at": 1796267671614,
+            "at": 1796268034289,
             "key": "translate",
-            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2459:3)"
+            "stackLine": "at bootstrap (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2491:3)"
           },
           {
-            "at": 1796267687655,
+            "at": 1796268050316,
             "key": "translate",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267695287,
+            "at": 1796268057976,
             "key": "currency",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267702947,
+            "at": 1796268065620,
             "key": "time",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267710635,
+            "at": 1796268073255,
             "key": "chat",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           },
           {
-            "at": 1796267718280,
+            "at": 1796268080899,
             "key": "quote",
-            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2503:5) <-     at <anonymous>:1:20"
+            "stackLine": "at Object.activate (file:///C:/Users/Administrator/AccioWork/2026-12-02-11-17-52-734-121b6da7/repo/src/app.js:2535:5) <-     at <anonymous>:1:20"
           }
         ],
         "ui": {
@@ -920,13 +920,13 @@
       "value": {
         "ok": true,
         "totals": {
-          "EXW": 335.1,
-          "FOB": 410.16,
-          "CFR": 760.16,
-          "CIF": 1390.16,
-          "DDP": 2390.16
+          "EXW": 335.09,
+          "FOB": 410.14,
+          "CFR": 760.14,
+          "CIF": 1390.14,
+          "DDP": 2390.14
         },
-        "domesticInQuote": 75.06,
+        "domesticInQuote": 75.05,
         "checks": {
           "exwToFob": true,
           "fobToCfr": true,
@@ -958,8 +958,8 @@
         ],
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\WANCHI-PI-20261203-001-Al Noor Trading LLC-EN.pdf",
-            "name": "WANCHI-PI-20261203-001-Al Noor Trading LLC-EN.pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\WANCHI-PI-20261203-001-Al Noor Trading LLC-EN (1).pdf",
+            "name": "WANCHI-PI-20261203-001-Al Noor Trading LLC-EN (1).pdf"
           }
         ]
       }
@@ -1037,12 +1037,12 @@
           "ok": true,
           "files": [
             {
-              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (16).pdf",
-              "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (16).pdf"
+              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (17).pdf",
+              "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (17).pdf"
             },
             {
-              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (16).pdf",
-              "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (16).pdf"
+              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (17).pdf",
+              "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (17).pdf"
             }
           ]
         },
@@ -1050,12 +1050,12 @@
           "ok": true,
           "files": [
             {
-              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (16).xlsx",
-              "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (16).xlsx"
+              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (17).xlsx",
+              "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (17).xlsx"
             },
             {
-              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (16).xlsx",
-              "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (16).xlsx"
+              "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (17).xlsx",
+              "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (17).xlsx"
             }
           ]
         }

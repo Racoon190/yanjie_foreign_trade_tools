@@ -97,13 +97,13 @@
     "value": {
       "ok": true,
       "totals": {
-        "EXW": 335.1,
-        "FOB": 410.16,
-        "CFR": 760.16,
-        "CIF": 1390.16,
-        "DDP": 2390.16
+        "EXW": 335.09,
+        "FOB": 410.14,
+        "CFR": 760.14,
+        "CIF": 1390.14,
+        "DDP": 2390.14
       },
-      "domesticInQuote": 75.06,
+      "domesticInQuote": 75.05,
       "checks": {
         "exwToFob": true,
         "fobToCfr": true,
@@ -135,8 +135,8 @@
       ],
       "files": [
         {
-          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\WANCHI-PI-20261203-001-Al Noor Trading LLC-EN.pdf",
-          "name": "WANCHI-PI-20261203-001-Al Noor Trading LLC-EN.pdf"
+          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\WANCHI-PI-20261203-001-Al Noor Trading LLC-EN (1).pdf",
+          "name": "WANCHI-PI-20261203-001-Al Noor Trading LLC-EN (1).pdf"
         }
       ]
     }
@@ -214,12 +214,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (16).pdf",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (16).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (17).pdf",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (17).pdf"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (16).pdf",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (16).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (17).pdf",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (17).pdf"
           }
         ]
       },
@@ -227,12 +227,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (16).xlsx",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (16).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (17).xlsx",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (17).xlsx"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (16).xlsx",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (16).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (17).xlsx",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (17).xlsx"
           }
         ]
       }

@@ -701,7 +701,10 @@ body[data-tab="quote"] .status-light {
 }
 
 .quote-paper {
-  width: min(100%, 492px);
+  /* A4 版心按 794px 排，窄面板靠自动缩放看全，不再把内容挤成一条竖线 */
+  width: 794px;
+  min-width: 794px;
+  max-width: 794px;
   min-height: 642px;
   margin: 0 auto;
   padding: 30px 28px 24px;
