@@ -2437,7 +2437,14 @@ async function runSmokeTest(win) {
 
   // 图生模板：一张单据照片 → 版式块 + 字段绑定 → 能真的铺到纸面上
   {
-    const sample = path.join(__dirname, '..', 'tools', 'sample-quotation.png');
+    // 样张随包放在 assets 里，asar 内的路径 PowerShell 读不到（OCR 会空），先落到临时目录
+    const sampleSource = path.join(__dirname, '..', 'assets', 'templates', 'sample-quotation.png');
+    const sample = path.join(os.tmpdir(), 'yanjie-smoke-quotation.png');
+    try {
+      fs.copyFileSync(sampleSource, sample);
+    } catch (error) {
+      console.error('[smoke] 复制样张失败:', error.message);
+    }
     try {
       const parsed = await parseImageTemplate(sample);
       assertions.push({
