@@ -1744,6 +1744,27 @@ function registerIpc() {
     }
   });
 
+  /* 草稿镜像：渲染进程存在 localStorage，外部 MCP / 脚本读不到；
+     这里同步落一份 JSON，让「言界 MCP」这类外部通道能拿到同一份数据 */
+  ipcMain.handle('draft:sync', (event, payload = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const kind = String(payload.kind || '').replace(/[^a-z0-9_-]/gi, '');
+    if (!kind) return { ok: false, message: '缺少单据类型' };
+    const dir = path.join(USER_DATA_DIR, 'drafts');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${kind}.json`);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ kind, savedAt: new Date().toISOString(), data: payload.data || {} }, null, 2),
+        'utf8'
+      );
+      return { ok: true, file };
+    } catch (error) {
+      return { ok: false, message: String((error && error.message) || error) };
+    }
+  });
+
   ipcMain.handle('template:parse', async (_event, filePath) => {
     try {
       if (!filePath || !fs.existsSync(filePath)) return { ok: false, message: '文件不存在' };

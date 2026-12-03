@@ -11,6 +11,9 @@
   - 单据类型分流修正：报价单不会再误报 ETD / ETA / 收货人 / 毛重这类只有出口单据才有的条目。
 - **修掉一个真实误报**：PI 单号改成 `WANCHI-PI-YYYYMMDD-NNN` 之后，旧规则仍在按 `PI-YYYYMMDD-NNN`
   校验，导致每张 PI 都被提示「单号不是标准格式」；现在两种格式都认，报价单认 `WANCHI-Q-…`。
+- **草稿镜像 + 言界 MCP**：每次自动保存把草稿同步一份 JSON 到 `<userData>/drafts/`，
+  并新增 `tools/yanjie-mcp.js`（stdio，零依赖）暴露 `yanjie_list_documents` / `yanjie_get_document`，
+  外部 MCP 客户端（Accio Work 等）因此能读到言界里正在做的单据，再做逐条复核。
 - 冒烟新增 `doc-check-quote`（走 UI 跑一遍 + 直接验有效期与单号两条规则 + 断言不误报单据专属条目），
   共 47 条全部通过。
 

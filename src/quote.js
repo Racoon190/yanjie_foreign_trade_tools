@@ -1663,6 +1663,7 @@ ${window.YANJIE_PAPER_CSS || ''}
   function saveNow() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(quoteState));
+      window.desktop?.syncDraft?.('quote', quoteState);
       // 报价方的改动同步到设置页，两个入口看到的是同一份资料。
       // bank 只在设置页维护（PI 用），这里原样带过去，不能被报价单的字段集合抹掉。
       const existingProfile = readStoredProfile() || {};

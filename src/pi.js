@@ -346,6 +346,7 @@
   function saveNow() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(piState));
+      window.desktop?.syncDraft?.('pi', piState);
       if (elementCache?.saveState) {
         elementCache.saveState.innerHTML = `<span></span>已自动保存 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
       }
