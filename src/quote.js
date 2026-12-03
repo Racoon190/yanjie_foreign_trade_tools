@@ -1953,6 +1953,9 @@ ${window.YANJIE_PAPER_CSS || ''}
     saveToLibrary,
     applySellerProfile,
     getSellerProfile,
+    // 检查单据要用原始录入 + 测算结果；都不做引用外泄，返回深拷贝
+    getData: () => JSON.parse(JSON.stringify(quoteState || {})),
+    getComputed: () => computeQuote(),
     getPreviewLanguage: () => previewLanguage,
     setPreviewLanguage: (language) => {
       previewLanguage = language === 'en' ? 'en' : 'zh';

@@ -678,6 +678,14 @@
                      <div class="quote-paper-scroll">
                        <article class="quote-paper" id="quotePaper"></article>
                      </div>
+                     <div class="doc-check-bar">
+                       <button class="doc-check-btn" id="quoteCheckDoc" type="button">
+                         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 12.5l2.2 2.2L15.5 10" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.6" /></svg>
+                         检查报价单
+                       </button>
+                       <span class="doc-check-tip">本地规则打底：金额勾稽、条款口径、有效期与汇率；AI 复核需模型</span>
+                     </div>
+                     <div class="doc-check-result" id="quoteCheckResult" hidden></div>
                    </div>
                  </div>
 
@@ -1061,7 +1069,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.5</span>
+            <span id="appVersion">v1.12.6</span>
           </div>
         </footer>
       </main>

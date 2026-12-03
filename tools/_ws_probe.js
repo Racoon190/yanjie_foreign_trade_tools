@@ -1,0 +1,11 @@
+const fs = require('fs');
+const cfg = JSON.parse(fs.readFileSync(process.env.USERPROFILE + '\\.accio\\accounts\\1780355222\\.accio\\runtime\\gateway-cli.json', 'utf8'));
+const b64 = Buffer.from(cfg.username + ':' + cfg.password).toString('base64');
+const url = 'ws://127.0.0.1:4097/websocket/connect';
+const ws = new WebSocket(url, { headers: { Authorization: 'Basic ' + b64 } });
+let n = 0;
+ws.onopen = () => console.log('OPEN');
+ws.onmessage = (e) => { n++; console.log('MSG', String(e.data).slice(0, 500)); };
+ws.onerror = (e) => console.log('ERR', e.message || e.type);
+ws.onclose = (e) => console.log('CLOSE', e.code, e.reason);
+setTimeout(() => { console.log('done, frames=', n); process.exit(0); }, 6000);

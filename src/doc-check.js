@@ -62,6 +62,41 @@
     };
   }
 
+  function quoteModel() {
+    const data = window.QuoteApp?.getData?.() || {};
+    const computed = window.QuoteApp?.getComputed?.() || {};
+    const items = Array.isArray(computed.items) ? computed.items : [];
+    return {
+      kind: 'quote',
+      label: '报价单',
+      buyer: data.customer || '',
+      buyerAddress: '',
+      buyerContact: data.contact || '',
+      buyerPhone: '',
+      buyerEmail: '',
+      items,
+      currency: data.currency || 'USD',
+      subtotal: round2(computed.subtotal),
+      freight: round2(computed.freightIncluded),
+      insurance: round2(computed.insuranceIncluded),
+      total: round2(computed.total),
+      term: String(data.tradeTerm || 'FOB').toUpperCase(),
+      portLoading: '',
+      portDestination: data.destination || '',
+      piNo: data.quoteNo || '',
+      quoteNo: data.quoteNo || '',
+      date: data.date || '',
+      validityDays: num(data.validityDays),
+      validUntil: computed.validUntil || '',
+      rate: num(computed.rate),
+      grossProfit: computed.grossProfit,
+      grossMargin: computed.grossMargin,
+      belowCostCount: num(computed.belowCostCount),
+      tradeTermRule: computed.termRule || {},
+      source: 'quote',
+    };
+  }
+
   function docModel(docId) {
     const snapshot = window.DocApp?.snapshot?.(docId);
     if (!snapshot) return null;
@@ -82,6 +117,7 @@
         )
       );
     }
+    if (model.kind === 'quote') return;
     const expected = round2(model.subtotal + model.freight + model.insurance);
     if (Math.abs(expected - model.total) > 0.02) {
       out.push(
@@ -106,7 +142,17 @@
         out.push(issue('error', `第 ${no} 行没有货描`, '商业发票与合同都要求写清品名与规格', ''));
       }
       if (num(item.qty) <= 0) out.push(issue('error', `第 ${no} 行数量为 0`, '数量必须有值', ''));
+      if (blank(item.unit)) out.push(issue('warn', `第 ${no} 行没有计量单位`, '客户按 PCS / SET / UNIT 下单，缺单位容易产生歧义', ''));
       if (num(item.unitPrice) <= 0) out.push(issue('warn', `第 ${no} 行单价为 0`, '免费样品请在备注里说明，否则客户会认为漏报价', ''));
+      const hs = String(item.hsCode || '').replace(/\s|\./g, '');
+      if (hs && !/^\d{4,10}$/.test(hs)) {
+        out.push(issue('warn', `第 ${no} 行 HS 编码位数可疑`, `"${item.hsCode}" 去掉点和空格后为 ${hs.length} 位，中国海关口径通常是 10 位`, ''));
+      }
+      const qty = num(item.qty);
+      const price = num(item.unitPrice);
+      if (qty > 0 && price > 0 && item.amount != null && Math.abs(round2(qty * price) - round2(item.amount)) > 0.02) {
+        out.push(issue('error', `第 ${no} 行金额与数量×单价不符`, `${qty} × ${price} = ${round2(qty * price)}，行金额写的是 ${round2(item.amount)}`, ''));
+      }
     });
   }
 
@@ -138,7 +184,15 @@
 
   function checkParties(model, out) {
     if (blank(model.buyer)) out.push(issue('error', '买方名称未填', 'PI 与发票都必须有买方抬头', model.kind === 'pi' ? '#piBuyer' : ''));
-    else if (blank(model.buyerAddress)) out.push(issue('warn', '买方地址未填', '合同与信用证通常要求完整地址', model.kind === 'pi' ? '#piBuyerAddress' : ''));
+    else if (model.kind !== 'quote' && blank(model.buyerAddress)) {
+      out.push(issue('warn', '买方地址未填', '合同与信用证通常要求完整地址', model.kind === 'pi' ? '#piBuyerAddress' : ''));
+    }
+    if (model.kind === 'quote') {
+      if (blank(model.portDestination)) {
+        out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', '#quoteDestination'));
+      }
+      return;
+    }
     const email = model.buyerEmail || '';
     if (email) {
       const message = window.YanJieValidate?.check('email', email);
@@ -149,11 +203,26 @@
       const message = window.YanJieValidate?.check('phone', phone);
       if (message) out.push(issue('warn', '买方电话格式可疑', message, model.kind === 'pi' ? '#piBuyerPhone' : ''));
     }
+    if (['FOB', 'FCA', 'EXW'].includes(model.term) && blank(model.portLoading) && !blank(model.portDestination)) {
+      out.push(
+        issue(
+          'warn',
+          `${model.term} 只到装运港，却只填了目的港`,
+          `当前目的港「${model.portDestination}」。${model.term} 的价格在装运港交货即完成，客户看到会以为含到目的港运费；要么补启运港，要么改成 CIF/CFR`,
+          model.kind === 'pi' ? '#piPortLoading' : ''
+        )
+      );
+    }
     if (blank(model.portLoading)) out.push(issue('warn', '装运港未填', '提单与报关都要用', model.kind === 'pi' ? '#piPortLoading' : ''));
     if (blank(model.portDestination)) out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', model.kind === 'pi' ? '#piPortDestination' : ''));
   }
 
   function checkDates(model, out) {
+    if (model.kind === 'quote') {
+      if (blank(model.date)) out.push(issue('error', '报价日期未填', '有效期从这一天起算', '#quoteDate'));
+      if (model.validityDays <= 0) out.push(issue('warn', '有效期天数为 0', '报价当天就失效，客户来不及决策；建议 15–30 天', '#quoteValidity'));
+      return;
+    }
     if (model.kind === 'pi') {
       if (blank(model.date)) out.push(issue('error', '开立日期未填', 'PI 的生效与有效期都从这一天算', '#piDate'));
       if (model.validityDays <= 0) out.push(issue('warn', '有效期天数为 0', '建议 15–30 天，给客户留决策时间', '#piValidityDays'));
@@ -168,7 +237,7 @@
   }
 
   function checkPacking(model, out) {
-    if (model.kind === 'pi') return;
+    if (model.kind !== 'doc') return;
     if (!num(model.packageCount)) out.push(issue('warn', '件数为 0', '装箱单与提单的件数必须一致', '[data-doc-field="packageCount"]'));
     if (!num(model.grossWeight)) out.push(issue('warn', '毛重未填', '订舱与陆运都需要毛重', '[data-doc-field="grossWeight"]'));
     if (num(model.netWeight) > num(model.grossWeight) && num(model.grossWeight) > 0) {
@@ -180,8 +249,16 @@
   function checkDocNumbers(model, out) {
     if (model.kind === 'pi') {
       if (blank(model.piNo)) out.push(issue('error', 'PI 单号未生成', '导出文件按单号命名，便于检索', '#piNo'));
-      else if (!/^PI-\d{8}-\d{3}$/.test(model.piNo)) {
-        out.push(issue('warn', 'PI 单号不是标准格式', '建议 PI-YYYYMMDD-NNN，客户回头查附件时好认', '#piNo'));
+      else if (!/^(WANCHI-?)?PI-?\d{8}-?\d{3}$/i.test(model.piNo)) {
+        out.push(issue('warn', 'PI 单号不是标准格式', '建议 WANCHI-PI-YYYYMMDD-NNN，客户回头查附件时好认', '#piNo'));
+      }
+      return;
+    }
+    if (model.kind === 'quote') {
+      const no = model.quoteNo || '';
+      if (blank(no)) out.push(issue('error', '报价单号未生成', '导出与回查都靠这个号', '#quoteNo'));
+      else if (!/^(WANCHI-?)?Q-?\d{8}-?\d{3}$/i.test(no)) {
+        out.push(issue('warn', '报价单号不是标准格式', '建议 WANCHI-Q-YYYYMMDD-NNN', '#quoteNo'));
       }
       return;
     }
@@ -207,6 +284,17 @@
     const { depositPct, deposit, balance, total } = model;
     if (depositPct <= 0) out.push(issue('warn', '定金比例为 0', '全额前 T/T 风险较高，建议至少 30%', '#piDepositPct'));
     if (depositPct >= 100) out.push(issue('warn', '定金 100%', '确认客户接受全额预付，否则改 30/70', '#piDepositPct'));
+    const expectedDeposit = round2((total * depositPct) / 100);
+    if (depositPct > 0 && depositPct < 100 && Math.abs(expectedDeposit - deposit) > 0.02) {
+      out.push(
+        issue(
+          'error',
+          '定金比例与定金金额不一致',
+          `${depositPct}% × ${money(total, model.currency)} = ${money(expectedDeposit, model.currency)}，单据上写的是 ${money(deposit, model.currency)}`,
+          '#piDepositPct'
+        )
+      );
+    }
     if (Math.abs(round2(deposit + balance) - total) > 0.02) {
       out.push(issue('error', '定金与余款加起来不等于总额', `${money(deposit, model.currency)} + ${money(balance, model.currency)} ≠ ${money(total, model.currency)}`, ''));
     }
@@ -239,6 +327,25 @@
     }
   }
 
+  function checkQuoteExtras(model, out) {
+    if (model.kind !== 'quote') return;
+    if (!(model.rate > 0) && model.currency !== 'CNY') {
+      out.push(issue('error', '汇率为 0', '没有汇率就没法把人民币成本换成外币报价', '#quoteRate'));
+    }
+    if (num(model.belowCostCount) > 0) {
+      out.push(issue('warn', '有低于成本的报价行', `${model.belowCostCount} 行的报价低于成本价，确认是有意让价还是漏算费用`, ''));
+    }
+    if (model.grossProfit != null && num(model.grossProfit) < 0) {
+      out.push(issue('error', '整单毛利为负', `当前毛利 ${money(model.grossProfit, model.currency)}，发出去就是亏`, '#quoteMetricProfit'));
+    }
+    if (model.validityDays <= 0) {
+      out.push(issue('warn', '有效期天数为 0', '报价当天就失效，客户来不及决策；建议 15–30 天', '#quoteValidity'));
+    }
+    if (blank(model.buyerContact)) {
+      out.push(issue('warn', '客户联系人未填', '报价单抬头只有公司名，客户内部流转时对不上人', '#quoteContact'));
+    }
+  }
+
   function rulesFor(model) {
     const out = [];
     if (!model) return [issue('error', '读不到单据数据', '请先在 PI 页签填写内容', '')];
@@ -251,6 +358,7 @@
     checkDocNumbers(model, out);
     checkPayment(model, out);
     checkConsistency(model, out);
+    checkQuoteExtras(model, out);
 
     // 表单里其它挂了格式校验的字段也一并收进来
     for (const item of window.YanJieValidate?.collect?.(document) || []) {
@@ -400,10 +508,14 @@
 
   /* ---------------- 入口 ---------------- */
 
+  const RESULT_ID = { quote: 'quoteCheckResult', pi: 'piCheckResult', doc: 'docCheckResult' };
+  const BUTTON_ID = { quote: 'quoteCheckDoc', pi: 'piCheckDoc', doc: 'docCheck' };
+
   async function run(kind, options = {}) {
-    const model = kind === 'pi' ? piModel() : docModel(options.docId || window.DocApp?.getDocId?.());
-    const container = document.getElementById(kind === 'pi' ? 'piCheckResult' : 'docCheckResult');
-    const button = document.getElementById(kind === 'pi' ? 'piCheckDoc' : 'docCheck');
+    const model =
+      kind === 'pi' ? piModel() : kind === 'quote' ? quoteModel() : docModel(options.docId || window.DocApp?.getDocId?.());
+    const container = document.getElementById(RESULT_ID[kind] || RESULT_ID.doc);
+    const button = document.getElementById(BUTTON_ID[kind] || BUTTON_ID.doc);
     const started = Date.now();
     if (button) button.disabled = true;
     setBusy(container, '正在按出口单据规则检查…');
@@ -436,8 +548,13 @@
   }
 
   function bind() {
+    const quoteBtn = document.getElementById('quoteCheckDoc');
     const piBtn = document.getElementById('piCheckDoc');
     const docBtn = document.getElementById('docCheck');
+    if (quoteBtn && quoteBtn.dataset.bound !== '1') {
+      quoteBtn.dataset.bound = '1';
+      quoteBtn.addEventListener('click', () => run('quote'));
+    }
     if (piBtn && piBtn.dataset.bound !== '1') {
       piBtn.dataset.bound = '1';
       piBtn.addEventListener('click', () => run('pi'));
@@ -448,7 +565,7 @@
     }
   }
 
-  window.DocCheck = { run, bind, rulesFor, piModel, docModel, compact };
+  window.DocCheck = { run, bind, rulesFor, piModel, quoteModel, docModel, compact };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else window.setTimeout(bind, 400);
