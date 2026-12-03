@@ -122,7 +122,7 @@
       "deposit": 432,
       "balance": 1008,
       "inWords": "SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY",
-      "sample": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com PROFORMA INVOICE PROFORMA INVOICE BUYER / APPLICANT Al Noor Trading LLC Lagos, Nigeria PI NO. PI-20261203-304 2026-12-03 · Valid until 2026-12-17 TRADE TERM FOB PORT OF LOADI"
+      "sample": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com PROFORMA INVOICE PROFORMA INVOICE BUYER / APPLICANT Al Noor Trading LLC Lagos, Nigeria PI NO. PI-20261203-403 2026-12-03 · Valid until 2026-12-17 TRADE TERM FOB PORT OF LOADI"
     }
   },
   {
@@ -135,8 +135,8 @@
       ],
       "files": [
         {
-          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\PI-20261203-304-Al Noor Trading LLC-EN.pdf",
-          "name": "PI-20261203-304-Al Noor Trading LLC-EN.pdf"
+          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\PI-20261203-403-Al Noor Trading LLC-EN.pdf",
+          "name": "PI-20261203-403-Al Noor Trading LLC-EN.pdf"
         }
       ]
     }
@@ -214,12 +214,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (10).pdf",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (10).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (14).pdf",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (14).pdf"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (10).pdf",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (10).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (14).pdf",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (14).pdf"
           }
         ]
       },
@@ -227,12 +227,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (10).xlsx",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (10).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (14).xlsx",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (14).xlsx"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (10).xlsx",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (10).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (14).xlsx",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (14).xlsx"
           }
         ]
       }
@@ -354,8 +354,8 @@
       "exported": true,
       "files": [
         "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (1).pdf",
-        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (2).pdf",
-        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (3).pdf"
+        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (10).pdf",
+        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (11).pdf"
       ],
       "size": 186692
     }
@@ -661,7 +661,7 @@
       ],
       "aiOk": false,
       "engine": "none",
-      "reason": "Accio 网关/chat 是回显接口（原样返回发送内容），没有推理能力；/v1/chat/completions 不存在；也没配置 DeepSeek Key"
+      "reason": "Accio 通道不提供推理，AI 复核未执行（可在设置里允许 DeepSeek 兜底）"
     }
   },
   {
@@ -671,7 +671,7 @@
       "ok": true,
       "aiOk": false,
       "engine": "none",
-      "reason": "Accio 网关/chat 是回显接口（原样返回发送内容），没有推理能力；/v1/chat/completions 不存在；也没配置 DeepSeek Key",
+      "reason": "Accio 通道不提供推理，AI 复核未执行（可在设置里允许 DeepSeek 兜底）",
       "badge": "未发现明显问题",
       "issues": 0
     }
@@ -684,6 +684,28 @@
       "hasBridge": true,
       "note": "已读取 589 字 · 识别到：金额合计",
       "name": "sample-pi-isuzu"
+    }
+  },
+  {
+    "name": "chat-no-silent-deepseek",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "fallbackBefore": false,
+      "code": "NO_ACCIO_INFERENCE",
+      "reason": "Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。"
+    }
+  },
+  {
+    "name": "chat-thinking-feedback",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "userBubble": true,
+      "thinkingText": "",
+      "stopVisible": false,
+      "errorText": "Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。\n在右上角设置里填 Dee",
+      "stopAfter": false
     }
   },
   {
@@ -706,7 +728,7 @@
       "engine": "none",
       "route": "",
       "text": "",
-      "reason": "Accio 网关没有推理接口，且未配置 DeepSeek Key"
+      "reason": "Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。"
     }
   },
   {
@@ -725,7 +747,7 @@
         "hasKey": true,
         "disconnected": false
       },
-      "blockedReason": "已断开 DeepSeek 连接（Key 仍保存在本机，可点「重新连接」）"
+      "blockedReason": "Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSe"
     }
   },
   {
@@ -733,7 +755,7 @@
     "ok": true,
     "value": {
       "running": true,
-      "port": 47821,
+      "port": 47822,
       "gateway": {
         "url": "http://127.0.0.1:4097",
         "configured": true,

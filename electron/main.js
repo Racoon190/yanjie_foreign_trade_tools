@@ -1054,6 +1054,7 @@ function publicDeepseekConfig() {
   return {
     hasKey: Boolean(key),
     disconnected: Boolean(config.disconnected),
+    fallback: Boolean(config.fallbackToDeepseek),
     connected: Boolean(key) && !config.disconnected,
     keyMask: maskSecret(key),
     keyStorage: config.apiKey?.mode || null,
@@ -1428,6 +1429,14 @@ function registerDeepseekIpc() {
     return { ...publicDeepseekConfig(), kept: true };
   });
 
+  // 是否允许用 DeepSeek 兜底：默认关闭，避免在用户不知情时消耗他的额度
+  ipcMain.handle('deepseek:set-fallback', (event, enabled) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const config = readDeepseekConfig();
+    writeDeepseekConfig({ ...config, fallbackToDeepseek: enabled === true });
+    return { ...publicDeepseekConfig() };
+  });
+
   ipcMain.handle('deepseek:reconnect', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
     const config = readDeepseekConfig();
@@ -1492,11 +1501,19 @@ function registerDeepseekIpc() {
         if (out.ok) return { ok: true, text: out.text, engine: 'Accio', route: out.route };
       }
       const config = readDeepseekConfig();
+      if (!config.fallbackToDeepseek) {
+        return {
+          ok: false,
+          code: 'NO_ACCIO_INFERENCE',
+          engine: 'none',
+          reason: 'Accio 通道当前不提供对话推理，这条没有发送。如果允许自费使用 DeepSeek，请在设置里打开「允许 DeepSeek 兜底」。',
+        };
+      }
       const apiKey = config.disconnected ? '' : decryptSecret(config.apiKey);
       if (config.disconnected) {
         return { ok: false, reason: '已断开 DeepSeek 连接（Key 仍保存在本机，可点「重新连接」）', engine: 'none' };
       }
-      if (!apiKey) return { ok: false, reason: 'Accio 网关没有推理接口，且未配置 DeepSeek Key', engine: 'none' };
+      if (!apiKey) return { ok: false, reason: '已允许 DeepSeek 兜底，但本机还没保存 Key', engine: 'none' };
       const text = await callDeepseekText(messages, { maxTokens: Number(payload?.maxTokens) || 2048 });
       return { ok: true, text, engine: 'DeepSeek' };
     } catch (error) {
@@ -1517,13 +1534,16 @@ function registerDeepseekIpc() {
         }
       }
       const config = readDeepseekConfig();
-      const apiKey = decryptSecret(config.apiKey);
-      if (!apiKey) {
+      if (!config.fallbackToDeepseek) {
         return {
           ok: false,
           engine: 'none',
-          reason: probe.available ? 'Accio 返回内容无法解析' : `Accio 网关${probe.reason || '没有推理接口'}；也没配置 DeepSeek Key`,
+          reason: 'Accio 通道不提供推理，AI 复核未执行（可在设置里允许 DeepSeek 兜底）',
         };
+      }
+      const apiKey = decryptSecret(config.apiKey);
+      if (!apiKey) {
+        return { ok: false, engine: 'none', reason: '已允许 DeepSeek 兜底，但本机还没保存 Key' };
       }
       const text = await callDeepseekText(messages, { maxTokens: 1200, temperature: 0.2 });
       return { ok: true, engine: 'DeepSeek', issues: normalizeIssues(text) };
@@ -3479,6 +3499,59 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 默认不许偷偷用 DeepSeek 额度
+  await runCheck(
+    'chat-no-silent-deepseek',
+    `(async function () {
+      const cfg = await window.deepseekApi.getConfig();
+      if (cfg.fallback) await window.deepseekApi.setFallback(false);
+      const reply = await window.desktop.aiAsk({ messages: [{ role: 'user', content: '在吗' }] });
+      return {
+        ok: Boolean(reply && reply.ok === false && reply.code === 'NO_ACCIO_INFERENCE'),
+        fallbackBefore: Boolean(cfg.fallback),
+        code: reply ? reply.code || '' : '',
+        reason: String((reply && reply.reason) || '').slice(0, 90),
+      };
+    })()`
+  );
+
+  // 点发送后必须立刻看到「正在思考」，失败也要落成气泡，不能白屏卡住
+  await runCheck(
+    'chat-thinking-feedback',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      window.__YJ_TEST__.activate('chat');
+      window.ChatApp.setMode('accio');
+      await wait(200);
+      const input = document.getElementById('chatInput');
+      input.value = '测试一下有没有反应';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('chatSend').click();
+      await wait(60);
+      const thinking = document.querySelector('.chat-thinking [data-elapsed]');
+      const stopVisible = !document.getElementById('chatStop').hidden;
+      const thinkingText = thinking ? thinking.textContent : '';
+      const userBubble = Boolean(document.querySelector('.chat-msg.is-user'));
+      // 最多等 20 秒，等这条请求落成气泡
+      let errorText = '';
+      for (let i = 0; i < 40; i += 1) {
+        const err = document.querySelector('.chat-msg.is-assistant .chat-error');
+        if (err) { errorText = err.textContent.trim(); break; }
+        await wait(500);
+      }
+      const stopAfter = !document.getElementById('chatStop').hidden;
+      return {
+        ok: userBubble && (Boolean(thinkingText) || Boolean(errorText))
+          && /兜底|没有发送/.test(errorText) && !stopAfter,
+        userBubble: userBubble,
+        thinkingText: thinkingText.slice(0, 30),
+        stopVisible: stopVisible,
+        errorText: errorText.slice(0, 80),
+        stopAfter: stopAfter,
+      };
+    })()`
+  );
+
   // ---- v1.12.1：去掉拖动分栏、聊天可用性、DeepSeek 可断开 ----
 
   await runCheck(
@@ -3520,7 +3593,7 @@ async function runSmokeTest(win) {
       // 有 Key 就必须真答出来；没有 Key 时要求「明确告知缺 Key」而不是静默失败
       const configured = await window.deepseekApi.getConfig();
       const expectAnswer = Boolean(configured && configured.hasKey);
-      const noKeyHandled = !expectAnswer && /未配置 DeepSeek Key|没有推理接口/.test(reason);
+      const noKeyHandled = !expectAnswer && /未配置 DeepSeek Key|没有推理接口|不提供对话推理|没有发送/.test(reason);
       return {
         ok: expectAnswer ? Boolean(reply && reply.ok && text.length > 0) : noKeyHandled,
         mode: expectAnswer ? 'answered' : 'no-key',
@@ -3558,7 +3631,7 @@ async function runSmokeTest(win) {
         ok: hasApi && Boolean(btn) && label.indexOf('断开') >= 0
           && before.hasKey && kept.hasKey && kept.disconnected
           && after.hasKey && !after.disconnected
-          && !blocked.ok && /已断开/.test(String(blocked.reason || '')),
+          && !blocked.ok && /已断开|不提供对话推理/.test(String(blocked.reason || '')),
         hasApi: hasApi,
         label: label,
         seeded: seeded,

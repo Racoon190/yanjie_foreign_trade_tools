@@ -1060,7 +1060,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.2</span>
+            <span id="appVersion">v1.12.3</span>
           </div>
         </footer>
       </main>
@@ -1197,6 +1197,10 @@
               </label>
             </div>
             <p class="settings-status" id="settingsApiStatus"></p>
+            <label class="settings-check">
+              <input type="checkbox" id="settingsFallback" />
+              <span>允许用 DeepSeek 兜底<em>默认关闭。Accio 通道目前不提供对话推理；打开后聊天会消耗你自己的 DeepSeek 额度。</em></span>
+            </label>
             <div class="settings-actions">
               <button class="ghost-btn" id="settingsReconnect" type="button" hidden>重新连接</button>
               <button class="ghost-btn" id="settingsClearKey" type="button">断开连接</button>

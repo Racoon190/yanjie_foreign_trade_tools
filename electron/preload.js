@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('deepseekApi', {
   testConnection: () => ipcRenderer.invoke('deepseek:test'),
   disconnectKey: () => ipcRenderer.invoke('deepseek:disconnect'),
   reconnectKey: () => ipcRenderer.invoke('deepseek:reconnect'),
+  setFallback: (enabled) => ipcRenderer.invoke('deepseek:set-fallback', enabled),
   forgetKey: () => ipcRenderer.invoke('deepseek:forget'),
   chat: (payload) => ipcRenderer.send('deepseek:chat', payload),
   abort: (requestId) => ipcRenderer.send('deepseek:abort', requestId),

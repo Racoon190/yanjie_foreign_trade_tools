@@ -110,6 +110,7 @@ const elements = {
   settingsClearKey: document.getElementById('settingsClearKey'),
   settingsReconnect: document.getElementById('settingsReconnect'),
   settingsForgetKey: document.getElementById('settingsForgetKey'),
+  settingsFallback: document.getElementById('settingsFallback'),
   settingsSaveKey: document.getElementById('settingsSaveKey'),
   settingsSellerCompany: document.getElementById('settingsSellerCompany'),
   settingsSellerCompanyEn: document.getElementById('settingsSellerCompanyEn'),
@@ -1407,6 +1408,7 @@ async function saveApiSettings() {
 }
 
 function renderKeyButtons(config) {
+  if (elements.settingsFallback) elements.settingsFallback.checked = Boolean(config && config.fallback);
   const hasKey = Boolean(config && config.hasKey);
   const off = Boolean(config && config.disconnected);
   if (elements.settingsClearKey) elements.settingsClearKey.hidden = !hasKey || off;
@@ -2215,6 +2217,19 @@ function bindUi() {
   elements.settingsClearKey?.addEventListener('click', disconnectApi);
   elements.settingsReconnect?.addEventListener('click', reconnectApi);
   elements.settingsForgetKey?.addEventListener('click', forgetApi);
+  elements.settingsFallback?.addEventListener('change', async () => {
+    try {
+      const config = await window.deepseekApi.setFallback(elements.settingsFallback.checked);
+      renderKeyButtons(config);
+      setSettingsStatus(
+        elements.settingsApiStatus,
+        config.fallback ? '已允许 DeepSeek 兜底：聊天会消耗你的 DeepSeek 额度' : '已关闭兜底：聊天只用 Accio 通道'
+      );
+      window.dispatchEvent(new Event('yanjie:deepseek-changed'));
+    } catch (error) {
+      setSettingsStatus(elements.settingsApiStatus, '切换失败：' + String((error && error.message) || error));
+    }
+  });
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
   elements.bankParse?.addEventListener('click', parseBankIntoForm);
   elements.settingsExportChoose?.addEventListener('click', chooseExportDir);

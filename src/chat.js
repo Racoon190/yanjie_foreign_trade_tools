@@ -305,6 +305,10 @@
       : `<div class="chat-msg-meta">${meta.map((item) => `<span>${escapeHtml(item)}</span>`).join('')}
            <button class="chat-msg-copy" type="button" data-copy="${message.id}">复制</button>
          </div>`;
+    const engineBadge =
+      !isUser && message.engineNote && !message.streaming
+        ? `<div class="chat-engine-note">${escapeHtml(message.engineNote)}</div>`
+        : '';
     const errorHtml = message.error
       ? `<div class="chat-error">${escapeHtml(message.error)}
            ${message.retryable ? '<button type="button" data-retry="1">重试</button>' : ''}
@@ -325,6 +329,12 @@
     `;
   }
 
+  function thinkingLabel(message) {
+    const seconds = Math.max(0, Math.round((Date.now() - (message.startedAt || Date.now())) / 1000));
+    const engine = state.engine?.accio?.inference ? 'Accio' : 'Accio 通道';
+    return seconds < 2 ? `${engine} 正在思考…` : `${engine} 正在思考… ${seconds}s`;
+  }
+
   /* Patch only the streaming bubble so history is not re-parsed every delta. */
   function patchStreaming(message) {
     const node = els.messages.querySelector(`[data-id="${message.id}"]`);
@@ -340,7 +350,8 @@
     }
     text.innerHTML = message.content
       ? renderMarkdown(message.content)
-      : '<span class="chat-typing"><i></i><i></i><i></i></span>';
+      : '<div class="chat-thinking"><span class="chat-typing"><i></i><i></i><i></i></span>'
+        + '<em data-elapsed>' + escapeHtml(thinkingLabel(message)) + '</em></div>';
 
     if (message.reasoning) {
       const details = node.querySelector('.chat-reasoning');
@@ -854,12 +865,27 @@
     els.input.value = '';
     autoGrow();
 
-    const assistant = { id: uid(), role: 'assistant', content: '', reasoning: '', ts: now(), streaming: true };
+    const assistant = {
+      id: uid(),
+      role: 'assistant',
+      content: '',
+      reasoning: '',
+      ts: now(),
+      startedAt: Date.now(),
+      streaming: true,
+    };
     state.messages.push(assistant);
     state.streaming = true;
     setStreamingUi(true);
     renderThread({ scroll: true, force: true });
     saveThread();
+
+    // 每 500ms 刷新一次「正在思考 xN s」，让用户知道确实在跑
+    const ticker = window.setInterval(() => {
+      const label = els.messages?.querySelector(`[data-id="${assistant.id}"] [data-elapsed]`);
+      if (label) label.textContent = thinkingLabel(assistant);
+    }, 500);
+    const stopTicker = () => window.clearInterval(ticker);
 
     if (!window.desktop?.aiAsk) {
       assistant.streaming = false;
@@ -880,11 +906,20 @@
 
     let result;
     try {
-      result = await window.desktop.aiAsk({ messages });
+      result = await Promise.race([
+        window.desktop.aiAsk({ messages }),
+        new Promise((resolve) =>
+          window.setTimeout(
+            () => resolve({ ok: false, code: 'TIMEOUT', reason: '等待超过 90 秒没有返回，已停止。可以重试或换网页版。' }),
+            90000
+          )
+        ),
+      ]);
     } catch (error) {
       result = { ok: false, reason: String((error && error.message) || error) };
     }
 
+    stopTicker();
     assistant.streaming = false;
     assistant.ts = now();
     state.streaming = false;
@@ -898,6 +933,7 @@
       }
     } else {
       assistant.error = (result && result.reason) || 'AI 通道没有返回内容';
+      assistant.code = result && result.code;
       assistant.retryable = false;
       if (state.engine?.accio && !state.engine.accio.inference && !state.engine.deepseek?.hasKey) {
         assistant.error += '\n在右上角设置里填 DeepSeek Key，或切到「网页版」继续问。';
