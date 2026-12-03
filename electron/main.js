@@ -19,6 +19,7 @@ const path = require('node:path');
 const accioBridge = require('./accio-bridge');
 const { parseImageTemplate } = require('./image-template');
 const { accioChat } = require('./accio-chat');
+const mcpRegister = require('./mcp-register');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
@@ -1464,6 +1465,17 @@ function registerDeepseekIpc() {
   /* ---------------- Accio 默认引擎 ---------------- */
 
   // 引擎状态：Accio 网关连没连上、有没有推理路由，DeepSeek 有没有 Key
+  ipcMain.handle('mcp:status', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const status = mcpRegister.status();
+    return { ...status, scriptPath: path.join(USER_DATA_DIR, 'mcp', 'yanjie-mcp.js') };
+  });
+
+  ipcMain.handle('mcp:register', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    return ensureYanjieMcp();
+  });
+
   ipcMain.handle('ai:engine', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
     const bridge = accioBridge.status();
@@ -1494,8 +1506,17 @@ function registerDeepseekIpc() {
         stream = { ready: false, hasBinding: false, connectionId: '', reason: String((error && error.message) || error) };
       }
     }
+    const mcpStatus = (() => {
+      try {
+        const status = mcpRegister.status();
+        return { registered: status.registered, file: status.file || '' };
+      } catch {
+        return { registered: false, file: '' };
+      }
+    })();
     const config = readDeepseekConfig();
     return {
+      mcp: mcpStatus,
       accio: {
         stream,
         configured: Boolean(bridge.configured),
@@ -1529,6 +1550,7 @@ function registerDeepseekIpc() {
             engine: 'Accio',
             conversationId: accio.conversationId,
             usage: accio.usage || null,
+            credit: accio.credit || null,
           };
         }
         if (accio.error && !/超时/.test(accio.error)) {
@@ -1571,6 +1593,8 @@ function registerDeepseekIpc() {
             ok: true,
             engine: 'Accio',
             conversationId: accio.conversationId,
+            credit: accio.credit || null,
+            usage: accio.usage || null,
             issues: normalizeIssues(accio.text),
           };
         }
@@ -1596,6 +1620,28 @@ function registerDeepseekIpc() {
       return { ok: false, engine: 'none', reason: String((error && error.message) || error) };
     }
   });
+}
+
+/* 把随包的 MCP 脚本释放到用户数据目录，并自动登记到 Accio；
+   换机器 / 换账号 / Accio 升级后都会在启动时重跑一次，缺了就补、路径变了就更新 */
+function ensureYanjieMcp() {
+  try {
+    const source = path.join(__dirname, 'yanjie-mcp.js');
+    const dir = path.join(USER_DATA_DIR, 'mcp');
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, 'yanjie-mcp.js');
+    fs.copyFileSync(source, target);
+    const result = mcpRegister.ensure({
+      scriptPath: target,
+      command: process.execPath,
+      environment: { ELECTRON_RUN_AS_NODE: '1' },
+    });
+    console.log('[mcp] 言界 MCP 登记：', JSON.stringify({ ok: result.ok, changed: result.changed, file: result.file }));
+    return { ...result, scriptPath: target };
+  } catch (error) {
+    console.warn('[mcp] 自动登记失败：', (error && error.message) || error);
+    return { ok: false, changed: false, reason: String((error && error.message) || error) };
+  }
 }
 
 /* 走 Accio 自己那条对话通道（WS 握手拿绑定令牌 → /chat/send-query → 观察会话流）
@@ -3707,6 +3753,25 @@ async function runSmokeTest(win) {
     );
   }
 
+  // 真跑一次单据 AI 复核，确认积分消耗能回读并显示（会花一次积分，默认跳过）
+  if (process.env.YANJIE_SMOKE_ACCIO === '1') {
+    await runCheck(
+      'doc-check-credit',
+      `(async function () {
+        const res = await window.DocCheck.run('pi');
+        const node = document.querySelector('#piCheckResult .doc-check-cost');
+        const credit = res && res.ai && res.ai.credit;
+        return {
+          ok: Boolean(res && res.ai && res.ai.ok && credit && Number.isFinite(credit.consumed) && node),
+          engine: res && res.ai && res.ai.engine,
+          consumed: credit ? credit.consumed : null,
+          net: credit ? credit.net : null,
+          shown: node ? node.textContent.trim() : '',
+        };
+      })()`
+    );
+  }
+
   // 报价单也能自检：走 UI 路径跑一遍，并直接验两条规则（有效期 / 单号格式），
   // 同时确认报价单不会误报只有出口单据才有的 ETD、收货人这类条目
   await runCheck(
@@ -4095,6 +4160,7 @@ async function readXlsxText(filePath) {
 }
 
 app.whenReady().then(async () => {
+  ensureYanjieMcp();
   if (!gotSingleInstanceLock) return;
   Menu.setApplicationMenu(null);
   configureSession();

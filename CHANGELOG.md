@@ -1,5 +1,15 @@
 # 更新日志
 
+## v1.12.9 — 2026-12-03
+
+- **每次 AI 复核后回读积分**：`finalize` 之后再打 `GET /subscription/message-credit`（messageId +
+  conversationId），把 `consumedCredit / refundedCredit / netConsumedCredit` 显示在检查结果里，
+  同时给出输入/输出 tokens。结算未落库时会重试 3 次（间隔 1.2 秒）。
+- **MCP 自动登记**：启动时把随包的 `yanjie-mcp.js` 释放到 `<userData>/mcp/`，检查
+  `~/.accio/accounts/*/mcp-servers/custom.json` 里有没有 `servers.yanjie`，缺了就补、路径变了就更新，
+  写之前备份 `custom.json.yanjie-bak`；只碰这一个键。换机器 / 换账号 / Accio 升级后都自动跟上。
+- 新增 IPC `mcp:status` / `mcp:register`，`ai:engine` 里带上 MCP 登记状态。
+
 ## v1.12.8 — 2026-12-03
 
 - **换机器 / 换账号的可移植性**：WS 握手里的 `version` 改为读网关自报的 `appVersion`（原写死 0.39.3）；

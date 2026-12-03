@@ -447,6 +447,27 @@
         <div><b>${escapeHtml(item.title)}</b>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ''}</div>
       </li>`;
 
+    // 这一轮 AI 复核到底花了多少，按 Accio 回读的 Credit 如实写出来
+    const creditText = () => {
+      if (!ai) return '';
+      const credit = ai.credit || null;
+      const usage = ai.usage || null;
+      const parts = [];
+      if (credit && (credit.net || credit.consumed)) {
+        const value = Number.isFinite(credit.net) && credit.net ? credit.net : credit.consumed;
+        parts.push(`消耗 ${formatCredit(value)} 积分`);
+        if (credit.refunded) parts.push(`已退 ${formatCredit(credit.refunded)}`);
+      }
+      if (usage) {
+        const input = usage.promptTokens ?? usage.prompt_tokens;
+        const output = usage.completionTokens ?? usage.completion_tokens;
+        if (Number.isFinite(Number(input)) || Number.isFinite(Number(output))) {
+          parts.push(`输入 ${formatCredit(input || 0)} / 输出 ${formatCredit(output || 0)} tokens`);
+        }
+      }
+      return parts.length ? parts.join(' · ') : '';
+    };
+
     const aiBlock = () => {
       if (!ai) return '';
       if (!ai.ok) {
@@ -454,9 +475,13 @@
       }
       const list = Array.isArray(ai.issues) ? ai.issues : [];
       if (!list.length) {
-        return `<p class="doc-check-ai is-ok">AI 复核（${escapeHtml(engine) }）：没有补充意见，与本地规则一致。</p>`;
+        return `<p class="doc-check-ai is-ok">AI 复核（${escapeHtml(engine)}）：没有补充意见，与本地规则一致。${
+          creditText() ? `<span class="doc-check-cost">${escapeHtml(creditText())}</span>` : ''
+        }</p>`;
       }
-      return `<div class="doc-check-ai"><b>AI 复核（${escapeHtml(engine)}）补充 ${list.length} 条</b>
+      return `<div class="doc-check-ai"><b>AI 复核（${escapeHtml(engine)}）补充 ${list.length} 条</b>${
+        creditText() ? `<span class="doc-check-cost">${escapeHtml(creditText())}</span>` : ''
+      }
         <ul>${list
           .map(
             (item) =>
@@ -491,6 +516,12 @@
         window.setTimeout(() => target.classList.remove('is-flash'), 1600);
       });
     });
+  }
+
+  function formatCredit(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '0';
+    return Number.isInteger(number) ? String(number) : number.toFixed(2);
   }
 
   function escapeHtml(value) {
