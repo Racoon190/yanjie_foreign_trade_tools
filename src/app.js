@@ -107,6 +107,7 @@ const elements = {
   settingsTemperature: document.getElementById('settingsTemperature'),
   settingsApiStatus: document.getElementById('settingsApiStatus'),
   settingsTestKey: document.getElementById('settingsTestKey'),
+  settingsClearKey: document.getElementById('settingsClearKey'),
   settingsSaveKey: document.getElementById('settingsSaveKey'),
   settingsSellerCompany: document.getElementById('settingsSellerCompany'),
   settingsSellerCompanyEn: document.getElementById('settingsSellerCompanyEn'),
@@ -1319,56 +1320,30 @@ function applyQuoteSplit(space, width) {
   space.style.gridTemplateColumns = `${left}px 10px minmax(0, 1fr)`;
 }
 
-function initQuoteSplitter() {
-  const spaces = Array.from(document.querySelectorAll('[data-quote-pane]'));
-  if (!spaces.length) return;
-  for (const space of spaces) {
-    if (!space.querySelector(':scope > .quote-splitter')) {
-      const bar = document.createElement('div');
-      bar.className = 'quote-splitter';
-      bar.title = '拖动调整左右宽度，双击恢复默认';
-      space.appendChild(bar);
-
-      bar.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        bar.setPointerCapture(event.pointerId);
-        document.body.classList.add('is-splitting');
-        const rect = space.getBoundingClientRect();
-        const move = (e) => {
-          const total = rect.width;
-          const minLeft = Math.min(420, Math.round(total * 0.42));
-          const maxLeft = Math.max(minLeft, total - 330);
-          const left = Math.min(maxLeft, Math.max(minLeft, Math.round(e.clientX - rect.left)));
-          space.style.gridTemplateColumns = `${left}px 10px minmax(0, 1fr)`;
-        };
-        const up = () => {
-          document.body.classList.remove('is-splitting');
-          bar.removeEventListener('pointermove', move);
-          bar.removeEventListener('pointerup', up);
-          const left = parseFloat(space.style.gridTemplateColumns) || 0;
-          if (left > 0) {
-            try { window.localStorage.setItem(SPLIT_KEY, String(Math.round(left))); } catch { /* 忽略 */ }
-          }
-        };
-        bar.addEventListener('pointermove', move);
-        bar.addEventListener('pointerup', up);
-      });
-
-      bar.addEventListener('dblclick', () => {
-        try { window.localStorage.removeItem(SPLIT_KEY); } catch { /* 忽略 */ }
-        applyQuoteSplit(space, 0);
-      });
-    }
+/* v1.12.1：取消左右拖动。
+ * 拖拽条在窄窗口下会把左栏挤成一条、预览区变空，得不偿失。
+ * 这里顺带把旧版本存下来的宽度也清掉，栅格回到 CSS 的默认两栏。
+ */
+function resetQuoteSplit() {
+  try {
+    window.localStorage.removeItem(SPLIT_KEY);
+  } catch {
+    /* 忽略 */
   }
-  spaces.forEach((space) => applyQuoteSplit(space, 0));
+  for (const space of document.querySelectorAll('[data-quote-pane]')) {
+    space.style.gridTemplateColumns = '';
+    const bar = space.querySelector(':scope > .quote-splitter');
+    if (bar) bar.remove();
+  }
+}
+
+function initQuoteSplitter() {
+  resetQuoteSplit();
   initPreviewZoom();
   mountZoomControls();
 }
 
-window.addEventListener('resize', () => {
-  Array.from(document.querySelectorAll('[data-quote-pane]')).forEach((space) => applyQuoteSplit(space, readSplitWidth()));
-});
+window.addEventListener('resize', resetQuoteSplit);
 
 async function openSettings() {
   if (!elements.settingsModal) return;
@@ -1425,6 +1400,22 @@ async function saveApiSettings() {
     setSettingsStatus(elements.settingsApiStatus, error.message || '保存失败', 'error');
   } finally {
     elements.settingsSaveKey.disabled = false;
+  }
+}
+
+async function disconnectApi() {
+  const confirmed = window.confirm('断开后本机不再保存 DeepSeek Key，聊天会回到未配置状态。确认断开？');
+  if (!confirmed) return;
+  try {
+    await window.deepseekApi?.clearKey?.();
+    if (elements.settingsApiKey) {
+      elements.settingsApiKey.value = '';
+      elements.settingsApiKey.placeholder = '未配置 · 填入 sk- 开头的 Key';
+    }
+    setSettingsStatus(elements.settingsApiStatus, '已断开：本机 Key 已清除');
+    window.dispatchEvent(new Event('yanjie:deepseek-cleared'));
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, '断开失败：' + String((error && error.message) || error));
   }
 }
 
@@ -2175,6 +2166,7 @@ function bindUi() {
   });
   elements.settingsSaveKey?.addEventListener('click', saveApiSettings);
   elements.settingsTestKey?.addEventListener('click', testApiSettings);
+  elements.settingsClearKey?.addEventListener('click', disconnectApi);
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
   elements.bankParse?.addEventListener('click', parseBankIntoForm);
   elements.settingsExportChoose?.addEventListener('click', chooseExportDir);

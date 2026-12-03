@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('deepseekApi', {
   getConfig: () => ipcRenderer.invoke('deepseek:config'),
   saveConfig: (payload) => ipcRenderer.invoke('deepseek:save-config', payload),
   testConnection: () => ipcRenderer.invoke('deepseek:test'),
+  clearKey: () => ipcRenderer.invoke('deepseek:clear'),
   chat: (payload) => ipcRenderer.send('deepseek:chat', payload),
   abort: (requestId) => ipcRenderer.send('deepseek:abort', requestId),
   onEvent: (callback) => subscribe('deepseek:event', callback),

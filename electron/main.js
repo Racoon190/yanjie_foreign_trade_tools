@@ -85,7 +85,8 @@ function resolveUserDataDir() {
   return path.join(os.tmpdir(), 'YanJieData');
 }
 
-const USER_DATA_DIR = resolveUserDataDir();
+// 冒烟/多开用：YANJIE_USER_DATA 指到独立目录，避免和正在运行的正式实例抢锁
+const USER_DATA_DIR = process.env.YANJIE_USER_DATA || resolveUserDataDir();
 try {
   fs.mkdirSync(USER_DATA_DIR, { recursive: true });
   console.log(`[main] user data: ${USER_DATA_DIR}`);
@@ -1401,6 +1402,22 @@ function registerDeepseekIpc() {
         message: error?.message || '未知错误',
       });
     });
+  });
+
+  // 主动断开：清掉本机保存的 Key，聊天立刻回到「未配置」状态
+  ipcMain.handle('deepseek:clear', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const config = readDeepseekConfig();
+    writeDeepseekConfig({ ...config, apiKey: '' });
+    for (const controller of deepseekRequests.values()) {
+      try {
+        controller.abort();
+      } catch {
+        /* 忽略 */
+      }
+    }
+    deepseekRequests.clear();
+    return { ...publicDeepseekConfig(), hasKey: false, cleared: true };
   });
 
   ipcMain.on('deepseek:abort', (event, requestId) => {
@@ -3405,6 +3422,75 @@ async function runSmokeTest(win) {
         reason: result.ai ? String(result.ai.reason || '').slice(0, 160) : '',
         badge: badge,
         issues: result.issues.length,
+      };
+    })()`
+  );
+
+  // ---- v1.12.1：去掉拖动分栏、聊天可用性、DeepSeek 可断开 ----
+
+  await runCheck(
+    'splitter-removed',
+    `(function () {
+      const bars = document.querySelectorAll('.quote-splitter');
+      const panes = Array.from(document.querySelectorAll('[data-quote-pane]'));
+      const inlineLeft = panes.map(function (p) { return p.style.gridTemplateColumns || ''; }).filter(Boolean);
+      const saved = window.localStorage.getItem('yanjie:quote:split');
+      // 用离屏探针读 CSS 默认列数：不受当前停在哪个页签影响
+      const probe = document.createElement('div');
+      probe.className = 'quote-workspace';
+      probe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1200px;height:600px';
+      document.body.appendChild(probe);
+      const cols = getComputedStyle(probe).gridTemplateColumns.split(/\s+/).filter(Boolean).length;
+      probe.remove();
+      return {
+        ok: bars.length === 0 && inlineLeft.length === 0 && !saved,
+        bars: bars.length,
+        inlineLeft: inlineLeft,
+        cols: cols,
+        saved: saved,
+      };
+    })()`
+  );
+
+  // 真发一条最小请求，确认聊天链路端到端可用，并看清是谁在算、扣谁的额度
+  await runCheck(
+    'chat-accio-send',
+    `(async function () {
+      const reply = await window.desktop.aiAsk({
+        messages: [
+          { role: 'system', content: '你是测试探针，只回复两个字。' },
+          { role: 'user', content: '只回复两个字：收到' },
+        ],
+      });
+      const text = String((reply && reply.text) || '').trim();
+      const reason = String((reply && reply.reason) || '');
+      // 有 Key 就必须真答出来；没有 Key 时要求「明确告知缺 Key」而不是静默失败
+      const configured = await window.deepseekApi.getConfig();
+      const expectAnswer = Boolean(configured && configured.hasKey);
+      const noKeyHandled = !expectAnswer && /未配置 DeepSeek Key|没有推理接口/.test(reason);
+      return {
+        ok: expectAnswer ? Boolean(reply && reply.ok && text.length > 0) : noKeyHandled,
+        mode: expectAnswer ? 'answered' : 'no-key',
+        engine: reply ? reply.engine : '',
+        route: reply ? reply.route || '' : '',
+        text: text.slice(0, 20),
+        reason: reason.slice(0, 200),
+      };
+    })()`
+  );
+
+  await runCheck(
+    'deepseek-disconnect',
+    `(async function () {
+      const hasApi = typeof window.deepseekApi?.clearKey === 'function';
+      const btn = document.getElementById('settingsClearKey');
+      const label = btn ? btn.textContent.trim() : '';
+      const cfg = await window.deepseekApi.getConfig();
+      return {
+        ok: hasApi && Boolean(btn) && label.indexOf('断开') >= 0 && typeof cfg.hasKey === 'boolean',
+        hasApi: hasApi,
+        label: label,
+        hasKey: cfg.hasKey,
       };
     })()`
   );

@@ -1,0 +1,731 @@
+[
+  {
+    "name": "nav-reorder",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "before": [
+        "translate",
+        "currency",
+        "time",
+        "chat",
+        "quote"
+      ],
+      "after": [
+        "quote",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ],
+      "dom": [
+        "quote",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ],
+      "stored": [
+        "quote",
+        "chat",
+        "time",
+        "currency",
+        "translate"
+      ]
+    }
+  },
+  {
+    "name": "nav-reorder-restore",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "order": [
+        "translate",
+        "currency",
+        "time",
+        "chat",
+        "quote"
+      ]
+    }
+  },
+  {
+    "name": "settings-modal",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "opened": true,
+      "applied": {
+        "company": "山东万驰机械有限公司",
+        "companyEn": "Shandong Wanchi Group Co., Ltd.",
+        "contact": "Racyn Zhai",
+        "phone": "+86 133 2511 9370",
+        "email": "info@wanchigroup.com",
+        "address": "山东省济南市",
+        "addressEn": "Jinan, Shandong, China",
+        "bank": {
+          "beneficiary": "",
+          "bankName": "",
+          "accountNo": "",
+          "swift": "",
+          "bankAddress": "",
+          "show": true
+        }
+      },
+      "snapshot": {
+        "open": true,
+        "apiKeyPlaceholder": "sk-xxxxxxxxxxxxxxxx",
+        "sellerCompany": "山东万驰机械有限公司",
+        "mcpRows": 0,
+        "accioStatus": "正在读取通道状态…"
+      }
+    }
+  },
+  {
+    "name": "quote-english-translation",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "residue": [],
+      "preview": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com · Jinan, Shandong, China QUOTATION PRICE OFFER CUSTOMER Al Noor Trading LLC Lagos QUOTE NO. YJ-20261203-001 2026-12-03 · Valid until 2027-01-02 TRADE TERM FOB DESTINATION Lagos CURRENCY USD # PRODUCT / SPECIFICATION QTY UNIT PRICE AMO",
+      "pdfHasDumpTruck": true,
+      "excelHasDumpTruck": true
+    }
+  },
+  {
+    "name": "incoterm-costing",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "totals": {
+        "EXW": 335.16,
+        "FOB": 410.25,
+        "CFR": 760.25,
+        "CIF": 1390.25,
+        "DDP": 2390.25
+      },
+      "domesticInQuote": 75.09,
+      "checks": {
+        "exwToFob": true,
+        "fobToCfr": true,
+        "cfrToCif": true,
+        "cifToDdp": true,
+        "monotonic": true
+      }
+    }
+  },
+  {
+    "name": "pi-calculations",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "total": 1440,
+      "deposit": 432,
+      "balance": 1008,
+      "inWords": "SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY",
+      "sample": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com PROFORMA INVOICE PROFORMA INVOICE BUYER / APPLICANT Al Noor Trading LLC Lagos, Nigeria PI NO. PI-20261203-431 2026-12-03 · Valid until 2026-12-17 TRADE TERM FOB PORT OF LOADI"
+    }
+  },
+  {
+    "name": "pi-export",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "blocked": [
+        "买方公司名称"
+      ],
+      "files": [
+        {
+          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\PI-20261203-431-Al Noor Trading LLC-EN.pdf",
+          "name": "PI-20261203-431-Al Noor Trading LLC-EN.pdf"
+        }
+      ]
+    }
+  },
+  {
+    "name": "pi-bank-profile",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "sample": " HK Account No. TEST-0001 SWIFT code TESTHKHH Bank address Hong Kong For and on behalf of Shandong Wanchi Group Co., Ltd. Authorized signature This Proforma Invoice is issued for payment and L/C purposes only, subject to the final contract."
+    }
+  },
+  {
+    "name": "machine-translate",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "machineSize": 3,
+      "entries": {
+        "12 个月或 20,000 公里，以先到为准": "12 months or 20,000km, whichever comes first",
+        "加强货斗 6x4 自卸车": "Reinforced cargo bed 6x4 dump truck",
+        "液压举升系统，带副车架": "Hydraulic lift system with subframe"
+      },
+      "residue": [],
+      "sample": " Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com · Jinan, Shandong, China QUOTATION PRICE OFFER CUSTOMER Al Noor Trading LLC Lagos QUOTE NO. YJ-20261203-001 2026-"
+    }
+  },
+  {
+    "name": "pi-layout",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "sameRow": true,
+      "amountInside": true,
+      "actionRows": 1,
+      "actionTops": [
+        815,
+        812,
+        812,
+        812,
+        813,
+        813
+      ],
+      "itemWidth": 548,
+      "children": [
+        {
+          "cls": "quote-item-name",
+          "top": -306,
+          "w": 375
+        },
+        {
+          "cls": "quote-mini-field",
+          "top": -319,
+          "w": 55
+        },
+        {
+          "cls": "quote-mini-field quote-unit-field",
+          "top": -319,
+          "w": 44
+        },
+        {
+          "cls": "quote-remove-item",
+          "top": -306,
+          "w": 27
+        }
+      ]
+    }
+  },
+  {
+    "name": "quote-export-files",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "pdf": {
+        "ok": true,
+        "files": [
+          {
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (5).pdf",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (5).pdf"
+          },
+          {
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (5).pdf",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (5).pdf"
+          }
+        ]
+      },
+      "excel": {
+        "ok": true,
+        "files": [
+          {
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (5).xlsx",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (5).xlsx"
+          },
+          {
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (5).xlsx",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (5).xlsx"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "tpl-parse-xlsx",
+    "ok": true,
+    "value": {
+      "chars": 589,
+      "fields": [
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "brand-logo",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "quote": true,
+      "pi": true,
+      "doc": true,
+      "id": "wanchi"
+    }
+  },
+  {
+    "name": "tpl-pack-save",
+    "ok": true,
+    "value": {
+      "path": "C:\\Users\\Administrator\\Documents\\言界单据\\smoke-template-pack.json",
+      "size": 70
+    }
+  },
+  {
+    "name": "preview-zoom",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "afterPlus": {
+        "zoom": "1.1",
+        "label": "110%"
+      },
+      "afterTwo": "1.2",
+      "afterReset": {
+        "zoom": "",
+        "label": "100%"
+      },
+      "afterWheel": {
+        "zoom": "1.1",
+        "label": "110%",
+        "saved": "1.10"
+      }
+    }
+  },
+  {
+    "name": "bank-paste-parse",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "rc": {
+        "beneficiary": "Shandong Wanchi Group Co., Ltd.",
+        "bankName": "Shanghai Rural Commercial Bank Co., Ltd.",
+        "accountNo": "6812000011808",
+        "swift": "SHRCCNSHXXX",
+        "bankAddress": "No. 70, ZHONGSHAN Road(East-2), Huangpu District, Shanghai, China"
+      },
+      "jp": {
+        "beneficiary": "Shandong Wanchi Group Co., Ltd.",
+        "bankName": "JPMorgan Chase Bank N.A., Hong Kong Branch",
+        "accountNo": "63007971917",
+        "swift": "CHASHKHH",
+        "bankAddress": "18/F, 20/F, 22-29/F, CHATER HOUSE, 8 CONNAUGHT ROAD CENTRAL, HONG KONG"
+      },
+      "hiddenOnOff": true,
+      "shownOnOn": true
+    }
+  },
+  {
+    "name": "export-default-dir",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "dir": "C:\\Users\\Administrator\\Documents\\言界单据",
+      "shown": "C:\\Users\\Administrator\\Documents\\言界单据",
+      "rowVisible": true
+    }
+  },
+  {
+    "name": "export-dir-exists",
+    "ok": true,
+    "value": {
+      "dir": "C:\\Users\\Administrator\\Documents\\言界单据",
+      "exists": true
+    }
+  },
+  {
+    "name": "export-docs-render",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "chips": 5,
+      "results": {
+        "ci": true,
+        "pl": true,
+        "sc": true,
+        "sa": true,
+        "draft": true
+      },
+      "total": true,
+      "expected": "13,010.00",
+      "briefOk": true
+    }
+  },
+  {
+    "name": "export-docs-pdf",
+    "ok": true,
+    "value": {
+      "exported": true,
+      "files": [
+        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (1).pdf",
+        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (2).pdf",
+        "CI_PI-SMOKE-0001_SMOKE BUYER LTD_EN (3).pdf"
+      ],
+      "size": 186692
+    }
+  },
+  {
+    "name": "export-docs-template",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "tpl": "ocean"
+    }
+  },
+  {
+    "name": "export-docs-chain",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "inherited": "SC-CHAIN-001",
+      "inheritedSource": "商业合同",
+      "manualValue": "CI-OVERRIDE-9",
+      "manualSource": "manual",
+      "keepOverride": "CI-OVERRIDE-9",
+      "regenerated": "SC-CHAIN-002",
+      "regenSource": "商业合同"
+    }
+  },
+  {
+    "name": "seal-active",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "activeId": "wanchi",
+      "pi": true,
+      "doc": true,
+      "quote": true,
+      "switchOk": true
+    }
+  },
+  {
+    "name": "doc-templates",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "cards": 4,
+      "modalOpen": true,
+      "applied": true,
+      "totalKept": true,
+      "buyerKept": true,
+      "headColor": "rgb(18, 58, 103)",
+      "parseOk": true,
+      "fields": [
+        "PI 单号",
+        "买方",
+        "卖方",
+        "贸易术语",
+        "装运港",
+        "付款方式",
+        "金额合计",
+        "箱单信息"
+      ],
+      "chars": 237
+    }
+  },
+  {
+    "name": "tpl-realclick",
+    "ok": true,
+    "value": {
+      "open1": {
+        "ok": true,
+        "rect": {
+          "x": 1042,
+          "y": 160,
+          "hit": true,
+          "top": "piTplChange"
+        }
+      },
+      "s1": {
+        "open": true,
+        "add": false,
+        "cards": 4
+      },
+      "close1": {
+        "ok": true,
+        "rect": {
+          "x": 1113,
+          "y": 208,
+          "hit": true,
+          "top": "tplClose"
+        }
+      },
+      "s2": {
+        "open": false,
+        "add": false,
+        "cards": 4
+      },
+      "open2": {
+        "ok": true,
+        "rect": {
+          "x": 1122,
+          "y": 160,
+          "hit": true,
+          "top": "piTplAdd"
+        }
+      },
+      "s3": {
+        "open": false,
+        "add": true,
+        "cards": 4
+      },
+      "close2": {
+        "ok": true,
+        "rect": {
+          "x": 993,
+          "y": 369,
+          "hit": true,
+          "top": "tplAddClose"
+        }
+      },
+      "s4": {
+        "open": false,
+        "add": false,
+        "cards": 4
+      }
+    }
+  },
+  {
+    "name": "tpl-add-save",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "addOpened": true,
+      "formOpened": true,
+      "created": true,
+      "beforeTotal": 4,
+      "afterTotal": 5,
+      "applied": true,
+      "closed": true,
+      "restored": true
+    }
+  },
+  {
+    "name": "pi-cif-breakdown",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "enabledOnCif": true,
+      "rows": [
+        {
+          "label": "Goods value",
+          "value": 2000,
+          "grand": false
+        },
+        {
+          "label": "Freight",
+          "value": 1200,
+          "grand": false
+        },
+        {
+          "label": "Insurance",
+          "value": 300,
+          "grand": false
+        },
+        {
+          "label": "TOTAL",
+          "value": 3500,
+          "grand": true
+        }
+      ],
+      "subtotal": 2000,
+      "grand": 3500,
+      "mathOk": true,
+      "disabledOnFob": true,
+      "fobExcludes": true,
+      "fobGrand": 2000,
+      "shipmentBefore": true,
+      "shipmentAfter": false,
+      "flagChecked": false,
+      "stateAfterToggle": false,
+      "afterForceRender": true,
+      "paperLen": 130328,
+      "paperHead": "Shandong Wanchi Group Co., Ltd.\nRacyn Zhai · +86 133 2511 9370 · info@wanchigroup.com\nPROFORMA INVOICE\nPROFORMA INVOICE\nBUYER / APPLICANT\nCIF Test Buyer Ltd\n12 "
+    }
+  },
+  {
+    "name": "mcp-add-row",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "before": 0,
+      "afterAdd": 1,
+      "afterRemove": 0,
+      "focused": true
+    }
+  },
+  {
+    "name": "chat-mode-roundtrip",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "tabs": 3,
+      "inWeb": {
+        "mode": "web",
+        "headerVisible": true,
+        "apiHidden": true,
+        "webHidden": false
+      },
+      "backToApi": {
+        "mode": "api",
+        "apiHidden": false,
+        "webHidden": true,
+        "headerVisible": true
+      },
+      "apiBtnWidth": 101
+    }
+  },
+  {
+    "name": "chat-accio-default",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "tabs": [
+        "accio",
+        "api",
+        "web"
+      ],
+      "active": "accio",
+      "hasPrompts": false
+    }
+  },
+  {
+    "name": "chat-accio-engine",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "accio": {
+        "configured": true,
+        "running": true,
+        "reachable": true,
+        "tools": 1483,
+        "appVersion": "0.39.3",
+        "inference": false,
+        "route": "",
+        "reason": "/chat 是回显接口（原样返回发送内容），没有推理能力；/v1/chat/completions 不存在"
+      },
+      "deepseek": {
+        "hasKey": false,
+        "model": "deepseek-chat"
+      },
+      "badge": "Accio 在线 · 无推理接口"
+    }
+  },
+  {
+    "name": "chat-doc-context",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "label": "带入：商业发票 CI",
+      "options": 7,
+      "menuOpen": true,
+      "hasQuote": true,
+      "ciHead": "【商业发票 CI】发票号 PI-20261202-229，日期 2026-12-02\n买方 Al Noor Trading LLC；收货人 —；通知人 —\n合同号 SC-20261202-229；信用证号 —；提单号 —\n条款 CIF；装运港 Qingdao, China；目的港 Lagos, Nigeria\n船名航次"
+    }
+  },
+  {
+    "name": "pi-insurance-auto",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "autoInsurance": 114.4,
+      "autoTotal": 106714.4,
+      "shown": "114.4",
+      "hint": "货值 × 110% × 0.1% = $114.40",
+      "manualInsurance": 120,
+      "manualTotal": 106720
+    }
+  },
+  {
+    "name": "field-format-validation",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "badEmail": {
+        "invalid": true,
+        "warn": "邮箱格式不对，正确示例：sales@company.com"
+      },
+      "goodEmailInvalid": false,
+      "badPhone": true,
+      "goodPhoneInvalid": false
+    }
+  },
+  {
+    "name": "doc-check-rules",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "count": 5,
+      "titles": [
+        "开船日 ETD 未填",
+        "到港日 ETA 未填",
+        "收货人未填",
+        "通知人未填",
+        "船名未填"
+      ],
+      "aiOk": false,
+      "engine": "none",
+      "reason": "Accio 网关/chat 是回显接口（原样返回发送内容），没有推理能力；/v1/chat/completions 不存在；也没配置 DeepSeek Key"
+    }
+  },
+  {
+    "name": "doc-check-ai-fallback",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "aiOk": false,
+      "engine": "none",
+      "reason": "Accio 网关/chat 是回显接口（原样返回发送内容），没有推理能力；/v1/chat/completions 不存在；也没配置 DeepSeek Key",
+      "badge": "未发现明显问题",
+      "issues": 0
+    }
+  },
+  {
+    "name": "splitter-removed",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "bars": 0,
+      "inlineLeft": [],
+      "cols": 1,
+      "saved": null
+    }
+  },
+  {
+    "name": "chat-accio-send",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "mode": "no-key",
+      "engine": "none",
+      "route": "",
+      "text": "",
+      "reason": "Accio 网关没有推理接口，且未配置 DeepSeek Key"
+    }
+  },
+  {
+    "name": "deepseek-disconnect",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "hasApi": true,
+      "label": "断开连接",
+      "hasKey": false
+    }
+  },
+  {
+    "name": "accio-bridge",
+    "ok": true,
+    "value": {
+      "running": true,
+      "port": 47821,
+      "gateway": {
+        "url": "http://127.0.0.1:4097",
+        "configured": true,
+        "tokenSource": "env",
+        "reachable": true,
+        "tools": 1483,
+        "appVersion": "0.39.3",
+        "error": ""
+      },
+      "translateStatus": 501,
+      "translateReason": "NO_LLM_ROUTE"
+    }
+  }
+]
