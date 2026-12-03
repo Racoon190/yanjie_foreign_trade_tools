@@ -17,6 +17,7 @@ const {
 const path = require('node:path');
 
 const accioBridge = require('./accio-bridge');
+const { parseImageTemplate } = require('./image-template');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const { translateTexts } = require('./translate');
 const fs = require('node:fs');
@@ -1748,6 +1749,10 @@ function registerIpc() {
       if (!filePath || !fs.existsSync(filePath)) return { ok: false, message: '文件不存在' };
       const ext = path.extname(filePath).toLowerCase();
       const name = path.basename(filePath, ext);
+      // 图片走「图生模板」：拆版式 + OCR 猜字段，不抽纯文本
+      if (['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'].includes(ext)) {
+        return await parseImageTemplate(filePath);
+      }
       let text = '';
       if (ext === '.csv' || ext === '.txt') text = fs.readFileSync(filePath, 'utf8');
       else if (ext === '.xlsx') text = await readXlsxText(filePath);
@@ -2427,6 +2432,109 @@ async function runSmokeTest(win) {
       console.log('[smoke] check tpl-parse-xlsx: ' + JSON.stringify({ ok: parsed && parsed.ok, chars: parsed && parsed.chars }));
     } catch (error) {
       assertions.push({ name: 'tpl-parse-xlsx', ok: false, error: String(error && error.message) });
+    }
+  }
+
+  // 图生模板：一张单据照片 → 版式块 + 字段绑定 → 能真的铺到纸面上
+  {
+    const sample = path.join(__dirname, '..', 'tools', 'sample-quotation.png');
+    try {
+      const parsed = await parseImageTemplate(sample);
+      assertions.push({
+        name: 'tpl-parse-image',
+        ok: Boolean(parsed && parsed.ok && (parsed.blocks || []).length >= 15),
+        value: {
+          blocks: parsed && parsed.blocks ? parsed.blocks.length : 0,
+          recognised: parsed && parsed.recognised,
+          ocrWords: parsed && parsed.ocr,
+          size: parsed && parsed.width ? `${parsed.width}x${parsed.height}` : '',
+        },
+      });
+      console.log(
+        '[smoke] check tpl-parse-image: ' +
+          JSON.stringify({ ok: parsed && parsed.ok, blocks: parsed && parsed.blocks && parsed.blocks.length })
+      );
+
+      if (parsed && parsed.ok) {
+        const smallBlocks = (parsed.blocks || [])
+          .filter((block) => block.label || block.field)
+          .slice(0, 6)
+          .map((block, index) => ({ ...block, field: index === 0 ? 'docNo' : '' }));
+        const imageDataUrl = `data:image/png;base64,${fs.readFileSync(sample).toString('base64')}`;
+        const payload = {
+          name: '图片样张',
+          layout: {
+            image: imageDataUrl,
+            width: parsed.width,
+            height: parsed.height,
+            accent: parsed.accent || '#ffffff',
+            blocks: smallBlocks,
+            hash: 'smoke-image-sample',
+          },
+        };
+        const check = await win.webContents.executeJavaScript(
+          `(function () {
+            const lib = window.YanJieTemplates;
+            const payload = ${JSON.stringify(payload)};
+            const before = lib.activeFor('quote');
+            const id = lib.addImageTemplate(payload);
+            lib.setActive('quote', id);
+            window.YanJieImageTpl.paint('quote');
+            const paper = document.getElementById('quotePaper');
+            const stage = paper.querySelector('.imgtpl-stage');
+            const bound = paper.querySelector('.imgtpl-block');
+            const text = bound ? bound.textContent.trim() : '';
+            const quoteNo = (document.getElementById('quoteNo') || {}).value || '';
+            window.__YJ_IMGTPL_ID__ = id;
+            lib.removeTemplate(id);
+            delete window.__YJ_IMGTPL_ID__;
+            lib.setActive('quote', before);
+            window.YanJieImageTpl.paint('quote');
+            const cleared = !document.querySelector('.quote-paper .imgtpl-stage');
+            return {
+              ok: Boolean(stage && bound && text && text === quoteNo && cleared),
+              blocks: document.querySelectorAll('.imgtpl-block').length,
+              boundText: text,
+              quoteNo: quoteNo,
+              cleared: cleared,
+            };
+          })()`
+        );
+        assertions.push({ name: 'imgtpl-render', ok: Boolean(check && check.ok), value: check });
+        console.log('[smoke] check imgtpl-render: ' + JSON.stringify(check));
+
+        // 把图片模板真正铺到纸面上截一张图，作为验收证据
+        try {
+          await win.webContents.executeJavaScript(
+            `(function () {
+              const lib = window.YanJieTemplates;
+              if (window.PIApp && window.PIApp.setTab) window.PIApp.setTab('quote');
+              const id = lib.addImageTemplate(${JSON.stringify(payload)});
+              lib.setActive('quote', id);
+              window.YanJieImageTpl.paint('quote');
+              return true;
+            })()`
+          );
+          await delay(400);
+          const shot = await win.webContents.capturePage();
+          fs.writeFileSync(path.join(SMOKE_DIR, 'imgtpl-quote.png'), shot.toPNG());
+          await win.webContents.executeJavaScript(
+            `(function () {
+              const lib = window.YanJieTemplates;
+              lib.removeTemplate(lib.activeFor('quote'));
+              lib.setActive('quote', 'classic');
+              window.YanJieImageTpl.paint('quote');
+              return true;
+            })()`
+          );
+          console.log('[smoke] imgtpl screenshot written');
+        } catch (error) {
+          console.error('[smoke] imgtpl screenshot failed:', error.message);
+        }
+      }
+    } catch (error) {
+      assertions.push({ name: 'tpl-parse-image', ok: false, error: String(error && error.message) });
+      console.error('[smoke] tpl-parse-image failed:', error.message);
     }
   }
 

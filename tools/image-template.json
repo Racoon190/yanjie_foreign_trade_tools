@@ -1,0 +1,602 @@
+{
+  "ok": true,
+  "kind": "image",
+  "name": "sample-quotation",
+  "width": 1414,
+  "height": 2002,
+  "accent": "#ffffff",
+  "ocr": 297,
+  "blocks": [
+    {
+      "id": "b1",
+      "x": 35.086,
+      "y": 3.429,
+      "w": 22.649,
+      "h": 2.071,
+      "label": "QUOTATION",
+      "field": "validity",
+      "align": "left"
+    },
+    {
+      "id": "b2",
+      "x": 42.063,
+      "y": 6.071,
+      "w": 8.089,
+      "h": 1.643,
+      "label": "報價單",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b3",
+      "x": 4.449,
+      "y": 10.214,
+      "w": 3.539,
+      "h": 0.786,
+      "label": "From ：",
+      "field": "seller",
+      "align": "left"
+    },
+    {
+      "id": "b4",
+      "x": 46.512,
+      "y": 10.214,
+      "w": 9.1,
+      "h": 0.786,
+      "label": "& n 齪 № ：",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b5",
+      "x": 4.449,
+      "y": 11.571,
+      "w": 27.705,
+      "h": 0.929,
+      "label": "BEIJ2<G V2BZDGE 订盍 O.X 工 CO. ， LTD",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b6",
+      "x": 46.512,
+      "y": 11.571,
+      "w": 15.47,
+      "h": 0.929,
+      "label": "W 还 ． Q ． 202 醌 203 还",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b7",
+      "x": 4.449,
+      "y": 13.214,
+      "w": 38.625,
+      "h": 2.786,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b8",
+      "x": 46.512,
+      "y": 13.214,
+      "w": 10.313,
+      "h": 2.786,
+      "label": "QuotationDate 202 卜 ！ 2 ． 03 ：",
+      "field": "validity",
+      "align": "left"
+    },
+    {
+      "id": "b9",
+      "x": 4.449,
+      "y": 16.286,
+      "w": 25.379,
+      "h": 0.714,
+      "label": "TEL. 36 ． 01 3573 ： 405 FAX: S6 ． 010 巧 · 3835",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b10",
+      "x": 4.449,
+      "y": 17.5,
+      "w": 15.672,
+      "h": 1.214,
+      "label": "E-•Ma.fl.k釘縋@u2断：d誶：om",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b11",
+      "x": 46.512,
+      "y": 17.5,
+      "w": 12.235,
+      "h": 1.214,
+      "label": "QuotationVa1idity:",
+      "field": "validity",
+      "align": "left"
+    },
+    {
+      "id": "b12",
+      "x": 46.512,
+      "y": 18.857,
+      "w": 4.954,
+      "h": 0.929,
+      "label": "lSdays",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b13",
+      "x": 4.449,
+      "y": 19.857,
+      "w": 1.719,
+      "h": 0.857,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b14",
+      "x": 4.449,
+      "y": 21.214,
+      "w": 14.661,
+      "h": 0.786,
+      "label": "． NOOR T?ADXCLLC",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b15",
+      "x": 46.512,
+      "y": 21.214,
+      "w": 11.527,
+      "h": 0.786,
+      "label": "OtherReference",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b16",
+      "x": 4.55,
+      "y": 22.786,
+      "w": 21.84,
+      "h": 0.857,
+      "label": "12 MARXAROAD ： ） S ， 三",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b17",
+      "x": 5.561,
+      "y": 24.714,
+      "w": 1.921,
+      "h": 3.143,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b18",
+      "x": 17.998,
+      "y": 24.714,
+      "w": 12.336,
+      "h": 3.143,
+      "label": "l)e:cråption ofGood:",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b19",
+      "x": 43.984,
+      "y": 24.714,
+      "w": 4.247,
+      "h": 3.143,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b20",
+      "x": 55.612,
+      "y": 24.714,
+      "w": 5.258,
+      "h": 3.143,
+      "label": "Quantity",
+      "field": "qty",
+      "align": "left"
+    },
+    {
+      "id": "b21",
+      "x": 65.015,
+      "y": 24.714,
+      "w": 2.629,
+      "h": 3.143,
+      "label": "Vnit",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b22",
+      "x": 71.486,
+      "y": 24.714,
+      "w": 6.067,
+      "h": 3.143,
+      "label": "VnitPrice",
+      "field": "unitPrice",
+      "align": "left"
+    },
+    {
+      "id": "b23",
+      "x": 82.002,
+      "y": 24.714,
+      "w": 4.752,
+      "h": 3.143,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b24",
+      "x": 9.505,
+      "y": 28,
+      "w": 24.874,
+      "h": 3.286,
+      "label": "EO 从 0 4T ctorT ： 谨 k371i 0 也 aV",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b26",
+      "x": 65.116,
+      "y": 28,
+      "w": 2.427,
+      "h": 3.286,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b27",
+      "x": 73.509,
+      "y": 28,
+      "w": 5.865,
+      "h": 3.286,
+      "label": "VSSO.OO",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b28",
+      "x": 83.822,
+      "y": 28,
+      "w": 4.853,
+      "h": 3.286,
+      "label": "VSSO.OO",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b29",
+      "x": 9.505,
+      "y": 31.357,
+      "w": 23.256,
+      "h": 3.286,
+      "label": "Se T: 3 ． 1e40 阿 12F 二 2 巧",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b30",
+      "x": 65.116,
+      "y": 31.357,
+      "w": 2.427,
+      "h": 3.286,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b31",
+      "x": 73.509,
+      "y": 31.357,
+      "w": 5.865,
+      "h": 3.286,
+      "label": "VS ． 00",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b32",
+      "x": 83.822,
+      "y": 31.357,
+      "w": 4.853,
+      "h": 3.286,
+      "label": "VSSO.OO",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b33",
+      "x": 73.306,
+      "y": 34.786,
+      "w": 6.067,
+      "h": 3.286,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b34",
+      "x": 83.822,
+      "y": 34.786,
+      "w": 4.853,
+      "h": 3.286,
+      "label": "VSSO.OO",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b35",
+      "x": 4.449,
+      "y": 38.857,
+      "w": 12.235,
+      "h": 1,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b36",
+      "x": 46.512,
+      "y": 38.857,
+      "w": 9.606,
+      "h": 1,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b37",
+      "x": 4.348,
+      "y": 40.286,
+      "w": 8.089,
+      "h": 0.857,
+      "label": "VS DOLLARS",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b38",
+      "x": 46.512,
+      "y": 40.286,
+      "w": 29.626,
+      "h": 0.857,
+      "label": "10 ： Of 崔 t",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b39",
+      "x": 4.449,
+      "y": 42.286,
+      "w": 13.549,
+      "h": 1,
+      "label": "S № 遢 t and P 衾",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b40",
+      "x": 46.512,
+      "y": 42.286,
+      "w": 10.516,
+      "h": 1,
+      "label": "P 训 tT 3 ：",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b41",
+      "x": 4.449,
+      "y": 43.643,
+      "w": 23.66,
+      "h": 0.929,
+      "label": "S 瞟巛 FOB ， Ship to 叩皿 fo d",
+      "field": "buyer",
+      "align": "left"
+    },
+    {
+      "id": "b42",
+      "x": 46.512,
+      "y": 43.643,
+      "w": 36.805,
+      "h": 0.929,
+      "label": "advznce. 5 《 before 0 ： № 巪到毹 50 before",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b43",
+      "x": 4.449,
+      "y": 45.286,
+      "w": 26.39,
+      "h": 0.857,
+      "label": "Packz.ng 0 g",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b44",
+      "x": 4.348,
+      "y": 47.643,
+      "w": 7.887,
+      "h": 0.786,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b45",
+      "x": 46.512,
+      "y": 47.643,
+      "w": 14.863,
+      "h": 0.786,
+      "label": "SICN.ATLRE & DATE ：",
+      "field": "date",
+      "align": "left"
+    },
+    {
+      "id": "b46",
+      "x": 4.55,
+      "y": 49.071,
+      "w": 31.143,
+      "h": 1.5,
+      "label": "l. B 觊 0 y ． ． OF CKXA 《 ．",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b47",
+      "x": 46.512,
+      "y": 49.071,
+      "w": 6.067,
+      "h": 1.5,
+      "label": "SEALER",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b48",
+      "x": 4.449,
+      "y": 50.643,
+      "w": 17.088,
+      "h": 0.714,
+      "label": "2 ． SIVTT BIC: B CHC 丶下巧的",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b49",
+      "x": 4.449,
+      "y": 51.429,
+      "w": 31.951,
+      "h": 1.643,
+      "label": "3 ， B 訌 k 盍 d 《 LVO 、 ： STREET ， 《 《 CE2•tA",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b50",
+      "x": 46.512,
+      "y": 51.429,
+      "w": 24.469,
+      "h": 1.643,
+      "label": "： ： C CR.OTN CO ” LTD.",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b51",
+      "x": 4.449,
+      "y": 53.786,
+      "w": 35.794,
+      "h": 0.857,
+      "label": "4 ． B 觊匕飞 xame. S 心 OXC ： 〈 C CO ． ： LTD.",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b52",
+      "x": 4.449,
+      "y": 55.286,
+      "w": 17.796,
+      "h": 1.143,
+      "label": "5 ， ℃ No ． VSD. 2280 u34 5 矿 8",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b53",
+      "x": 46.512,
+      "y": 55.286,
+      "w": 17.594,
+      "h": 1.143,
+      "label": "",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b54",
+      "x": 46.512,
+      "y": 58.143,
+      "w": 9.302,
+      "h": 0.714,
+      "label": "Name.",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b55",
+      "x": 46.512,
+      "y": 59.643,
+      "w": 15.976,
+      "h": 0.714,
+      "label": "EXPORT :vZANACER.",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b56",
+      "x": 46.512,
+      "y": 61.214,
+      "w": 10.111,
+      "h": 0.714,
+      "label": "Date. 2026q2 ． 03",
+      "field": "date",
+      "align": "left"
+    },
+    {
+      "id": "b57",
+      "x": 4.449,
+      "y": 66.714,
+      "w": 14.965,
+      "h": 0.857,
+      "label": "Remark and Dedaration ：",
+      "field": "remarks",
+      "align": "left"
+    },
+    {
+      "id": "b58",
+      "x": 4.55,
+      "y": 68.143,
+      "w": 70.88,
+      "h": 0.929,
+      "label": "l. We ． ， 0 《 ： 0 bO g Ofthe d hereix",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b59",
+      "x": 4.449,
+      "y": 69.714,
+      "w": 37.412,
+      "h": 0.929,
+      "label": "2 ． 0 d 1 丽山 EngIia.h V.S.dollar.",
+      "field": "",
+      "align": "left"
+    },
+    {
+      "id": "b60",
+      "x": 4.449,
+      "y": 71.214,
+      "w": 38.524,
+      "h": 0.929,
+      "label": "3 ， h ： ufv 山 at 也崔 tzo dg eofChzn 《 Ori",
+      "field": "",
+      "align": "left"
+    }
+  ],
+  "recognised": 47
+}

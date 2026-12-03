@@ -926,3 +926,19 @@
   color: #93a09a;
   line-height: 1.5;
 }
+
+.chat-error .chat-error-action {
+  display: inline-block;
+  margin: 6px 0 0;
+  padding: 4px 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--accent-deep);
+  font-size: 10.5px;
+  text-decoration: none;
+}
+
+.chat-error .chat-error-action:hover {
+  background: rgba(var(--accent-rgb), 0.08);
+}

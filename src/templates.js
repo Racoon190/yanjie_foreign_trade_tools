@@ -73,7 +73,7 @@
   }
 
   function all() {
-    const custom = readCustom().filter((tpl) => tpl && tpl.id && tpl.css);
+    const custom = readCustom().filter((tpl) => tpl && tpl.id && (tpl.css || tpl.layout));
     return [...BUILTINS, ...custom];
   }
 
@@ -122,9 +122,12 @@
   function apply(kind) {
     injectStyle();
     const paper = paperFor(kind);
-    if (!paper) return activeFor(kind);
     const id = activeFor(kind);
+    if (!paper) return id;
     paper.setAttribute('data-tpl', id);
+    // 图片模板由 image-tpl.js 接管 paper 内容；普通模板交还原渲染器
+    const tpl = byId(id);
+    if (tpl && tpl.layout) window.YanJieImageTpl?.paint?.(kind);
     return id;
   }
 
@@ -171,12 +174,45 @@
     return id;
   }
 
+  function addImageTemplate(input) {
+    const layout = input.layout || {};
+    if (!layout.image || !Array.isArray(layout.blocks)) {
+      throw new Error('图片模板缺少版式数据');
+    }
+    const list = readCustom();
+    const existing = layout.hash
+      ? list.find((tpl) => tpl.layout && tpl.layout.hash === layout.hash)
+      : null;
+    const id = existing ? existing.id : `tplimg-${Date.now().toString(36)}`;
+    const record = {
+      id,
+      name: String(input.name || '图片模板').trim() || '图片模板',
+      hint: `图片版式 · ${layout.blocks.length} 个文字块`,
+      css: '',
+      layout,
+      source: 'image',
+      sourceName: input.sourceName || '',
+      createdAt: new Date().toISOString(),
+    };
+    if (existing) list[list.indexOf(existing)] = record;
+    else list.push(record);
+    writeCustom(list);
+    injectStyle();
+    return id;
+  }
+
+  function activeTemplate(kind) {
+    return byId(activeFor(kind));
+  }
+
   function removeTemplate(id) {
     writeCustom(readCustom().filter((tpl) => tpl.id !== id));
     injectStyle();
     ['quote', 'pi'].forEach((kind) => {
-      if (activeFor(kind) === id) setActive(kind, 'classic');
-      else apply(kind);
+      if (activeFor(kind) === id) {
+        setActive(kind, 'classic');
+        window.YanJieImageTpl?.paint?.(kind);
+      } else apply(kind);
     });
   }
 
@@ -189,6 +225,8 @@
     apply,
     applyAll,
     addTemplate,
+    addImageTemplate,
+    activeTemplate,
     removeTemplate,
     readCustom,
   };

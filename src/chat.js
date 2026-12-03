@@ -312,6 +312,11 @@
     const errorHtml = message.error
       ? `<div class="chat-error">${escapeHtml(message.error)}
            ${message.retryable ? '<button type="button" data-retry="1">重试</button>' : ''}
+           ${
+             message.action === 'use-deepseek'
+               ? '<button type="button" class="chat-error-action" data-use-deepseek="1">这次改用 DeepSeek 回答</button>'
+               : ''
+           }
          </div>`
       : '';
 
@@ -856,6 +861,30 @@
     });
   }
 
+  /* Accio 网关只开工具不开推理；给用户一个「这次改用 DeepSeek」的直通按钮，
+     省得他再去设置页里翻开关 */
+  async function useDeepseekAndRetry() {
+    try {
+      await window.desktop?.setFallback?.(true);
+      await window.desktop?.reconnectKey?.();
+      await refreshEngine();
+    } catch (error) {
+      console.warn('[chat] 切换 DeepSeek 失败', error);
+    }
+    const lastError = [...state.messages].reverse().find((message) => message.role === 'assistant' && message.error);
+    const index = lastError ? state.messages.indexOf(lastError) : -1;
+    const previous = index > 0 ? state.messages[index - 1] : null;
+    if (!previous || previous.role !== 'user') {
+      renderThread({ scroll: true, force: true });
+      return;
+    }
+    const text = previous.content;
+    state.messages.splice(index - 1, 2);
+    renderThread({ scroll: true, force: true });
+    saveThread();
+    sendViaAccio(text);
+  }
+
   /* Accio 模式：一次请求拿到整段回答；引擎由主进程决定并回报 */
   async function sendViaAccio(text) {
     const prefix = state.docContext ? docContextText(state.docContext) : '';
@@ -935,6 +964,7 @@
       assistant.error = (result && result.reason) || 'AI 通道没有返回内容';
       assistant.code = result && result.code;
       assistant.retryable = false;
+      if (result && result.code === 'NO_ACCIO_INFERENCE') assistant.action = 'use-deepseek';
       if (state.engine?.accio && !state.engine.accio.inference && !state.engine.deepseek?.hasKey) {
         assistant.error += '\n在右上角设置里填 DeepSeek Key，或切到「网页版」继续问。';
       }
@@ -1174,6 +1204,10 @@
       const retryButton = event.target.closest('[data-retry]');
       if (retryButton) {
         retryLast();
+        return;
+      }
+      if (event.target.closest('[data-use-deepseek]')) {
+        useDeepseekAndRetry();
       }
     });
 
