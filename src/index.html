@@ -1083,7 +1083,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.18</span>
+            <span id="appVersion">v1.12.19</span>
           </div>
         </footer>
       </main>
@@ -1290,8 +1290,18 @@
           <section class="settings-section">
             <header>
               <h3>报价方信息</h3>
-              <p>用于报价单页眉、PDF / Excel 与英文版。英文名和英文地址留空时，按内置术语表翻译。</p>
+              <p>用于报价单页眉、PDF / Excel 与英文版。英文名和英文地址留空时，按内置术语表翻译。资料单独存档，清空单据不会清除。</p>
             </header>
+            <div class="company-bar">
+              <label class="quote-field">
+                <span>当前公司 <small>可存多套，新建单据自动带出</small></span>
+                <select id="settingsCompanyPick"></select>
+              </label>
+              <div class="settings-actions">
+                <button class="ghost-btn" id="settingsCompanyAdd" type="button">新增公司</button>
+                <button class="ghost-btn" id="settingsCompanyDel" type="button">删除当前</button>
+              </div>
+            </div>
             <div class="settings-grid">
               <label class="quote-field quote-span-2">
                 <span>公司名称</span>
@@ -1361,6 +1371,65 @@
             <p class="settings-status" id="settingsSellerStatus"></p>
             <div class="settings-actions">
               <button class="primary-btn" id="settingsSaveSeller" type="button">保存并应用到报价单</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>单据编号</h3>
+              <p>报价单与 PI 的单号都按这套规则生成，改完对新建的单据生效。</p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field">
+                <span>前缀</span>
+                <input id="settingsDocPrefix" type="text" autocomplete="off" placeholder="WANCHI" />
+              </label>
+              <label class="quote-field">
+                <span>序号位数</span>
+                <select id="settingsDocPadding">
+                  <option value="2">2 位（01）</option>
+                  <option value="3">3 位（001）</option>
+                  <option value="4">4 位（0001）</option>
+                </select>
+              </label>
+              <label class="quote-field quote-span-2 quote-check">
+                <input id="settingsDocDash" type="checkbox" />
+                <span>用连字符分隔（WANCHI-Q-20261203-001）</span>
+              </label>
+            </div>
+            <p class="settings-status" id="docNoPreview"></p>
+          </section>
+
+          <section class="settings-section">
+            <header>
+              <h3>排版与样式</h3>
+              <p>排版决定字段怎么摆、模块在什么位置；样式只改颜色与网格，两者互不影响。</p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field">
+                <span>排版</span>
+                <select id="settingsLayout">
+                  <option value="grid">两列分区（字段左右成对）</option>
+                  <option value="stack">单列堆叠（标签在上、通栏）</option>
+                </select>
+              </label>
+              <label class="quote-field">
+                <span>网格样式</span>
+                <select id="settingsGridStyle">
+                  <option value="line">细实线</option>
+                  <option value="dot">虚线</option>
+                  <option value="none">无网格</option>
+                </select>
+              </label>
+              <label class="quote-field">
+                <span>颜色主题</span>
+                <select id="settingsTheme">
+                  <option value="classic">经典商务（深绿）</option>
+                  <option value="graphite">石墨极简（黑白）</option>
+                  <option value="ocean">深海蓝</option>
+                  <option value="amber">琥珀清关</option>
+                </select>
+              </label>
             </div>
           </section>
 
@@ -1478,6 +1547,8 @@
     <script src="./templates.js"></script>
     <script src="./image-tpl.js"></script>
     <script src="./paper-css.js"></script>
+    <script src="./company-store.js"></script>
+    <script src="./docno.js"></script>
     <script src="./data-geo.js"></script>
     <script src="./combo.js"></script>
     <script src="./doc-sections.js"></script>
@@ -1494,6 +1565,7 @@
     <script src="./docs.js"></script>
     <script src="./doc-check.js"></script>
     <script src="./app.js"></script>
+    <script src="./settings-ext.js"></script>
 </body>
 </html>
 

@@ -148,6 +148,8 @@
     } catch {
       sequence = Math.floor(Date.now() / 1000) % 1000;
     }
+    // 前缀 / 分隔符 / 位数由「设置 → 单据编号」决定
+    if (window.YanJieDocNo && window.YanJieDocNo.build) return window.YanJieDocNo.build('Q');
     const seq = String(sequence).padStart(3, '0');
     const dash = readDocNoDash() ? '-' : '';
     return ['WANCHI', 'Q', dateKey, seq].join(dash);
@@ -163,7 +165,7 @@
     }
   }
 
-  window.YanJieDocNo = { dash: readDocNoDash };
+  // 旧版本在这里挂过 window.YanJieDocNo，现在统一由 docno.js 提供
 
   // Quote numbers are allocated lazily: merely opening the app (or loading a
   // saved draft) must not burn a sequence number.
@@ -200,15 +202,10 @@
       destination: '',
       country: '',
       tradeTerm: 'FOB',
-      seller: {
-        company: '',
-        companyEn: '',
-        contact: '',
-        phone: '',
-        email: '',
-        address: '',
-        addressEn: '',
-      },
+      // 新建 / 清空单据时从当前公司档案带出；清空单据不会清档案
+      seller: window.YanJieCompanies
+        ? window.YanJieCompanies.forDocument()
+        : { company: '', companyEn: '', contact: '', phone: '', email: '', address: '', addressEn: '' },
       fees: {
         domestic: 0,
         freight: 0,

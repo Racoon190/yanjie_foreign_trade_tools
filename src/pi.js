@@ -415,7 +415,8 @@
     } catch {
       seq = Math.floor(Math.random() * 900) + 100;
     }
-    const dash = window.YanJieDocNo && window.YanJieDocNo.dash ? (window.YanJieDocNo.dash() ? '-' : '') : '-';
+    if (window.YanJieDocNo && window.YanJieDocNo.build) return window.YanJieDocNo.build('PI');
+    const dash = '-';
     return ['WANCHI', 'PI', stamp, String(seq).padStart(3, '0')].join(dash);
   }
 

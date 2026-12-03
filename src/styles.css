@@ -1831,3 +1831,25 @@ kbd {
 .combo-row em{font-style:normal; color:#8aa196; font-size:11px; white-space:nowrap; flex:0 0 auto;}
 .combo-empty{padding:8px 9px; color:#8aa196; font-size:12px;}
 .combo-input{width:100%;}
+
+/* 公司选择器 / 排版设置 */
+.company-bar{display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; margin:8px 0 4px;}
+.company-bar .quote-field{flex:1 1 260px; margin:0;}
+.company-bar .settings-actions{margin:0;}
+.quote-check{display:flex; align-items:center; gap:8px;}
+.quote-check input{width:auto;}
+
+/* 排版：单列堆叠 —— 标签在上、值通栏，模块顺序不变 */
+.quote-paper[data-layout="stack"] .paper-grid,
+.quote-paper[data-layout="stack"] .paper-grid tbody{display:block;}
+.quote-paper[data-layout="stack"] .paper-grid tr{display:block; border-top:1px solid var(--line);}
+.quote-paper[data-layout="stack"] .paper-grid td{display:block; width:auto; border:0; padding:6px 0;}
+.quote-paper[data-layout="stack"] .paper-grid td + td{border-left:0; padding-left:0;}
+
+/* 网格样式：虚线 / 无 */
+.quote-paper[data-grid-style="dot"] .paper-grid tr,
+.quote-paper[data-grid-style="dot"] .paper-table td,
+.quote-paper[data-grid-style="dot"] .paper-table th{border-style:dashed; border-color:#b9c8c0;}
+.quote-paper[data-grid-style="none"] .paper-grid tr,
+.quote-paper[data-grid-style="none"] .paper-table td{border-top:0; border-bottom:0;}
+.quote-paper[data-grid-style="none"] .paper-grid td:last-child{border-left:0;}

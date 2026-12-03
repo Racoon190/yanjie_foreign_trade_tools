@@ -73,7 +73,12 @@
   }
 
   function all() {
-    const custom = readCustom().filter((tpl) => tpl && tpl.id && (tpl.css || tpl.layout));
+    // 导出的单据（Quotation-… / PI-…）曾被当成模板混进来，这里排除掉
+    const isExportedDoc = (tpl) =>
+      tpl && typeof tpl.name === 'string' && /^(Quotation|PI|报价单|形式发票)[-_ ]/i.test(tpl.name);
+    const custom = readCustom().filter(
+      (tpl) => tpl && tpl.id && (tpl.css || tpl.layout) && !isExportedDoc(tpl)
+    );
     return [...BUILTINS, ...custom];
   }
 
