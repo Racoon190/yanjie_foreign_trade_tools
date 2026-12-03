@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') return () => {};
@@ -22,6 +22,14 @@ contextBridge.exposeInMainWorld('desktop', {
   mcpProbe: (url) => ipcRenderer.invoke('mcp:probe', url),
   translateTexts: (texts, target) => ipcRenderer.invoke('translate:texts', texts, target),
   parseTemplateFile: (filePath) => ipcRenderer.invoke('template:parse', filePath),
+  // Electron 32 起 File.path 被移除，只能由主进程侧 webUtils 换回真实路径
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return (file && file.path) || '';
+    }
+  },
   accioStatus: () => ipcRenderer.invoke('accio:status'),
   accioConfigure: (patch) => ipcRenderer.invoke('accio:configure', patch),
   aiEngine: () => ipcRenderer.invoke('ai:engine'),
@@ -45,7 +53,9 @@ contextBridge.exposeInMainWorld('deepseekApi', {
   getConfig: () => ipcRenderer.invoke('deepseek:config'),
   saveConfig: (payload) => ipcRenderer.invoke('deepseek:save-config', payload),
   testConnection: () => ipcRenderer.invoke('deepseek:test'),
-  clearKey: () => ipcRenderer.invoke('deepseek:clear'),
+  disconnectKey: () => ipcRenderer.invoke('deepseek:disconnect'),
+  reconnectKey: () => ipcRenderer.invoke('deepseek:reconnect'),
+  forgetKey: () => ipcRenderer.invoke('deepseek:forget'),
   chat: (payload) => ipcRenderer.send('deepseek:chat', payload),
   abort: (requestId) => ipcRenderer.send('deepseek:abort', requestId),
   onEvent: (callback) => subscribe('deepseek:event', callback),

@@ -97,13 +97,13 @@
     "value": {
       "ok": true,
       "totals": {
-        "EXW": 335.16,
-        "FOB": 410.25,
-        "CFR": 760.25,
-        "CIF": 1390.25,
-        "DDP": 2390.25
+        "EXW": 335.11,
+        "FOB": 410.17,
+        "CFR": 760.17,
+        "CIF": 1390.17,
+        "DDP": 2390.17
       },
-      "domesticInQuote": 75.09,
+      "domesticInQuote": 75.06,
       "checks": {
         "exwToFob": true,
         "fobToCfr": true,
@@ -122,7 +122,7 @@
       "deposit": 432,
       "balance": 1008,
       "inWords": "SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY",
-      "sample": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com PROFORMA INVOICE PROFORMA INVOICE BUYER / APPLICANT Al Noor Trading LLC Lagos, Nigeria PI NO. PI-20261203-431 2026-12-03 · Valid until 2026-12-17 TRADE TERM FOB PORT OF LOADI"
+      "sample": "Shandong Wanchi Group Co., Ltd. Racyn Zhai · +86 133 2511 9370 · info@wanchigroup.com PROFORMA INVOICE PROFORMA INVOICE BUYER / APPLICANT Al Noor Trading LLC Lagos, Nigeria PI NO. PI-20261203-304 2026-12-03 · Valid until 2026-12-17 TRADE TERM FOB PORT OF LOADI"
     }
   },
   {
@@ -135,8 +135,8 @@
       ],
       "files": [
         {
-          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\PI-20261203-431-Al Noor Trading LLC-EN.pdf",
-          "name": "PI-20261203-431-Al Noor Trading LLC-EN.pdf"
+          "path": "C:\\Users\\Administrator\\Documents\\言界单据\\PI-20261203-304-Al Noor Trading LLC-EN.pdf",
+          "name": "PI-20261203-304-Al Noor Trading LLC-EN.pdf"
         }
       ]
     }
@@ -173,33 +173,33 @@
       "amountInside": true,
       "actionRows": 1,
       "actionTops": [
-        815,
-        812,
-        812,
-        812,
-        813,
-        813
+        2258,
+        2255,
+        2255,
+        2255,
+        2256,
+        2256
       ],
       "itemWidth": 548,
       "children": [
         {
           "cls": "quote-item-name",
-          "top": -306,
+          "top": 1137,
           "w": 375
         },
         {
           "cls": "quote-mini-field",
-          "top": -319,
+          "top": 1124,
           "w": 55
         },
         {
           "cls": "quote-mini-field quote-unit-field",
-          "top": -319,
+          "top": 1124,
           "w": 44
         },
         {
           "cls": "quote-remove-item",
-          "top": -306,
+          "top": 1137,
           "w": 27
         }
       ]
@@ -214,12 +214,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (5).pdf",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (5).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (10).pdf",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (10).pdf"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (5).pdf",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (5).pdf"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (10).pdf",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (10).pdf"
           }
         ]
       },
@@ -227,12 +227,12 @@
         "ok": true,
         "files": [
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (5).xlsx",
-            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (5).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\报价单-Al Noor Trading LLC-2026-12-03-中文 (10).xlsx",
+            "name": "报价单-Al Noor Trading LLC-2026-12-03-中文 (10).xlsx"
           },
           {
-            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (5).xlsx",
-            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (5).xlsx"
+            "path": "C:\\Users\\Administrator\\Documents\\言界单据\\Quotation-Al Noor Trading LLC-2026-12-03-EN (10).xlsx",
+            "name": "Quotation-Al Noor Trading LLC-2026-12-03-EN (10).xlsx"
           }
         ]
       }
@@ -677,6 +677,16 @@
     }
   },
   {
+    "name": "tpl-file-path",
+    "ok": true,
+    "value": {
+      "ok": true,
+      "hasBridge": true,
+      "note": "已读取 589 字 · 识别到：金额合计",
+      "name": "sample-pi-isuzu"
+    }
+  },
+  {
     "name": "splitter-removed",
     "ok": true,
     "value": {
@@ -706,7 +716,16 @@
       "ok": true,
       "hasApi": true,
       "label": "断开连接",
-      "hasKey": false
+      "seeded": true,
+      "keptAfterDisconnect": {
+        "hasKey": true,
+        "disconnected": true
+      },
+      "afterReconnect": {
+        "hasKey": true,
+        "disconnected": false
+      },
+      "blockedReason": "已断开 DeepSeek 连接（Key 仍保存在本机，可点「重新连接」）"
     }
   },
   {

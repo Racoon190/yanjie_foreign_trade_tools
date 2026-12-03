@@ -1053,6 +1053,8 @@ function publicDeepseekConfig() {
   const key = decryptSecret(config.apiKey);
   return {
     hasKey: Boolean(key),
+    disconnected: Boolean(config.disconnected),
+    connected: Boolean(key) && !config.disconnected,
     keyMask: maskSecret(key),
     keyStorage: config.apiKey?.mode || null,
     model: pickModel(config.model, DEEPSEEK_MODELS[0]),
@@ -1347,6 +1349,17 @@ async function testDeepseekConnection(sender) {
   }
 }
 
+function abortAllDeepseek() {
+  for (const controller of deepseekRequests.values()) {
+    try {
+      controller.abort();
+    } catch {
+      /* 忽略 */
+    }
+  }
+  deepseekRequests.clear();
+}
+
 function registerDeepseekIpc() {
   ipcMain.handle('deepseek:config', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
@@ -1360,6 +1373,8 @@ function registerDeepseekIpc() {
       throw new Error('Unauthorized');
     }
     const config = readDeepseekConfig();
+    // 手动保存过设置就当作重新连接
+    config.disconnected = false;
 
     if (payload.clearKey === true) {
       delete config.apiKey;
@@ -1404,20 +1419,29 @@ function registerDeepseekIpc() {
     });
   });
 
-  // 主动断开：清掉本机保存的 Key，聊天立刻回到「未配置」状态
-  ipcMain.handle('deepseek:clear', (event) => {
+  // 断开 = 停连接，Key 仍留在本机；下次点「重新连接」即可，不用重新粘贴
+  ipcMain.handle('deepseek:disconnect', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
     const config = readDeepseekConfig();
-    writeDeepseekConfig({ ...config, apiKey: '' });
-    for (const controller of deepseekRequests.values()) {
-      try {
-        controller.abort();
-      } catch {
-        /* 忽略 */
-      }
-    }
-    deepseekRequests.clear();
-    return { ...publicDeepseekConfig(), hasKey: false, cleared: true };
+    writeDeepseekConfig({ ...config, disconnected: true });
+    abortAllDeepseek();
+    return { ...publicDeepseekConfig(), kept: true };
+  });
+
+  ipcMain.handle('deepseek:reconnect', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const config = readDeepseekConfig();
+    writeDeepseekConfig({ ...config, disconnected: false });
+    return { ...publicDeepseekConfig() };
+  });
+
+  // 真正删除 Key 才写空，必须显式调用
+  ipcMain.handle('deepseek:forget', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+    const config = readDeepseekConfig();
+    writeDeepseekConfig({ ...config, apiKey: '', disconnected: false });
+    abortAllDeepseek();
+    return { ...publicDeepseekConfig(), removed: true };
   });
 
   ipcMain.on('deepseek:abort', (event, requestId) => {
@@ -1468,7 +1492,10 @@ function registerDeepseekIpc() {
         if (out.ok) return { ok: true, text: out.text, engine: 'Accio', route: out.route };
       }
       const config = readDeepseekConfig();
-      const apiKey = decryptSecret(config.apiKey);
+      const apiKey = config.disconnected ? '' : decryptSecret(config.apiKey);
+      if (config.disconnected) {
+        return { ok: false, reason: '已断开 DeepSeek 连接（Key 仍保存在本机，可点「重新连接」）', engine: 'none' };
+      }
       if (!apiKey) return { ok: false, reason: 'Accio 网关没有推理接口，且未配置 DeepSeek Key', engine: 'none' };
       const text = await callDeepseekText(messages, { maxTokens: Number(payload?.maxTokens) || 2048 });
       return { ok: true, text, engine: 'DeepSeek' };
@@ -3426,6 +3453,32 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  // 真实缺陷回归：Electron 45 没有 File.path，模板选择必须经 webUtils 才能拿到路径
+  await runCheck(
+    'tpl-file-path',
+    `(async function () {
+       const sample = ${JSON.stringify(path.join(__dirname, '..', 'assets', 'templates', 'sample-pi-isuzu.xlsx'))};
+      const hasBridge = typeof window.desktop.pathForFile === 'function';
+      const probe = new File(['x'], 'PI_G20261125-A_Tanzania One Food.xlsx', {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      probe.path = sample;
+      window.YanJieTplUI.add('quote');
+      await new Promise(function (r) { setTimeout(r, 200); });
+      await window.YanJieTplUI.handleFile(probe);
+      await new Promise(function (r) { setTimeout(r, 400); });
+      const note = (document.getElementById('tplParseNote') || {}).textContent || '';
+      const named = (document.getElementById('tplName') || {}).value || '';
+      document.getElementById('tplAddModal').hidden = true;
+      return {
+        ok: hasBridge && /已读取/.test(note) && !/文件不存在/.test(note) && named.length > 0,
+        hasBridge: hasBridge,
+        note: note.slice(0, 90),
+        name: named.slice(0, 40),
+      };
+    })()`
+  );
+
   // ---- v1.12.1：去掉拖动分栏、聊天可用性、DeepSeek 可断开 ----
 
   await runCheck(
@@ -3482,15 +3535,36 @@ async function runSmokeTest(win) {
   await runCheck(
     'deepseek-disconnect',
     `(async function () {
-      const hasApi = typeof window.deepseekApi?.clearKey === 'function';
+      const api = window.deepseekApi;
+      const hasApi = typeof api?.disconnectKey === 'function'
+        && typeof api?.reconnectKey === 'function'
+        && typeof api?.forgetKey === 'function';
       const btn = document.getElementById('settingsClearKey');
       const label = btn ? btn.textContent.trim() : '';
-      const cfg = await window.deepseekApi.getConfig();
+      let seeded = false;
+      if (!(await api.getConfig()).hasKey) {
+        await api.saveConfig({ apiKey: 'sk-smoke-0000000000000000' });
+        seeded = true;
+      }
+      const before = await api.getConfig();
+      const off = await api.disconnectKey();
+      const kept = { hasKey: Boolean(off.hasKey), disconnected: Boolean(off.disconnected) };
+      // 断开期间不能偷偷用 Key 回答
+      const blocked = await window.desktop.aiAsk({ messages: [{ role: 'user', content: 'hi' }] });
+      const back = await api.reconnectKey();
+      const after = { hasKey: Boolean(back.hasKey), disconnected: Boolean(back.disconnected) };
+      if (seeded) await api.forgetKey();
       return {
-        ok: hasApi && Boolean(btn) && label.indexOf('断开') >= 0 && typeof cfg.hasKey === 'boolean',
+        ok: hasApi && Boolean(btn) && label.indexOf('断开') >= 0
+          && before.hasKey && kept.hasKey && kept.disconnected
+          && after.hasKey && !after.disconnected
+          && !blocked.ok && /已断开/.test(String(blocked.reason || '')),
         hasApi: hasApi,
         label: label,
-        hasKey: cfg.hasKey,
+        seeded: seeded,
+        keptAfterDisconnect: kept,
+        afterReconnect: after,
+        blockedReason: String(blocked.reason || '').slice(0, 60),
       };
     })()`
   );

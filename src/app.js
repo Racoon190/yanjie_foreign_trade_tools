@@ -108,6 +108,8 @@ const elements = {
   settingsApiStatus: document.getElementById('settingsApiStatus'),
   settingsTestKey: document.getElementById('settingsTestKey'),
   settingsClearKey: document.getElementById('settingsClearKey'),
+  settingsReconnect: document.getElementById('settingsReconnect'),
+  settingsForgetKey: document.getElementById('settingsForgetKey'),
   settingsSaveKey: document.getElementById('settingsSaveKey'),
   settingsSellerCompany: document.getElementById('settingsSellerCompany'),
   settingsSellerCompanyEn: document.getElementById('settingsSellerCompanyEn'),
@@ -1349,6 +1351,7 @@ async function openSettings() {
   if (!elements.settingsModal) return;
   elements.settingsModal.hidden = false;
   fillSellerForm();
+  window.deepseekApi?.getConfig?.().then(renderKeyButtons).catch(() => {});
   renderMcpList();
   renderAccioChannel();
   renderExportDir();
@@ -1403,19 +1406,57 @@ async function saveApiSettings() {
   }
 }
 
+function renderKeyButtons(config) {
+  const hasKey = Boolean(config && config.hasKey);
+  const off = Boolean(config && config.disconnected);
+  if (elements.settingsClearKey) elements.settingsClearKey.hidden = !hasKey || off;
+  if (elements.settingsReconnect) elements.settingsReconnect.hidden = !hasKey || !off;
+  if (elements.settingsForgetKey) elements.settingsForgetKey.hidden = !hasKey;
+  if (elements.settingsApiKey && hasKey) {
+    elements.settingsApiKey.placeholder = config.keyMask
+      ? `已保存 ${config.keyMask} · 留空则保持不变`
+      : '已保存 · 留空则保持不变';
+  }
+}
+
 async function disconnectApi() {
-  const confirmed = window.confirm('断开后本机不再保存 DeepSeek Key，聊天会回到未配置状态。确认断开？');
+  const confirmed = window.confirm('断开后聊天暂停使用 DeepSeek，Key 仍保存在本机，随时可以「重新连接」。确认断开？');
   if (!confirmed) return;
   try {
-    await window.deepseekApi?.clearKey?.();
+    const config = await window.deepseekApi?.disconnectKey?.();
+    renderKeyButtons(config);
+    setSettingsStatus(elements.settingsApiStatus, '已断开：Key 仍保存在本机，可随时重新连接');
+    window.dispatchEvent(new Event('yanjie:deepseek-changed'));
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, '断开失败：' + String((error && error.message) || error));
+  }
+}
+
+async function reconnectApi() {
+  try {
+    const config = await window.deepseekApi?.reconnectKey?.();
+    renderKeyButtons(config);
+    setSettingsStatus(elements.settingsApiStatus, '已重新连接');
+    window.dispatchEvent(new Event('yanjie:deepseek-changed'));
+  } catch (error) {
+    setSettingsStatus(elements.settingsApiStatus, '重连失败：' + String((error && error.message) || error));
+  }
+}
+
+async function forgetApi() {
+  const confirmed = window.confirm('这会从本机永久删除已保存的 DeepSeek Key，下次需要重新粘贴。确认删除？');
+  if (!confirmed) return;
+  try {
+    const config = await window.deepseekApi?.forgetKey?.();
     if (elements.settingsApiKey) {
       elements.settingsApiKey.value = '';
       elements.settingsApiKey.placeholder = '未配置 · 填入 sk- 开头的 Key';
     }
-    setSettingsStatus(elements.settingsApiStatus, '已断开：本机 Key 已清除');
-    window.dispatchEvent(new Event('yanjie:deepseek-cleared'));
+    renderKeyButtons(config);
+    setSettingsStatus(elements.settingsApiStatus, '已删除本机保存的 Key');
+    window.dispatchEvent(new Event('yanjie:deepseek-changed'));
   } catch (error) {
-    setSettingsStatus(elements.settingsApiStatus, '断开失败：' + String((error && error.message) || error));
+    setSettingsStatus(elements.settingsApiStatus, '删除失败：' + String((error && error.message) || error));
   }
 }
 
@@ -1898,7 +1939,12 @@ async function handleTplFile(file) {
   elements.tplName.value = tplSourceName.replace(/\.[^.]+$/, '');
   elements.tplParseNote.textContent = '正在解析文件…';
   try {
-    const path = file.path || '';
+    // Electron 45 已经没有 File.path，先问 webUtils，再退回老字段
+    const path = (window.desktop && window.desktop.pathForFile ? window.desktop.pathForFile(file) : '') || file.path || '';
+    if (!path) {
+      elements.tplParseNote.textContent = '解析失败：拿不到文件路径，请用安装版重新选择文件';
+      return;
+    }
     const res = await window.desktop?.parseTemplateFile?.(path);
     if (res && res.ok) {
       const fields = (res.fields || []).slice(0, 8);
@@ -1929,7 +1975,7 @@ function saveTplFromForm() {
   window.showYanjieToast?.('模板已保存并应用');
 }
 
-window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind) };
+window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind), handleFile: (file) => handleTplFile(file) };
 
 
 function loadMcpServers() {
@@ -2167,6 +2213,8 @@ function bindUi() {
   elements.settingsSaveKey?.addEventListener('click', saveApiSettings);
   elements.settingsTestKey?.addEventListener('click', testApiSettings);
   elements.settingsClearKey?.addEventListener('click', disconnectApi);
+  elements.settingsReconnect?.addEventListener('click', reconnectApi);
+  elements.settingsForgetKey?.addEventListener('click', forgetApi);
   elements.settingsSaveSeller?.addEventListener('click', saveSellerSettings);
   elements.bankParse?.addEventListener('click', parseBankIntoForm);
   elements.settingsExportChoose?.addEventListener('click', chooseExportDir);

@@ -455,6 +455,13 @@
         : '<i></i>未配置 DeepSeek Key';
       return;
     }
+    if (state.config && state.config.hasKey && state.config.disconnected) {
+      els.keyState.classList.remove('is-ready');
+      els.keyState.classList.add('is-warn');
+      els.keyState.innerHTML = '<i></i>DeepSeek 已断开 · Key 已保存';
+      els.keyState.title = '在设置里点「重新连接」即可恢复，不用重新粘贴 Key';
+      return;
+    }
     // Accio 模式
     const online = Boolean(accio.reachable || accio.configured);
     const canChat = Boolean(accio.inference);
@@ -793,6 +800,11 @@
       // The key may have been configured elsewhere (e.g. settings modal or a
       // previous session) — re-read before refusing the request.
       await loadConfig();
+    }
+    if (state.config?.hasKey && state.config.disconnected) {
+      openSettings();
+      setSettingsStatus('DeepSeek 已断开，点「重新连接」即可恢复。', 'error');
+      return;
     }
     if (!state.config?.hasKey) {
       openSettings();
@@ -1189,6 +1201,13 @@
     setMode(loadMode(), { start: false });
     await loadConfig();
     await refreshEngine();
+    window.addEventListener('yanjie:deepseek-changed', async () => {
+      await loadConfig();
+      renderConfigState();
+      renderEngineState();
+      updateHint();
+      await refreshEngine();
+    });
   }
 
   window.ChatApp = {
