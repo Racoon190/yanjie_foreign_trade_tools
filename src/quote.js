@@ -148,8 +148,22 @@
     } catch {
       sequence = Math.floor(Date.now() / 1000) % 1000;
     }
-    return `YJ-${dateKey}-${String(sequence).padStart(3, '0')}`;
+    const seq = String(sequence).padStart(3, '0');
+    const dash = readDocNoDash() ? '-' : '';
+    return ['WANCHI', 'Q', dateKey, seq].join(dash);
   }
+
+  /* 单号里的连字符可以由用户在设置里关掉 */
+  function readDocNoDash() {
+    try {
+      const raw = window.localStorage.getItem('yanjie:docno:dash');
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  }
+
+  window.YanJieDocNo = { dash: readDocNoDash };
 
   // Quote numbers are allocated lazily: merely opening the app (or loading a
   // saved draft) must not burn a sequence number.
@@ -288,6 +302,13 @@
       insurance: false,
       duty: false,
       note: '装运港船上交货：含内陆运输与报关，不含海运费、保险。',
+    },
+    // FCA：交货给承运人即完成，含出口清关，不含海运费与保险
+    FCA: {
+      domestic: true,
+      freight: false,
+      insurance: false,
+      duty: false,
     },
     CFR: {
       domestic: true,

@@ -362,8 +362,16 @@
   function createPiNo() {
     const d = new Date();
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    const rand = String(Math.floor(Math.random() * 900) + 100);
-    return `PI-${stamp}-${rand}`;
+    let seq = 1;
+    try {
+      const key = `yanjie:pi:seq:${stamp}`;
+      seq = Number(window.localStorage.getItem(key) || '0') + 1;
+      window.localStorage.setItem(key, String(seq));
+    } catch {
+      seq = Math.floor(Math.random() * 900) + 100;
+    }
+    const dash = window.YanJieDocNo && window.YanJieDocNo.dash ? (window.YanJieDocNo.dash() ? '-' : '') : '-';
+    return ['WANCHI', 'PI', stamp, String(seq).padStart(3, '0')].join(dash);
   }
 
   function ensurePiNo() {
