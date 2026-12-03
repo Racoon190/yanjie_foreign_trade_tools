@@ -82,9 +82,37 @@
 
 .paper-seal{position:absolute; right:2px; top:-58px; width:92px; height:auto; mix-blend-mode:multiply; opacity:.9; pointer-events:none;}
 
+/* 标准信息区：标签带下划线、值另起一行，两列网格固定住每一格的位置 */
+.paper-grid{width:100%; border-collapse:collapse; margin:10px 0 2px; table-layout:fixed;}
+.paper-grid + .paper-grid{margin-top:0;}
+.pg-cell{padding:6px 10px 6px 0; vertical-align:top; border-top:1px solid var(--line); width:50%;}
+.pg-cell:last-child{border-left:1px solid var(--line); padding-left:10px;}
+.pg-cell.is-empty{border-top:1px solid var(--line);}
+.pg-label{display:block; font-style:normal; text-decoration:none; font-size:9px; letter-spacing:.4px; color:#6d8278;
+  text-transform:uppercase; border-bottom:1px solid #c9d6cf; padding-bottom:2px; margin-bottom:4px; font-weight:600;}
+.pg-value{font-size:10.2px; line-height:1.5; color:var(--ink); word-break:break-word;}
+.pg-value b{font-weight:600; color:#41564c;}
+.pg-value small{display:block; color:var(--muted); font-size:9.4px;}
+.pg-blank{display:inline-block; min-height:12px;}
+
+/* 声明 + 签字：左条款右签字，和标准 PI 一样并排 */
+.paper-decl-block{display:grid; grid-template-columns:1.35fr 1fr; gap:18px; margin-top:10px; padding-top:8px;
+  border-top:1px solid var(--line);}
+.paper-decl-col .pg-label{margin-bottom:6px;}
+.paper-decl-list{margin:0; padding-left:16px; font-size:9.2px; line-height:1.5; color:#3f544a;}
+.paper-decl-list li{margin-bottom:4px;}
+.paper-decl-sign{position:relative; padding-left:14px; border-left:1px solid var(--line);}
+.paper-decl-sealer{display:grid; gap:7px; font-size:9.4px; color:#3f544a; margin-top:6px;}
+.paper-decl-sealer span{display:block; border-bottom:1px dotted #cfdad4; padding-bottom:1px;}
+.paper-decl-seal{position:absolute; right:4px; bottom:-6px; width:92px; pointer-events:none; mix-blend-mode:multiply; opacity:.9;}
+
 @page{size:A4; margin:0;}
 @media print{
   body{margin:0; background:#fff;}
+  .paper-decl-block{break-inside:avoid; page-break-inside:avoid;}
+  .paper-footer{break-before:avoid; page-break-before:avoid; break-inside:avoid;}
+  .paper-grid{break-inside:avoid; page-break-inside:avoid;}
+  .paper-words{break-inside:avoid; page-break-inside:avoid;}
   .paper, .quote-paper, .doc-paper{box-shadow:none; margin:0; width:auto; min-height:auto; padding:0;}
 }
 `;

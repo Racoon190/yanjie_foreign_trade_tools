@@ -459,6 +459,19 @@ function safeExportName(value, extension) {
   return base.toLowerCase().endsWith(extension) ? base : `${base}${extension}`;
 }
 
+// 导出同一个单据应该覆盖同名文件，而不是无限追加 (1)(2)(3)：
+// 只有文件正被别的程序占用、写不进去时才退回到唯一文件名。
+function targetFilePath(directory, name) {
+  const file = path.join(directory, name);
+  if (!fs.existsSync(file)) return file;
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return file;
+  } catch {
+    return uniqueFilePath(directory, name);
+  }
+}
+
 function uniqueFilePath(directory, filename) {
   const parsed = path.parse(filename);
   let target = path.join(directory, filename);
@@ -576,7 +589,7 @@ async function exportQuotePdf(event, payload) {
   try {
     printWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     for (const document of documents) {
-      const filePath = uniqueFilePath(
+      const filePath = targetFilePath(
         directory,
         safeExportName(document.fileName, '.pdf')
       );
@@ -938,7 +951,7 @@ async function exportQuoteExcel(event, payload) {
 
   const files = [];
   for (const document of documents) {
-    const filePath = uniqueFilePath(
+    const filePath = targetFilePath(
       directory,
       safeExportName(document.fileName, '.xlsx')
     );
@@ -2883,13 +2896,14 @@ async function runSmokeTest(win) {
       await wait(400);
       window.PIApp.setTab('pi');
       await wait(300);
-      const hiddenOnOff = !document.querySelector('#piPaper .paper-bank');
+      const paperText = function () { return (document.getElementById('piPaper') || {}).textContent || ''; };
+      const hiddenOnOff = paperText().indexOf('CHASHKHH') < 0;
       showBox.checked = true;
       document.getElementById('settingsSaveSeller').click();
       await wait(400);
       window.PIApp.setTab('pi');
       await wait(300);
-      const shownOnOn = Boolean(document.querySelector('#piPaper .paper-bank'));
+      const shownOnOn = paperText().indexOf('CHASHKHH') >= 0 && paperText().split('Beneficiary').length <= 2;
       window.__YJ_TEST__.closeSettings();
 
       // 还原测试前填的内容
@@ -3385,28 +3399,23 @@ async function runSmokeTest(win) {
         });
       }
 
-      setValue('piBuyer', 'CIF Test Buyer Ltd');
-      setValue('piPortDestination', 'Lagos, Nigeria');
-      setValue('piTradeTerm', 'CIF', 'change');
-      await new Promise(function (r) { setTimeout(r, 250); });
+      // 直接落数据，避免逐字段敲 DOM 时被重渲染打断（断言只关心金额勾稽与条款裁剪）
+      window.PIApp.setData({
+        buyer: 'CIF Test Buyer Ltd',
+        portDestination: 'Lagos, Nigeria',
+        countryDestination: 'Nigeria (NG)',
+        tradeTerm: 'CIF',
+        currency: 'USD',
+        insuranceMode: 'manual',
+        freight: 1200,
+        insurance: 300,
+        items: [{ description: 'HOWO 371 dump truck 6x4', qty: 2, unitPrice: 1000, unit: 'UNIT' }],
+      });
+      await new Promise(function (r) { setTimeout(r, 600); });
 
       const freightInput = document.getElementById('piFreight');
       const insuranceInput = document.getElementById('piInsurance');
       const enabledOnCif = !freightInput.disabled && !insuranceInput.disabled;
-
-      const row = document.querySelector('#piItems .quote-item');
-      const desc = row.querySelector('[data-item-field="description"]');
-      desc.value = 'HOWO 371 dump truck 6x4';
-      desc.dispatchEvent(new Event('input', { bubbles: true }));
-      const qty = row.querySelector('[data-item-field="qty"]');
-      qty.value = '2';
-      qty.dispatchEvent(new Event('input', { bubbles: true }));
-      const price = row.querySelector('[data-item-field="unitPrice"]');
-      price.value = '1000';
-      price.dispatchEvent(new Event('input', { bubbles: true }));
-      setValue('piFreight', '1200');
-      setValue('piInsurance', '300');
-      await new Promise(function (r) { setTimeout(r, 700); });
 
       const list = rows();
       const subtotalRow = list.find(function (x) { return /Goods value|货值/i.test(x.label); });
@@ -3848,6 +3857,135 @@ async function runSmokeTest(win) {
         count: titles.length,
         titles: titles.slice(0, 5),
         label: res && res.issues ? 'quote' : '',
+      };
+    })()`
+  );
+
+  // 报价单有 FCA、PI 之前没有：两个页签的术语表必须一致
+  await runCheck(
+    'pi-term-fca',
+    `(async function () {
+      if (window.PIApp && window.PIApp.setTab) window.PIApp.setTab('pi');
+      const sel = document.getElementById('piTradeTerm');
+      const options = sel ? Array.from(sel.options).map(function (o) { return o.value; }) : [];
+      const quoteSel = document.getElementById('quoteTradeTerm');
+      const quoteOptions = quoteSel ? Array.from(quoteSel.options).map(function (o) { return o.value; }) : [];
+      window.PIApp.setData({ tradeTerm: 'FCA' });
+      const data = window.PIApp.getData();
+      const computed = window.PIApp.getComputed();
+      const hint = (document.getElementById('piTermHint') || {}).textContent || '';
+      const paper = (document.getElementById('piPaper') || {}).textContent || '';
+      return {
+        ok:
+          options.indexOf('FCA') >= 0 &&
+          quoteOptions.indexOf('FCA') >= 0 &&
+          data.tradeTerm === 'FCA' &&
+          /货交承运人/.test(hint) &&
+          /FCA/.test(paper),
+        options: options,
+        quoteOptions: quoteOptions,
+        freight: computed.freight,
+        hint: hint.slice(0, 40),
+      };
+    })()`
+  );
+
+  // 唛头要从「包装与装运」里独立出来，能单独勾选
+  await runCheck(
+    'pi-marks-toggle',
+    `(async function () {
+      if (window.PIApp && window.PIApp.setTab) window.PIApp.setTab('pi');
+      const box = document.querySelector('[data-pi-show="showMarks"]');
+      const paper = document.getElementById('piPaper');
+      window.PIApp.setData({ showMarks: true, marks: 'N/M' });
+      const shownOn = /Shipping marks|唛头/.test(paper.textContent);
+      window.PIApp.setData({ showMarks: false });
+      const hiddenOn = !/Shipping marks|唛头/.test(paper.textContent);
+      const packingKept = /Packing|包装/.test(paper.textContent);
+      window.PIApp.setData({ showMarks: true });
+      return {
+        ok: Boolean(box) && box.checked === true && shownOn && hiddenOn && packingKept,
+        hasToggle: Boolean(box),
+        defaultOn: box ? box.checked : null,
+        shownOn: shownOn,
+        hiddenOn: hiddenOn,
+        packingKept: packingKept,
+      };
+    })()`
+  );
+
+  // 单据要有标准分区标题，不能把值直接摊在纸上
+  await runCheck(
+    'doc-section-labels',
+    `(async function () {
+      const pi = window.PIApp;
+      pi.setTab('pi');
+      pi.setPreviewLanguage('en');
+      const piText = (document.getElementById('piPaper') || {}).textContent || '';
+      pi.setTab('quote');
+      const quoteApp = window.QuoteApp || {};
+      if (quoteApp.setPreviewLanguage) quoteApp.setPreviewLanguage('en');
+      const quoteText = (document.getElementById('quotePaper') || {}).textContent || '';
+      const piNeed = ['The Seller', 'The Buyer', 'Proforma Invoice No.', 'Country of Origin', 'Country of Destination', 'Declaration', 'SIGNATURE & DATE'];
+      const quoteNeed = ['From', 'To', 'Reference No.', 'Terms of Delivery', 'Remark and Declaration'];
+      const missingPi = piNeed.filter(function (t) { return piText.indexOf(t) < 0; });
+      const missingQuote = quoteNeed.filter(function (t) { return quoteText.indexOf(t) < 0; });
+      return {
+        ok: missingPi.length === 0 && missingQuote.length === 0 && piText.length > 200,
+        missingPi: missingPi,
+        missingQuote: missingQuote,
+      };
+    })()`
+  );
+
+  // 国家 / 港口可搜索下拉：输入「尼」要能筛出尼日利亚和尼泊尔
+  await runCheck(
+    'combo-search',
+    `(async function () {
+      const pi = window.PIApp;
+      pi.setTab('quote');
+      const input = document.getElementById('quoteCountry');
+      function rowsFor(text) {
+        input.focus();
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const pop = document.querySelector('.combo-pop[data-combo-for="quoteCountry"]');
+        if (!pop || pop.hidden) return [];
+        return Array.from(pop.querySelectorAll('.combo-row')).map(function (row) { return row.textContent || ''; });
+      }
+      const zhRows = rowsFor('尼');
+      const enRows = rowsFor('niger');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const hasNigeria = zhRows.some(function (t) { return t.indexOf('尼日利亚') >= 0; });
+      const hasNepal = zhRows.some(function (t) { return t.indexOf('尼泊尔') >= 0; });
+      const hasEnglish = enRows.some(function (t) { return /Nigeria/i.test(t); });
+      return {
+        ok: hasNigeria && hasNepal && hasEnglish,
+        hasNigeria: hasNigeria,
+        hasNepal: hasNepal,
+        hasEnglish: hasEnglish,
+        sample: zhRows.slice(0, 4),
+      };
+    })()`
+  );
+
+  // 港口跟着国家走 + 货币下拉也被增强
+  await runCheck(
+    'combo-port-link',
+    `(async function () {
+      const geo = window.YanJieGeo || {};
+      const ng = geo.portsOf ? geo.portsOf('尼日利亚') : [];
+      const cn = geo.portsOf ? geo.portsOf('China') : [];
+      const enhanced = Array.from(document.querySelectorAll('input.combo-input')).map(function (el) {
+        return el.getAttribute('data-combo-for') || '';
+      });
+      const hasCurrency = enhanced.indexOf('quoteCurrency') >= 0 || enhanced.indexOf('piCurrency') >= 0;
+      return {
+        ok: ng.length >= 3 && ng.indexOf('Lagos (Apapa)') >= 0 && cn.indexOf('Qingdao') >= 0 && hasCurrency,
+        ngPorts: ng.slice(0, 4),
+        cnHasQingdao: cn.indexOf('Qingdao') >= 0,
+        enhanced: enhanced,
       };
     })()`
   );

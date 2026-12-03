@@ -326,7 +326,7 @@
       portDestination: pi.portDestination || '',
       payment: pi.payment || '',
       delivery: pi.delivery || '',
-      marks: pi.marks || 'N/M',
+      marks: pi.showMarks === false ? '' : pi.marks || 'N/M',
       documents: pi.documents || '',
       warranty: pi.warranty || '',
       bank: seller.bank || {},

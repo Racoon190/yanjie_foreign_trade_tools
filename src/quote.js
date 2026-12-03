@@ -198,6 +198,7 @@
       customer: '',
       contact: '',
       destination: '',
+      country: '',
       tradeTerm: 'FOB',
       seller: {
         company: '',
@@ -621,6 +622,7 @@
       customer: document.getElementById('quoteCustomer'),
       contact: document.getElementById('quoteContact'),
       destination: document.getElementById('quoteDestination'),
+      country: document.getElementById('quoteCountry'),
       tradeTerm: document.getElementById('quoteTradeTerm'),
       currency: document.getElementById('quoteCurrency'),
       rate: document.getElementById('quoteRate'),
@@ -690,6 +692,7 @@
     els.quoteNo.value = ensureQuoteNo();
     els.date.value = quoteState.date;
     els.validity.value = quoteState.validityDays;
+    if (els.country) els.country.value = quoteState.country || '';
     els.domesticFee.value = quoteState.fees.domestic;
     els.freight.value = quoteState.fees.freight;
     els.insurance.value = quoteState.fees.insurance;
@@ -986,6 +989,44 @@
     return { ...(quoteState?.seller || {}) };
   }
 
+  // 国家 / 港口 / 货币 / 有效期都支持关键字筛选，选不到可直接手填
+  function attachGeoCombos() {
+    const geo = window.YanJieGeo;
+    const Combo = window.YanJieCombo;
+    const els = elementCache;
+    if (!geo || !Combo || !els) return;
+
+    const countryItems = () =>
+      geo.countries.map((item) => ({
+        value: geo.countryLabel(item, 'en'),
+        label: geo.countryLabel(item, 'zh'),
+        hint: item.en,
+      }));
+
+    const portsFor = (keyword) => geo.portsOf(keyword).map((port) => ({ value: port, label: port }));
+
+    let portCombo = null;
+    Combo.attach(els.country, {
+      items: countryItems,
+      onChange: () => {
+        portCombo && portCombo.refresh();
+        scheduleUpdate();
+      },
+    });
+    portCombo = Combo.attach(els.destination, {
+      items: () => {
+        const own = portsFor(quoteState.country);
+        return own.length ? own : portsFor('China');
+      },
+    });
+    Combo.attach(els.currency, {
+      items: () => geo.currencies.map(([code, zh]) => ({ value: code, label: `${code} · ${zh}`, hint: code })),
+    });
+    Combo.attach(els.validity, {
+      items: () => geo.validityPresets.map((days) => ({ value: String(days), label: `${days} 天` })),
+    });
+  }
+
   function renderPreview(model) {
     const L = LABELS[previewLanguage];
     const sellerName =
@@ -1038,6 +1079,71 @@
     const paperNode = document.getElementById('quotePaper') || elementCache.paper;
     if (!paperNode) return;
     if (paperNode !== elementCache.paper) elementCache.paper = paperNode;
+    const T = (en, zh) => (previewLanguage === 'zh' ? zh : en);
+    const geo = window.YanJieGeo;
+    const destHit = geo && quoteState.country ? geo.findCountry(quoteState.country) : null;
+    const destCountry =
+      (destHit && geo.countryLabel(destHit, previewLanguage === 'zh' ? 'zh' : 'en')) || quoteState.country || '';
+
+    const sections =
+      window.YanJieSections && window.YanJieSections.grid
+        ? window.YanJieSections.grid([
+            {
+              left: {
+                label: T('From', '报价方'),
+                html: `<b>${escapeHtml(sellerName)}</b>${sellerContact ? `<br>${escapeHtml(sellerContact)}` : ''}`,
+              },
+              right: { label: T('Reference No.', '报价单号'), html: escapeHtml(quoteState.quoteNo || '—') },
+            },
+            {
+              left: {
+                label: T('To', '客户'),
+                html: `<b>${escapeHtml(customerName)}</b>${customerLine ? `<br>${escapeHtml(customerLine)}` : ''}`,
+              },
+              right: {
+                label: T('Quotation Date', '报价日期'),
+                html: `${escapeHtml(quoteState.date || '—')}<br><small>${T('Quotation Validity', '有效期至')}: ${escapeHtml(model.validUntil || '—')}</small>`,
+              },
+            },
+            {
+              left: { label: T('Port of Destination', '目的港'), html: escapeHtml(tr(quoteState.destination, previewLanguage) || '—') },
+              right: { label: T('Country of Destination', '目的国'), html: escapeHtml(destCountry || '—') },
+            },
+            {
+              left: {
+                label: T('Terms of Delivery', '交货条款'),
+                html: `${escapeHtml(quoteState.tradeTerm)}${quoteState.destination ? ' ' + escapeHtml(tr(quoteState.destination, previewLanguage)) : ''}`,
+              },
+              right: { label: T('Currency', '币种'), html: escapeHtml(quoteState.currency) },
+            },
+          ])
+        : '';
+
+    const declItems =
+      previewLanguage === 'zh'
+        ? [
+            '本报价单所列价格与品名均真实无误，报价方对上述内容的正确性负责。',
+            `本报价以 ${quoteState.currency} 计价，有效期至 ${model.validUntil}。`,
+            '报价不含目的地进口关税与清关费用，除非另有书面说明。',
+          ]
+        : [
+            'We certify that the prices and descriptions in this quotation are true and correct.',
+            `All prices are quoted in ${quoteState.currency} and valid until ${model.validUntil}.`,
+            'Import duties and clearance charges at destination are excluded unless otherwise agreed in writing.',
+          ];
+
+    const declaration =
+      window.YanJieSections && window.YanJieSections.declaration
+        ? window.YanJieSections.declaration({
+            title: T('Remark and Declaration', '备注与声明'),
+            items: declItems,
+            signTitle: T('SIGNATURE & DATE', '签字与日期'),
+            company: sellerName,
+            sealerLabel: T('SELLER', '报价方'),
+            sealHtml: window.YanJieSeals ? window.YanJieSeals.html() : '',
+          })
+        : '';
+
     paperNode.innerHTML = `
       <header class="paper-header">
         <div class="paper-brand">
@@ -1053,24 +1159,7 @@
         </div>
       </header>
 
-      <div class="paper-meta">
-        <div>
-          <span>${escapeHtml(L.customer)}</span>
-          <strong>${escapeHtml(customerName)}</strong>
-          ${customerLine ? `<small>${escapeHtml(customerLine)}</small>` : ''}
-        </div>
-        <div class="paper-meta-right">
-          <span>${escapeHtml(L.quoteNo)}</span>
-          <strong>${escapeHtml(quoteState.quoteNo || '—')}</strong>
-          <small>${escapeHtml(quoteState.date || '—')} · ${escapeHtml(L.validUntil)} ${escapeHtml(model.validUntil)}</small>
-        </div>
-      </div>
-
-      <div class="paper-terms-line">
-        <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(quoteState.tradeTerm)}</span>
-        <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(tr(quoteState.destination, previewLanguage) || '—')}</span>
-        <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(quoteState.currency)}</span>
-      </div>
+      ${sections}
 
       <table class="paper-table">
         <thead>
@@ -1097,17 +1186,12 @@
 
       ${notes ? `<div class="paper-notes">${notes}</div>` : ''}
 
+      ${declaration}
+
       <footer class="paper-footer">
-        <div class="paper-sign" style="position:relative">
-          <span>${escapeHtml(L.sellerSign)}</span>
-          ${window.YanJieSeals ? window.YanJieSeals.html() : ''}
-          <i></i>
+        <div class="paper-footer-note">
+          <small>${escapeHtml(L.footer)}</small>
         </div>
-        <div>
-          <span>${escapeHtml(L.customerSign)}</span>
-          <i></i>
-        </div>
-        <small>${escapeHtml(L.footer)}</small>
       </footer>
     `;
 
@@ -1168,187 +1252,35 @@
   }
 
   function buildPdfHtml(model, language = 'zh') {
-    const L = LABELS[language];
-    const isEn = language === 'en';
-    const sellerName = escapeHtml(
-      sellerField('company', language) || (isEn ? 'Your Company Name' : '你的公司名称')
-    );
-    const sellerContact = escapeHtml(
-      sellerLine(language) || (isEn ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱')
-    );
-    const customerName = escapeHtml(
-      tr(quoteState.customer, language) || (isEn ? 'Customer Name' : '客户名称')
-    );
-    const customerLine = escapeHtml(
-      [tr(quoteState.contact, language), tr(quoteState.destination, language)]
-        .filter(Boolean)
-        .join('  ·  ')
-    );
-    const itemsMarkup = model.items.length
-      ? model.items
-          .map(
-            (item, index) => `
-              <tr>
-                <td class="center muted">${String(index + 1).padStart(2, '0')}</td>
-                <td>
-                  <strong>${escapeHtml(tr(item.name, language) || L.itemTbd)}</strong>
-                  ${item.spec ? `<div class="spec">${escapeHtml(tr(item.spec, language))}</div>` : ''}
-                </td>
-                <td class="center">${escapeHtml(formatQty(item.qty))} ${escapeHtml(displayUnit(item.unit, language, item.qty))}</td>
-                <td class="right">${formatMoney(item.unitPrice)}</td>
-                <td class="right">${formatMoney(item.amount)}</td>
-              </tr>
-            `
-          )
-          .join('')
-      : `<tr><td colspan="5" class="center muted">${escapeHtml(L.noItems)}</td></tr>`;
+    // 之前 PDF 走的是另一套手写版式，和新预览对不上（导出的报价单还是没有分区的老样式）。
+    // 现在直接复用预览渲染出来的 DOM，保证「所见即所导」。
+    const previous = previewLanguage;
+    previewLanguage = language === 'en' ? 'en' : 'zh';
+    renderPreview(model);
+    const inner = (document.getElementById('quotePaper') || {}).innerHTML || '';
+    previewLanguage = previous;
+    renderPreview(model);
 
-    const discountRow =
-      model.discount > 0
-        ? `<div class="sum-row"><span>${escapeHtml(L.discount)} ${model.discountRate}%</span><span>-${formatNumber(
-            model.discount
-          )}</span></div>`
-        : '';
+    const printCss = `
+      @page { size: A4; margin: 12mm; }
+      html, body { margin: 0; padding: 0; background: #fff; }
+      .quote-paper { width: auto; min-width: 0; max-width: none; margin: 0; padding: 0; border: 0; box-shadow: none; }
+      .paper-table thead { display: table-header-group; }
+      .paper-table tr { break-inside: avoid; }
+    `;
 
-    const colon = isEn ? ': ' : '：';
-    const terms = [
-      quoteState.payment
-        ? `<p><b>${escapeHtml(L.payment)}${colon}</b>${escapeHtml(tr(quoteState.payment, language))}</p>`
-        : '',
-      quoteState.delivery
-        ? `<p><b>${escapeHtml(L.delivery)}${colon}</b>${escapeHtml(tr(quoteState.delivery, language))}</p>`
-        : '',
-      quoteState.notes
-        ? `<p><b>${escapeHtml(L.notes)}${colon}</b>${escapeHtml(tr(quoteState.notes, language))}</p>`
-        : '',
-    ].join('');
-
-    return `<!doctype html>
-<html lang="${isEn ? 'en' : 'zh-CN'}">
+    return `<!DOCTYPE html>
+<html lang="${language === 'en' ? 'en' : 'zh-CN'}">
 <head>
-<meta charset="UTF-8">
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: #fff; color: #1a2923; }
-  body { width: auto; min-height: 0; font-family: "Microsoft YaHei", "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 10pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  @page { size: A4; margin: 14mm 14mm 12mm; }
-  .page { padding: 0; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #b4633f; padding-bottom: 14px; }
-  .brand { display: flex; gap: 12px; align-items: center; }
-  .mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: #11251f; color: #fff; font-size: 22px; font-weight: 700; }
-  .brand h1 { margin: 0 0 5px; font-size: 18pt; letter-spacing: 0.02em; }
-  .brand .contact { color: #78867f; font-size: 8.5pt; }
-  .title { text-align: right; }
-  .title h2 { margin: 0; font-size: 24pt; font-weight: 700; letter-spacing: 0.08em; color: #11251f; }
-  .title span { color: #b4633f; font-size: 8pt; font-weight: 700; letter-spacing: 0.25em; }
-  .meta { display: flex; justify-content: space-between; gap: 20px; background: #f3f7f4; border: 1px solid #e1e9e3; border-radius: 7px; padding: 12px 14px; margin: 15px 0 14px; }
-  .meta span { display: block; color: #7b8982; font-size: 7.5pt; letter-spacing: 0.08em; margin-bottom: 4px; }
-  .meta strong { display: block; font-size: 11pt; margin-bottom: 3px; }
-  .meta small { color: #718079; font-size: 8.5pt; }
-  .right { text-align: right; }
-  .meta .right { max-width: 55%; }
-  .terms-line { display: flex; gap: 28px; padding: 0 2px 9px; color: #52635c; font-size: 8.5pt; border-bottom: 1px solid #dfe7e2; }
-  .terms-line b { color: #21322b; font-weight: 600; margin-right: 7px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  thead { display: table-header-group; }
-  th { background: #142b24; color: #fff; font-size: 8.5pt; font-weight: 600; text-align: left; padding: 8px 7px; }
-  td { border-bottom: 1px solid #e3e9e5; padding: 9px 7px; vertical-align: top; font-size: 8.8pt; }
-  td strong { display: block; font-size: 9pt; font-weight: 600; line-height: 1.45; }
-  td .spec { color: #6d7c75; font-size: 8pt; line-height: 1.55; margin-top: 3px; white-space: pre-line; }
-  .center { text-align: center; }
-  .muted { color: #85938c; }
-  th.center, td.center { text-align: center; }
-  th.right, td.right { text-align: right; }
-  .total-wrap { display: flex; justify-content: flex-end; margin-top: 8px; }
-  .sum { width: 46%; min-width: 255px; }
-  .sum-row { display: flex; justify-content: space-between; padding: 5px 2px; color: #465750; font-size: 9pt; }
-  .sum-row.grand { border-top: 1.5px solid #b4633f; margin-top: 3px; padding-top: 9px; color: #11251f; font-size: 12pt; font-weight: 700; }
-  .sum-note { color: #8a9690; font-size: 7.5pt; text-align: right; margin-top: 4px; }
-  .notes { border: 1px solid #e2e9e4; background: #f8faf8; border-radius: 6px; padding: 9px 12px; margin-top: 17px; font-size: 8.5pt; line-height: 1.65; color: #4b5c54; }
-  .notes p { margin: 2px 0; }
-  .notes b { color: #21322b; font-weight: 600; margin-right: 5px; }
-  .signature { display: flex; justify-content: space-between; gap: 40px; margin-top: 35px; }
-  .signature div { flex: 1; }
-  .signature span { display: block; font-size: 8.5pt; color: #55655d; margin-bottom: 32px; }
-  .signature i { display: block; border-top: 1px solid #9eaaa3; }
-  .footer { border-top: 1px solid #e2e8e4; margin-top: 24px; padding-top: 8px; color: #97a29c; font-size: 7.5pt; display: flex; justify-content: space-between; }
-${window.YANJIE_PAPER_CSS || ''}
-</style>
+<meta charset="utf-8" />
+<title>${escapeHtml(quoteState.quoteNo || 'Quotation')} · ${language === 'en' ? 'Quotation' : '报价单'}</title>
+<style>${window.YANJIE_PAPER_CSS || ''}${printCss}</style>
 </head>
 <body>
-<div class="page">
-  <div class="top">
-    <div class="brand">
-      <div class="mark">Q</div>
-      <div>
-        <h1>${sellerName}</h1>
-        <div class="contact">${sellerContact}</div>
-      </div>
-    </div>
-    <div class="title">
-      <h2>${escapeHtml(L.quoteTitle)}</h2>
-      <span>${escapeHtml(L.quoteSub)}</span>
-    </div>
-  </div>
-
-  <div class="meta">
-    <div>
-      <span>${escapeHtml(L.customer)}</span>
-      <strong>${customerName}</strong>
-      ${customerLine ? `<small>${customerLine}</small>` : ''}
-    </div>
-    <div class="right">
-      <span>${escapeHtml(L.quoteNo)}</span>
-      <strong>${escapeHtml(quoteState.quoteNo || '—')}</strong>
-      <small>${escapeHtml(quoteState.date || '—')} · ${escapeHtml(L.validUntil)} ${escapeHtml(model.validUntil)}</small>
-    </div>
-  </div>
-
-  <div class="terms-line">
-    <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(quoteState.tradeTerm)}</span>
-    <span><b>${escapeHtml(L.destination)}</b>${escapeHtml(tr(quoteState.destination, language) || '—')}</span>
-    <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(quoteState.currency)}</span>
-    <span><b>${escapeHtml(L.validity)}</b>${escapeHtml(String(quoteState.validityDays))} ${escapeHtml(L.days)}</span>
-  </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th class="center" style="width: 7%">${escapeHtml(L.index)}</th>
-        <th>${escapeHtml(L.product)}</th>
-        <th class="center" style="width: 12%">${escapeHtml(L.qty)}</th>
-        <th class="right" style="width: 16%">${escapeHtml(L.unitPrice)}</th>
-        <th class="right" style="width: 18%">${escapeHtml(L.amount)}</th>
-      </tr>
-    </thead>
-    <tbody>${itemsMarkup}</tbody>
-  </table>
-
-  <div class="total-wrap">
-    <div class="sum">
-      <div class="sum-row"><span>${escapeHtml(L.subtotal)}</span><span>${formatMoney(model.subtotal)}</span></div>
-      ${discountRow}
-      <div class="sum-row grand"><span>${escapeHtml(L.total)}</span><span>${formatMoney(model.total)}</span></div>
-      <div class="sum-note">${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, language) || '')}</div>
-    </div>
-  </div>
-
-  ${terms ? `<div class="notes">${terms}</div>` : ''}
-
-  <div class="signature">
-    <div><span>${escapeHtml(L.sellerSign)}</span><i></i></div>
-    <div><span>${escapeHtml(L.customerSign)}</span><i></i></div>
-  </div>
-
-  <div class="footer">
-    <span>${escapeHtml(L.footer)}</span>
-    <span>${escapeHtml(quoteState.quoteNo || '')}</span>
-  </div>
-</div>
+<article class="quote-paper">${inner}</article>
 </body>
 </html>`;
   }
-
   function exportBaseName(language = 'zh') {
     const customer = (tr(quoteState.customer, language) || (language === 'en' ? 'Customer' : '客户'))
       .replace(/[\\/:*?"<>|]/g, '')
@@ -1724,6 +1656,7 @@ ${window.YANJIE_PAPER_CSS || ''}
       [els.customer, 'customer'],
       [els.contact, 'contact'],
       [els.destination, 'destination'],
+      [els.country, 'country'],
       [els.quoteNo, 'quoteNo'],
       [els.date, 'date'],
       [els.sellerCompany, 'seller.company'],
@@ -1780,6 +1713,8 @@ ${window.YANJIE_PAPER_CSS || ''}
         scheduleUpdate();
       });
     }
+
+    attachGeoCombos();
 
     els.tradeTerm.addEventListener('change', () => {
       quoteState.tradeTerm = els.tradeTerm.value;

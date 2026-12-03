@@ -1819,3 +1819,15 @@ kbd {
   gap: 6px;
   cursor: pointer;
 }
+
+/* 可搜索下拉（国家 / 港口 / 货币 / 有效期）：输入即筛，选中或直接手填都行 */
+.combo-pop{position:fixed; z-index:9999; background:#fff; border:1px solid #d7e0da; border-radius:10px;
+  box-shadow:0 14px 32px rgba(16,40,30,.16); overflow:auto; padding:4px; font-size:12.5px;}
+.combo-row{display:flex; align-items:baseline; justify-content:space-between; gap:12px; width:100%;
+  text-align:left; border:0; background:transparent; padding:7px 9px; border-radius:7px; cursor:pointer;
+  color:#1d2b24; font:inherit;}
+.combo-row:hover,.combo-row.is-active{background:#eef5f1;}
+.combo-row span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.combo-row em{font-style:normal; color:#8aa196; font-size:11px; white-space:nowrap; flex:0 0 auto;}
+.combo-empty{padding:8px 9px; color:#8aa196; font-size:12px;}
+.combo-input{width:100%;}

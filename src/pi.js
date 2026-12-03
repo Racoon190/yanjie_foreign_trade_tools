@@ -35,6 +35,7 @@
 
   const TERM_NOTES = {
     EXW: '工厂交货：PI 不含内陆运输、报关、海运与保险，由买方自理。',
+    FCA: '货交承运人：含出口清关与运至指定地点，不含海运费与保险。',
     FOB: '装运港船上交货：含内陆运输与报关，不含海运费与保险。',
     CFR: '成本加运费：含海运费，不含保险。',
     CIF: '到岸价：含海运费与保险，保险单随货。',
@@ -116,6 +117,26 @@
       depositLine: (pct, amount) => `${pct}% · ${amount}`,
       balanceLine: (pct, amount) => `${pct}% · ${amount}`,
       notFilled: '未填写',
+      theSeller: '卖方',
+      theBuyer: '买方',
+      piNoLabel: '形式发票号',
+      piDateLabel: '开立日期',
+      validityLabel: '有效期至',
+      countryOriginLabel: '原产国',
+      countryDestLabel: '目的国',
+      shipmentPackingLabel: '装运与包装',
+      deliveryTimeLabel: '交货期',
+      termsOfDeliveryLabel: '交货条款',
+      bankDetailsLabel: '银行信息',
+      paymentTermsLabel: '付款条款',
+      declarationLabel: '声明',
+      signatureLabel: '签字与日期',
+      declItems: [
+        '兹证明本发票所列货物之价格与品名均真实无误，卖方对上述内容的正确性与真实性负责。',
+        '本发票以英文填制，计价币种为 {currency}；货物描述以英文为准。',
+        '兹证明上述货物已按第 {ref} 号订单要求供应。',
+        '兹证明上述货物原产于中国。',
+      ],
       toBeAdvised: '待通知',
     },
     en: {
@@ -172,6 +193,26 @@
       depositLine: (pct, amount) => `${pct}% · ${amount}`,
       balanceLine: (pct, amount) => `${pct}% · ${amount}`,
       notFilled: 'Not specified',
+      theSeller: 'The Seller',
+      theBuyer: 'The Buyer',
+      piNoLabel: 'Proforma Invoice No.',
+      piDateLabel: 'Proforma Invoice Date',
+      validityLabel: 'Validity Date of PI',
+      countryOriginLabel: 'Country of Origin',
+      countryDestLabel: 'Country of Destination',
+      shipmentPackingLabel: 'Shipment and Packing',
+      deliveryTimeLabel: 'Delivery Time',
+      termsOfDeliveryLabel: 'Terms of Delivery',
+      bankDetailsLabel: 'Bank Details',
+      paymentTermsLabel: 'Payment Terms',
+      declarationLabel: 'Declaration',
+      signatureLabel: 'SIGNATURE & DATE',
+      declItems: [
+        'We certify that this invoice is in all respects true and correct as regards to the price and description of the goods referred herein.',
+        'The invoice is made out in English and priced in {currency}.',
+        'We certify that the goods named above have been supplied in conformity with Order No. {ref}.',
+        'We hereby certify that the above mentioned goods are of China origin.',
+      ],
       toBeAdvised: 'To be advised',
     },
   };
@@ -296,6 +337,8 @@
       tradeTerm: 'FOB',
       portLoading: 'Qingdao, China',
       portDestination: '',
+      countryOrigin: 'China (CN)',
+      countryDestination: '',
       buyer: '',
       buyerAddress: '',
       buyerContact: '',
@@ -318,6 +361,7 @@
       // 保险费默认按「货值 × 110% × 0.1%」自动算，也可以切成手工填写
       insuranceMode: 'auto',
       showPacking: true,
+      showMarks: true,
       showPayment: true,
       showDocs: true,
       showWarranty: true,
@@ -444,6 +488,8 @@
       termHint: $('piTermHint'),
       portLoading: $('piPortLoading'),
       portDestination: $('piPortDestination'),
+      countryOrigin: $('piCountryOrigin'),
+      countryDestination: $('piCountryDestination'),
       freight: $('piFreight'),
       insurance: $('piInsurance'),
       insuranceMode: $('piInsuranceMode'),
@@ -500,6 +546,8 @@
     els.tradeTerm.value = piState.tradeTerm;
     els.portLoading.value = piState.portLoading;
     els.portDestination.value = piState.portDestination;
+    if (els.countryOrigin) els.countryOrigin.value = piState.countryOrigin;
+    if (els.countryDestination) els.countryDestination.value = piState.countryDestination;
     if (els.freight) els.freight.value = piState.freight || '';
     if (els.insurance) {
       const preview = computePi();
@@ -610,8 +658,33 @@
 
   function unitDisplay(unit, language, qty) {
     if (language !== 'en') return unit;
-    const en = UNIT_EN[unit] || tr(unit, 'en');
-    return numberOr(qty, 0) > 1 ? `${en}s` : en;
+    const raw = String(unit || '').trim();
+    const en = UNIT_EN[raw] || tr(raw, 'en') || 'unit';
+    if (numberOr(qty, 0) <= 1) return en;
+    // 别直接加 s：UNIT → units，KGS / CBM / M / PCS 这些本来就不变
+    const plural = {
+      unit: 'units',
+      set: 'sets',
+      pc: 'pcs',
+      pcs: 'pcs',
+      pair: 'pairs',
+      carton: 'cartons',
+      pallet: 'pallets',
+      case: 'cases',
+      bag: 'bags',
+      drum: 'drums',
+      ton: 'tons',
+      lot: 'lots',
+      roll: 'rolls',
+      sheet: 'sheets',
+      piece: 'pieces',
+      kgs: 'kgs',
+      cbm: 'cbm',
+      sqm: 'sqm',
+      m: 'm',
+    };
+    const key = en.toLowerCase();
+    return plural[key] || en;
   }
 
   function buildPaperHtml(language) {
@@ -663,33 +736,21 @@
       [L.bankAddress, bank.bankAddress],
     ]
       .filter(([, value]) => Boolean(value))
-      .map(([label, value]) => `<p><b>${escapeHtml(label)}</b>${escapeHtml(value)}</p>`)
+      .map(([label, value]) => `<p><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`)
       .join('');
 
     const packing = [
       piState.packages ? `${L.packages}: ${formatNumber(piState.packages, 0)}` : '',
       piState.grossWeight ? `${L.grossWeight}: ${formatNumber(piState.grossWeight, 0)} KGS` : '',
       piState.volume ? `${L.volume}: ${formatNumber(piState.volume, 2)} CBM` : '',
-      piState.marks ? `${L.marks}: ${tr(piState.marks, language)}` : '',
     ]
       .filter(Boolean)
       .join('  ·  ');
 
     const notes = [
-      piState.showPayment
-        ? `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(piState.payment, language))}</p>`
+      piState.showMarks !== false && piState.marks
+        ? `<p class="paper-row-marks"><b>${escapeHtml(L.marks)}</b>${escapeHtml(tr(piState.marks, language))}</p>`
         : '',
-      piState.showPayment
-        ? `<p><b>${escapeHtml(L.deposit)}</b>${escapeHtml(L.depositLine(model.depositPct, formatMoney(model.deposit, currency)))}</p>`
-        : '',
-      piState.showPayment
-        ? `<p><b>${escapeHtml(L.balance)}</b>${escapeHtml(L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency)))}</p>`
-        : '',
-      piState.showPayment
-        ? `<p><b>${escapeHtml(L.delivery)}</b>${escapeHtml(tr(piState.delivery, language))}</p>`
-        : '',
-      piState.showPacking ? `<p class="paper-row-packing"><b>${escapeHtml(L.shipment)}</b>${escapeHtml(shipping)}</p>` : '',
-      piState.showPacking && packing ? `<p class="paper-row-packing"><b>${escapeHtml(L.packing)}</b>${escapeHtml(packing)}</p>` : '',
       piState.showDocs && docs.length ? `<p><b>${escapeHtml(L.documents)}</b>${escapeHtml(docs.join(' / '))}</p>` : '',
       piState.showPayment && piState.bankCharge
         ? `<p><b>${escapeHtml(L.bankCharge)}</b>${escapeHtml(tr(piState.bankCharge, language))}</p>`
@@ -704,6 +765,91 @@
       .filter(Boolean)
       .join('');
 
+    const geo = window.YanJieGeo;
+    const originText = piState.countryOrigin || 'China (CN)';
+    const destHit = geo && piState.countryDestination ? geo.findCountry(piState.countryDestination) : null;
+    const destText =
+      (destHit && geo.countryLabel(destHit, language === 'zh' ? 'zh' : 'en')) ||
+      piState.countryDestination ||
+      '';
+
+    const piNoHtml = escapeHtml(piState.piNo || '—');
+
+    const sellerBlock =
+      `<b>${escapeHtml(seller.company)}</b>` +
+      (seller.address ? `<br>${escapeHtml(seller.address)}` : '') +
+      (seller.phone ? `<br>TEL: ${escapeHtml(seller.phone)}` : '') +
+      (seller.email ? ` · E-mail: ${escapeHtml(seller.email)}` : '');
+
+    const buyerBlock =
+      `<b>${escapeHtml(buyerName)}</b>` + (buyerLine ? `<br>${escapeHtml(buyerLine)}` : '');
+
+    const shipmentPacking = [
+      piState.showPacking ? shipping : '',
+      piState.showPacking ? packing : '',
+      piState.showMarks !== false && piState.marks ? `${L.marks}: ${tr(piState.marks, language)}` : '',
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+
+    const paymentBlock = [
+      escapeHtml(tr(piState.payment, language) || '—'),
+      escapeHtml(`${L.deposit}: ${L.depositLine(model.depositPct, formatMoney(model.deposit, currency))}`),
+      escapeHtml(`${L.balance}: ${L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency))}`),
+    ]
+      .filter(Boolean)
+      .join('<br>');
+
+    const sections =
+      window.YanJieSections && window.YanJieSections.grid
+        ? window.YanJieSections.grid([
+            { left: { label: L.theSeller, html: sellerBlock }, right: { label: L.piNoLabel, html: piNoHtml } },
+            {
+              left: { label: L.theBuyer, html: buyerBlock },
+              right: {
+                label: L.piDateLabel,
+                html: `${escapeHtml(piState.date || '—')}<br><small>${escapeHtml(L.validityLabel)}: ${escapeHtml(model.validityUntil || '—')}</small>`,
+              },
+            },
+            {
+              left: { label: L.portLoading, html: escapeHtml(tr(piState.portLoading, language) || '—') },
+              right: { label: L.countryOriginLabel, html: escapeHtml(originText) },
+            },
+            {
+              left: { label: L.portDestination, html: escapeHtml(tr(piState.portDestination, language) || '—') },
+              right: { label: L.countryDestLabel, html: escapeHtml(destText || '—') },
+            },
+            {
+              left: { label: L.shipmentPackingLabel, html: escapeHtml(shipmentPacking || '—') },
+              right: {
+                label: L.deliveryTimeLabel,
+                html:
+                  escapeHtml(tr(piState.delivery, language) || '—') +
+                  `<br><small>${escapeHtml(L.termsOfDeliveryLabel)}: ${escapeHtml(model.tradeTerm)}${piState.portDestination ? ' ' + escapeHtml(tr(piState.portDestination, language)) : ''}</small>`,
+              },
+            },
+            {
+              left: { label: L.bankDetailsLabel, html: bank.show === false ? '—' : bankRows || escapeHtml(L.toBeAdvised) },
+              right: { label: L.paymentTermsLabel, html: paymentBlock },
+            },
+          ])
+        : '';
+
+    const declItems = (L.declItems || []).map((line) =>
+      line.replace('{currency}', currency).replace('{ref}', piState.piNo || 'N/A')
+    );
+    const declaration =
+      window.YanJieSections && window.YanJieSections.declaration
+        ? window.YanJieSections.declaration({
+            title: L.declarationLabel,
+            items: declItems,
+            signTitle: L.signatureLabel,
+            company: seller.company,
+            sealerLabel: language === 'en' ? 'SELLER' : '卖方',
+            sealHtml: window.YanJieSeals ? window.YanJieSeals.html() : '',
+          })
+        : '';
+
     return `
       <header class="paper-header">
         <div class="paper-brand">
@@ -715,29 +861,11 @@
         </div>
         <div class="paper-title">
           <h4>${escapeHtml(L.title)}</h4>
-          <span>${escapeHtml(L.subtitle)}</span>
+          ${L.subtitle && L.subtitle !== L.title ? `<span>${escapeHtml(L.subtitle)}</span>` : ''}
         </div>
       </header>
 
-      <div class="paper-meta">
-        <div>
-          <span>${escapeHtml(L.buyer)}</span>
-          <strong>${escapeHtml(buyerName)}</strong>
-          ${buyerLine ? `<small>${escapeHtml(buyerLine)}</small>` : ''}
-        </div>
-        <div class="paper-meta-right">
-          <span>${escapeHtml(L.piNo)}</span>
-          <strong>${escapeHtml(piState.piNo || '—')}</strong>
-          <small>${escapeHtml(piState.date || '—')} · ${escapeHtml(L.validUntil)} ${escapeHtml(model.validityUntil)}</small>
-        </div>
-      </div>
-
-      <div class="paper-terms-line">
-        <span><b>${escapeHtml(L.tradeTerm)}</b>${escapeHtml(model.tradeTerm)}</span>
-        <span><b>${escapeHtml(L.portLoading)}</b>${escapeHtml(tr(piState.portLoading, language) || '—')}</span>
-        <span><b>${escapeHtml(L.portDestination)}</b>${escapeHtml(tr(piState.portDestination, language) || '—')}</span>
-        <span><b>${escapeHtml(L.currency)}</b>${escapeHtml(currency)}</span>
-      </div>
+      ${sections}
 
       <table class="paper-table">
         <thead>
@@ -767,18 +895,14 @@
 
       <section class="paper-notes">${notes}</section>
 
-      ${bank.show === false ? '' : `<section class="paper-bank">
+      ${bank.show === false || bankRows ? '' : `<section class="paper-bank">
         <b>${escapeHtml(L.bank)}</b>
-        ${bankRows || `<p>${escapeHtml(L.toBeAdvised)}</p>`}
+        <p>${escapeHtml(L.toBeAdvised)}</p>
       </section>`}
 
+      ${declaration}
+
       <footer class="paper-footer">
-        <div class="paper-sign" style="position:relative">
-          <span>${escapeHtml(L.forCompany)} ${escapeHtml(seller.company)}</span>
-          ${window.YanJieSeals ? window.YanJieSeals.html() : ''}
-          <i></i>
-          <small>${escapeHtml(L.signature)}</small>
-        </div>
         <div class="paper-footer-note">
           <small>${escapeHtml(L.footer)}</small>
         </div>
@@ -1179,6 +1303,48 @@ ${buildPaperHtml(language)}
 
   /* ---------------- 事件 ---------------- */
 
+  // 国家 / 港口 / 货币都做成可搜索下拉：输入「尼」或「n」都能筛，选不到可以直接手填
+  function attachGeoCombos() {
+    const geo = window.YanJieGeo;
+    const Combo = window.YanJieCombo;
+    if (!geo || !Combo) return;
+
+    const countryItems = () =>
+      geo.countries.map((item) => ({
+        value: geo.countryLabel(item, 'en'),
+        label: geo.countryLabel(item, 'zh'),
+        hint: item.en,
+      }));
+
+    const portsFor = (keyword) => {
+      const list = geo.portsOf(keyword);
+      return list.map((port) => ({ value: port, label: port }));
+    };
+
+    Combo.attach(els.countryOrigin, { items: countryItems });
+    Combo.attach(els.countryDestination, {
+      items: countryItems,
+      onChange: () => {
+        // 换国家就把目的港候选换成该国常用港
+        geoComboPorts && geoComboPorts.refresh();
+        renderComputed();
+      },
+    });
+    const geoComboPorts = Combo.attach(els.portDestination, {
+      items: () => {
+        const own = portsFor(piState.countryDestination);
+        if (own.length) return own;
+        // 没选国家时给中国常用港打底，避免空列表
+        return portsFor('China');
+      },
+    });
+    Combo.attach(els.portLoading, { items: () => portsFor('China') });
+    Combo.attach(els.currency, {
+      items: () =>
+        geo.currencies.map(([code, zh]) => ({ value: code, label: `${code} · ${zh}`, hint: code })),
+    });
+  }
+
   function bindEvents() {
     const els = elementCache;
     const textBindings = [
@@ -1191,6 +1357,8 @@ ${buildPaperHtml(language)}
       [els.date, 'date'],
       [els.portLoading, 'portLoading'],
       [els.portDestination, 'portDestination'],
+      [els.countryOrigin, 'countryOrigin'],
+      [els.countryDestination, 'countryDestination'],
       [els.marks, 'marks'],
       [els.payment, 'payment'],
       [els.delivery, 'delivery'],
@@ -1258,6 +1426,8 @@ ${buildPaperHtml(language)}
         scheduleSave();
       });
     }
+
+    attachGeoCombos();
 
     for (const [node, key] of [[els.partial, 'partialAllowed'], [els.transship, 'transshipment']]) {
       if (!node) continue;

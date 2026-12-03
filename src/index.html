@@ -475,6 +475,10 @@
                             <input id="quoteContact" type="text" placeholder="姓名 / 职位" autocomplete="off" />
                           </label>
                           <label class="quote-field">
+                            <span>目的国</span>
+                            <input id="quoteCountry" type="text" placeholder="例如：尼日利亚 / Nigeria" autocomplete="off" />
+                          </label>
+                          <label class="quote-field">
                             <span>目的港</span>
                             <input id="quoteDestination" type="text" placeholder="例如：Jebel Ali" autocomplete="off" />
                           </label>
@@ -778,6 +782,7 @@
                              <span>贸易术语</span>
                              <select id="piTradeTerm">
                                <option value="FOB">FOB</option>
+                               <option value="FCA">FCA</option>
                                <option value="CIF">CIF</option>
                                <option value="CFR">CFR</option>
                                <option value="EXW">EXW</option>
@@ -790,8 +795,16 @@
                              <input id="piPortLoading" type="text" placeholder="Qingdao, China" autocomplete="off" />
                            </label>
                            <label class="quote-field">
+                             <span>目的国</span>
+                             <input id="piCountryDestination" type="text" placeholder="例如：尼日利亚 / Nigeria" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
                              <span>目的港</span>
                              <input id="piPortDestination" type="text" placeholder="Lagos, Nigeria" autocomplete="off" />
+                           </label>
+                           <label class="quote-field">
+                             <span>原产国</span>
+                             <input id="piCountryOrigin" type="text" placeholder="China (CN)" autocomplete="off" />
                            </label>
                            <label class="quote-field pi-freight-field">
                              <span>运费 FREIGHT</span>
@@ -910,6 +923,7 @@
                            <div class="pi-show-row">
                              <span class="pi-show-title">单据显示项</span>
                              <label><input type="checkbox" data-pi-show="showPacking" /> 包装与装运</label>
+                             <label><input type="checkbox" data-pi-show="showMarks" /> 唛头</label>
                              <label><input type="checkbox" data-pi-show="showPayment" /> 付款与条款</label>
                              <label><input type="checkbox" data-pi-show="showDocs" /> 随货单据</label>
                              <label><input type="checkbox" data-pi-show="showWarranty" /> 质保</label>
@@ -1069,7 +1083,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.10</span>
+            <span id="appVersion">v1.12.18</span>
           </div>
         </footer>
       </main>
@@ -1464,6 +1478,9 @@
     <script src="./templates.js"></script>
     <script src="./image-tpl.js"></script>
     <script src="./paper-css.js"></script>
+    <script src="./data-geo.js"></script>
+    <script src="./combo.js"></script>
+    <script src="./doc-sections.js"></script>
     <script src="./quote.js"></script>
     <script src="./pi.js"></script>
     <script src="./chat.js"></script>
