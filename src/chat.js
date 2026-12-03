@@ -483,17 +483,18 @@
     const canChat = Boolean(accio.inference);
     els.keyState.classList.toggle('is-ready', canChat || Boolean(deepseek.hasKey));
     els.keyState.classList.toggle('is-warn', online && !canChat);
+    const verLabel = accio.appVersion ? `v${accio.appVersion}` : '';
     if (canChat) {
-      els.keyState.innerHTML = `<i></i>Accio 积分 · 网关直接回答${
-        accio.tools ? ` · ${accio.tools} 个工具` : ''
+      els.keyState.innerHTML = `<i></i>Accio ${escapeHtml(verLabel)} · 积分对话${
+        accio.tools ? ` · ${accio.tools} 工具` : ''
       }`;
-      els.keyState.title = '对话由 Accio 网关直接推理，消耗 Accio 积分';
+      els.keyState.title = `对话走本机 Accio ${verLabel || ''}（${accio.route || 'chat/send-query'}），消耗 Accio 积分`;
     } else if (online && deepseek.hasKey) {
-      els.keyState.innerHTML = '<i></i>Accio 在线 · 推理扣 DeepSeek 额度';
+      els.keyState.innerHTML = `<i></i>Accio ${escapeHtml(verLabel)} 在线 · 扣 DeepSeek 额度`;
       els.keyState.title =
         'Accio 网关只开放工具、没有对话推理接口；消息由你自己的 DeepSeek API Key 生成，按 DeepSeek 官方价扣你的额度，不扣 Accio 积分';
     } else if (online) {
-      els.keyState.innerHTML = '<i></i>Accio 在线 · 无推理接口';
+      els.keyState.innerHTML = `<i></i>Accio ${escapeHtml(verLabel)} 在线 · 对话通道未绑定`;
       els.keyState.title = accio.reason || '';
     } else {
       els.keyState.innerHTML = '<i></i>Accio 未连接';

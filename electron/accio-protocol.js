@@ -50,9 +50,14 @@ function candidateAsars() {
   return out;
 }
 
-function pickAsar() {
+function pickAsar(runningVersion = '') {
   const list = candidateAsars();
   if (!list.length) return null;
+  // 装了多个版本/版本共存时，必须挑「正在跑的那个」的 asar，否则会拿别的版本误判协议
+  if (runningVersion) {
+    const exact = list.find((item) => item.version === runningVersion);
+    if (exact) return exact;
+  }
   list.sort((a, b) => {
     try {
       return fs.statSync(b.asar).mtimeMs - fs.statSync(a.asar).mtimeMs;
@@ -77,9 +82,12 @@ function scanSymbols(asarPath) {
   };
   let size = 0;
   try {
-    size = fs.statSync(asarPath).size;
+    const stat = fs.statSync(asarPath);
+    // 有的安装是解包形态：app.asar 是目录不是文件，静态扫描跳过，交给动态探针
+    if (!stat.isFile()) return { symbols: null, size: 0, unpacked: true };
+    size = stat.size;
   } catch {
-    return { symbols, size: 0 };
+    return { symbols: null, size: 0, unpacked: true };
   }
   const fd = fs.openSync(asarPath, 'r');
   const windowSize = 6 * 1024 * 1024;
@@ -120,15 +128,18 @@ function scanSymbols(asarPath) {
   return { symbols, size };
 }
 
-function inspect() {
-  const found = pickAsar();
+function inspect(runningVersion = '') {
+  const found = pickAsar(runningVersion);
   if (!found) {
     return { ok: false, reason: '没找到 Accio 安装包（app.asar）', symbols: null };
   }
-  const { symbols, size } = scanSymbols(found.asar);
-  const healthy = Boolean(
-    symbols.wsPath && symbols.sendQueryRoute && symbols.hasBindingToken && symbols.helloMethod
-  );
+  const scanned = scanSymbols(found.asar);
+  const symbols = scanned.symbols;
+  const size = scanned.size;
+  const unknown = Boolean(scanned.unpacked) || !symbols;
+  const healthy = unknown
+    ? true // 静态扫不了不算失败，动态探针说了算
+    : Boolean(symbols.wsPath && symbols.sendQueryRoute && symbols.hasBindingToken && symbols.helloMethod);
   let mtime = 0;
   try {
     mtime = Math.round(fs.statSync(found.asar).mtimeMs);
@@ -142,6 +153,7 @@ function inspect() {
     size,
     mtime,
     fingerprint: `${found.version || 'x'}:${size}:${mtime}`,
+    unpacked: unknown,
     symbols,
     reason: healthy ? '' : '关键符号缺失，Accio 可能改了协议',
   };
@@ -171,7 +183,7 @@ function writeProfile(userDataDir, profile) {
  * @param {object} input {userDataDir, connect(url, headers) => MiniSocket, endpoint, authHeader, appVersion, force}
  */
 async function ensureProfile(input) {
-  const info = inspect();
+  const info = inspect(input.appVersion || '');
   const cached = readProfile(input.userDataDir);
   const versionKey = `${info.fingerprint}|${input.appVersion || ''}`;
   if (!input.force && cached && cached.key === versionKey && cached.probe?.ok) {
@@ -181,12 +193,29 @@ async function ensureProfile(input) {
     return { ok: false, reason: info.reason, inspect: info, cached: false };
   }
 
+  if (!input.force && !cached) {
+    return {
+      ok: true,
+      provisional: true,
+      wsPath: '/websocket/connect',
+      method: 'hello',
+      mode: 'root',
+      clientType: 'desktop',
+      version: input.appVersion || info.installedVersion || '',
+      cached: false,
+      inspect: info,
+    };
+  }
+
   const probe = await probeMatrix({
     endpoint: input.endpoint,
     authHeader: input.authHeader,
     appVersion: input.appVersion || info.installedVersion || '',
     connect: input.connect,
-    methods: [info.symbols.helloMethod || 'hello', ...CANDIDATE_METHODS.filter((m) => m !== info.symbols.helloMethod)],
+    methods: (() => {
+      const first = (info.symbols && info.symbols.helloMethod) || 'hello';
+      return [first, ...CANDIDATE_METHODS.filter((m) => m !== first)];
+    })(),
   });
 
   const record = { key: versionKey, at: new Date().toISOString(), inspect: { asar: info.asar, version: info.installedVersion }, probe };
@@ -194,13 +223,17 @@ async function ensureProfile(input) {
   return { ...probe, cached: false, inspect: info };
 }
 
-function probeMatrix({ endpoint, authHeader, appVersion, connect, methods }) {
+function probeMatrix({ endpoint, authHeader, appVersion, fallbackVersion, connect, methods }) {
   return new Promise((resolve) => {
     const attempts = [];
-    for (const method of methods) {
+    for (const method of methods.slice(0, 2)) {
       for (const mode of ['root', 'payload']) {
-        for (const clientType of CANDIDATE_CLIENT_TYPES) attempts.push({ method, mode, clientType });
+        attempts.push({ method, mode, clientType: 'desktop' });
       }
+    }
+    // 前 4 组都不行，再换 clientType 试一轮
+    for (const method of methods.slice(0, 2)) {
+      attempts.push({ method, mode: 'root', clientType: 'web' });
     }
     let index = 0;
 
@@ -259,7 +292,9 @@ function probeMatrix({ endpoint, authHeader, appVersion, connect, methods }) {
       });
       socket.on('open', () => {
         const payload = { clientId, clientType: attempt.clientType };
-        if (appVersion) payload.version = appVersion;
+        // version 必须给：网关对缺版本的 hello 是静默丢弃，不报错
+        const version = appVersion || fallbackVersion;
+        if (version) payload.version = version;
         const frame =
           attempt.mode === 'payload'
             ? { type: attempt.method, payload }

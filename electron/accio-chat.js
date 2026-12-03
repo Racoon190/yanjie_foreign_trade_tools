@@ -148,8 +148,9 @@ class MiniSocket extends EventEmitter {
     }
   }
 
-  send(object) {
-    return this.sendRaw(JSON.stringify(object));
+  // 允许传对象或已序列化的字符串：传字符串时原样发出，避免二次 stringify
+  send(payload) {
+    return this.sendRaw(typeof payload === 'string' ? payload : JSON.stringify(payload));
   }
 
   close() {
@@ -232,9 +233,9 @@ class AccioChat {
         const spec = this.spec || { method: 'hello', mode: 'root', clientType: 'desktop' };
         const body = { clientId, clientType: spec.clientType || 'desktop' };
         if (this.version) body.version = this.version;
-        socket.send(
-          JSON.stringify(spec.mode === 'payload' ? { type: spec.method, payload: body } : { type: spec.method, ...body })
-        );
+        // 传对象，由 send() 统一序列化；这里再 JSON.stringify 会变成「字符串套字符串」，
+        // 服务端 JSON.parse 得到 string 后直接丢弃，表现就是「连上了但永远没有 hello_ack」
+        socket.send(spec.mode === 'payload' ? { type: spec.method, payload: body } : { type: spec.method, ...body });
       });
       socket.on('message', (raw) => {
         let msg = null;

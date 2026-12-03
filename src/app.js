@@ -1694,8 +1694,19 @@ async function renderAccioChannel() {
       env: '环境变量',
       none: '未找到',
     }[info.tokenSource || gw.tokenSource || 'none'] || '未知';
+    // 顺带把「对话通道」握手状态带上，版本与绑定情况一起显示
+    let channel = '';
+    try {
+      const engine = await window.desktop?.aiEngine?.();
+      const stream = (engine && engine.accio && engine.accio.stream) || {};
+      if (stream.ready && stream.hasBinding) channel = ' · 对话通道已绑定';
+      else if (stream.reason) channel = ' · 对话通道未绑定';
+      else if (engine && engine.accio && engine.accio.online) channel = ' · 对话通道未绑定';
+    } catch {
+      channel = '';
+    }
     const desc = info.running
-      ? `桥接已启动 127.0.0.1:${port}${gw.reachable ? ` · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}` : ' · Accio 网关未连通'} · 口令${sourceLabel}`
+      ? `桥接已启动 127.0.0.1:${port}${gw.reachable ? ` · Accio ${gw.appVersion || ''} · 工具 ${gw.tools || 0}${channel}` : ' · Accio 网关未连通'} · 口令${sourceLabel}`
       : '桥接未启动';
     setSettingsStatus(elements.settingsAccioStatus, desc, gw.reachable ? 'ok' : '');
   } catch (error) {
