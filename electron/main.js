@@ -18,7 +18,8 @@ const path = require('node:path');
 
 const accioBridge = require('./accio-bridge');
 const { parseImageTemplate } = require('./image-template');
-const { accioChat } = require('./accio-chat');
+const { accioChat, MiniSocket } = require('./accio-chat');
+const accioProtocol = require('./accio-protocol');
 const mcpRegister = require('./mcp-register');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const { translateTexts } = require('./translate');
@@ -1491,16 +1492,21 @@ function registerDeepseekIpc() {
     let stream = { ready: false, hasBinding: false, connectionId: '' };
     if (bridge.configured) {
       try {
+        const specInfo = await currentAccioSpec();
         accioChat.configure({
-          endpoint: await accioBridge.gatewayEndpoint(),
-          token: await accioBridge.authHeader(),
-          version: (bridge.lastProbe && bridge.lastProbe.appVersion) || '',
+          endpoint: specInfo.endpoint,
+          token: specInfo.auth,
+          version: specInfo.appVersion,
+          spec: specInfo.spec,
         });
         const state = await accioChat.open();
         stream = {
           ready: Boolean(state.ready),
           hasBinding: Boolean(state.hasBinding),
           connectionId: state.connectionId || '',
+          spec: specInfo.spec
+            ? { method: specInfo.spec.method, mode: specInfo.spec.mode, cached: Boolean(specInfo.spec.cached) }
+            : null,
         };
       } catch (error) {
         stream = { ready: false, hasBinding: false, connectionId: '', reason: String((error && error.message) || error) };
@@ -1644,19 +1650,47 @@ function ensureYanjieMcp() {
   }
 }
 
+/* 取当前可用的帧配置：指纹没变用缓存，变了或强制时跑探针矩阵重新认 */
+async function currentAccioSpec(force = false) {
+  const endpoint = await accioBridge.gatewayEndpoint();
+  const auth = await accioBridge.authHeader();
+  const appVersion = (accioBridge.status().lastProbe || {}).appVersion || '';
+  const spec = await accioProtocol.ensureProfile({
+    userDataDir: USER_DATA_DIR,
+    connect: (url, headers) => new MiniSocket(url, headers),
+    endpoint,
+    authHeader: auth,
+    appVersion,
+    force,
+  });
+  return { spec, endpoint, auth, appVersion };
+}
+
 /* 走 Accio 自己那条对话通道（WS 握手拿绑定令牌 → /chat/send-query → 观察会话流）
    注意：每次都是一次完整 agent 运行，扣 Accio 积分 */
 async function askAccio(question, options = {}) {
   try {
+    const first = await currentAccioSpec();
     accioChat.configure({
-      endpoint: await accioBridge.gatewayEndpoint(),
-      token: await accioBridge.authHeader(),
-      version: (accioBridge.status().lastProbe || {}).appVersion || '',
+      endpoint: first.endpoint,
+      token: first.auth,
+      version: first.appVersion,
+      spec: first.spec,
     });
-    const out = await accioChat.ask({
-      question,
-      conversationId: options.conversationId || accioChat.status().conversationId || '',
-    });
+    const question2 = question;
+    const context = options.conversationId || accioChat.status().conversationId || '';
+    let out = await accioChat.ask({ question: question2, conversationId: context });
+    // 握手类失败说明帧结构可能变了：强制重探一次再试
+    if (!out.ok && /握手|STREAM_BINDING|WebSocket 被拒绝|超时/.test(String(out.error || ''))) {
+      const retry = await currentAccioSpec(true);
+      accioChat.configure({
+        endpoint: retry.endpoint,
+        token: retry.auth,
+        version: retry.appVersion,
+        spec: retry.spec,
+      });
+      out = await accioChat.ask({ question: question2, conversationId: context });
+    }
     return out;
   } catch (error) {
     return { ok: false, error: String((error && error.message) || error) };

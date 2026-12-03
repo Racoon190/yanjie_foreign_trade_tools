@@ -1,0 +1,25 @@
+{
+  "id": "yanjie-mcp",
+  "name": "言界单据",
+  "version": "1.0.0",
+  "description": "读取言界（YanJie Desk）里的报价单/PI/发票/装箱单草稿，供 Agent 逐条复核，并在言界内输出检查结论。",
+  "author": "Racoon190",
+  "skills": [
+    {
+      "id": "yanjie-documents",
+      "path": "skills/yanjie-documents"
+    }
+  ],
+  "mcpServers": {
+    "yanjie": {
+      "type": "local",
+      "command": [
+        "node"
+      ],
+      "args": [
+        "${PLUGIN_ROOT}/server/yanjie-mcp.js"
+      ],
+      "transport": "stdio"
+    }
+  }
+}

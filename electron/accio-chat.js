@@ -179,11 +179,12 @@ class AccioChat {
     this.version = '0.39.3';
   }
 
-  configure({ endpoint, token, version }) {
+  configure({ endpoint, token, version, spec }) {
     const changed = endpoint !== this.endpoint || token !== this.token;
     this.endpoint = endpoint || '';
     this.token = token || '';
     if (version) this.version = version;
+    if (spec && spec.ok) this.spec = spec;
     if (changed) this.reset();
   }
 
@@ -227,7 +228,13 @@ class AccioChat {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('连接 Accio 网关超时')), OPEN_TIMEOUT);
       socket.on('open', () => {
-        socket.send({ type: 'hello', version: this.version, clientId, clientType: 'desktop' });
+        // 帧结构来自 accio-protocol 的实测结果；拿不到就用默认（hello / root / desktop）
+        const spec = this.spec || { method: 'hello', mode: 'root', clientType: 'desktop' };
+        const body = { clientId, clientType: spec.clientType || 'desktop' };
+        if (this.version) body.version = this.version;
+        socket.send(
+          JSON.stringify(spec.mode === 'payload' ? { type: spec.method, payload: body } : { type: spec.method, ...body })
+        );
       });
       socket.on('message', (raw) => {
         let msg = null;
@@ -454,4 +461,4 @@ class AccioChat {
 
 const accioChat = new AccioChat();
 
-module.exports = { accioChat, AccioChat };
+module.exports = { accioChat, AccioChat, MiniSocket };
