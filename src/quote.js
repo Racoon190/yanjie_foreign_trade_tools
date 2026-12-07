@@ -1034,8 +1034,45 @@
     return Number.isInteger(number) ? String(number) : String(round2(number));
   }
 
+  /*
+   * #123 单位值的语种化。
+   *
+   * 单位是**自由文本**输入框，四语纸面原来直接印「件」——残留统计里那一条就是它。
+   * 词表「单位」组（unitSet/unitBundle/unitPiece/unitTon）六语齐全，
+   * 但 zh 值写成「台 / 辆」这种多写法，所以要按「/」拆开逐个认。
+   * 认不出就退回英文（不退回中文，否则又变成残留）。
+   */
+  function unitTermOf(text, lang) {
+    const key = String(text || '').trim();
+    if (!key) return '';
+    const groups = window.YanJieTerms && window.YanJieTerms.groups;
+    const units = (groups && groups['单位']) || {};
+    for (const name of Object.keys(units)) {
+      if (name.startsWith('_')) continue;
+      const entry = units[name];
+      if (!entry || typeof entry !== 'object') continue;
+      const zhForms = String(entry.zh || '')
+        .split('/')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      /* 也认英文原值（草稿里可能存的就是 pcs / set） */
+      const enForms = [String(entry.en || '').trim()].filter(Boolean);
+      if (!zhForms.includes(key) && !enForms.includes(key)) continue;
+      const value = entry[lang];
+      if (typeof value === 'string' && value) return value;
+    }
+    return '';
+  }
+
   function displayUnit(unit, language = previewLanguage, qty = 1) {
-    if (language !== 'en') return unit || '件';
+    const displayLang = quoteLang(language);
+    if (displayLang === 'zh') return unit || '件';
+    if (displayLang !== 'en') {
+      /* 四语：词表优先，认不出退回英文缩写（型号与单位都不该印中文） */
+      const term = unitTermOf(unit, displayLang);
+      if (term) return term;
+      return UNIT_EN[String(unit || '').trim()] || String(unit || '').trim() || 'unit';
+    }
     const text = String(unit || '').trim();
     const translated = UNIT_EN[text] || text || 'unit';
     if (numberOr(qty, 1) === 1) return translated;
@@ -1887,7 +1924,20 @@
       : '';
     // 单列时首行改用口径里的「货值小计 / Goods value」；关着时沿用原来的 L.subtotal，
     // 保证未开启的单据与改动前逐字一致。
-    const subtotalLabel = itemized ? feeSubtotalLabel() : L.subtotal;
+      const subtotalLabel = itemized ? feeSubtotalLabel() : L.subtotal;
+      /* #123 货描开了机翻就必须在纸面标「未审定」。
+       * 不标等于让客户把机翻稿当终稿——它没有价格效力，也不该拿去做报关/议付依据。
+       * 关闭（默认）与中文单都不出现这一行，纸面零改动。 */
+      const undecidedMark =
+        quoteState.itemDescTranslate && quoteLang(previewLanguage) !== 'zh'
+          ? `<p class="paper-undecided">${escapeHtml(
+              paperLabel(
+                ['descUndecided'],
+                'Description & specification translated by machine — the English text controls',
+                '货描与规格为机器翻译，以英文本为准'
+              )
+            )}</p>`
+          : '';
 
     const notes = [
       quoteState.payment
@@ -2031,6 +2081,7 @@
         </thead>
         <tbody>${itemsMarkup}</tbody>
       </table>
+      ${undecidedMark}
 
       <div class="paper-total">
         <div class="paper-total-spacer"></div>
@@ -3023,6 +3074,21 @@
         term: quoteState.tradeTerm,
       };
     },
+    /* #123 货描/规格语种开关。与费用单列同一套分工：界面只递交开关，
+     * 「印英文还是印当地语、标不标未审定」在 itemText() 与 buildPdfHtml 里。 */
+    setItemDescTranslate: (value) => {
+      quoteState.itemDescTranslate = Boolean(value);
+      renderComputed();
+      scheduleSave();
+      return Boolean(quoteState.itemDescTranslate);
+    },
+    getItemDescTranslate: () => ({
+      enabled: Boolean(quoteState.itemDescTranslate),
+      chinesePaper: quoteLang(previewLanguage) === 'zh',
+      language: quoteLang(previewLanguage),
+      /* 纸面标记是硬性要求：打开却不标，客户会以为机翻稿是终稿 */
+      marked: Boolean(quoteState.itemDescTranslate) && quoteLang(previewLanguage) !== 'zh',
+    }),
     refreshLanguageControls: () => {
       renderLanguageControls();
       return true;

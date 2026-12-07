@@ -134,6 +134,10 @@
 /* 声明 + 签字：左条款右签字，和标准 PI 一样并排 */
 .paper-decl-block{display:grid; grid-template-columns:1.35fr 1fr; gap:18px; margin-top:6px; padding-top:6px;
   border-top:1px solid var(--line);}
+/* #123 货描走了机翻时的「未审定」标记。
+   只在开关打开且非中文单时渲染（默认关、中文单都不出现），
+   所以已发单据与中英纸面完全不受影响。字号/行高按现有 9.2px 注释行同档，独占一行不挤表格。 */
+.paper-undecided{margin:3px 0 0; padding:0; font-size:8.6px; line-height:1.35; color:#8a5a2b; font-style:italic;}
 .paper-decl-col .pg-label{margin-bottom:6px;}
 .paper-decl-list{margin:0; padding-left:16px; font-size:9.2px; line-height:1.4; color:#3f544a;}
 .paper-decl-list li{margin-bottom:4px;}

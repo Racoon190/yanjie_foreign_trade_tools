@@ -558,6 +558,13 @@
                             <span class="quote-freight-switch" aria-hidden="true"></span>
                             费用单独列行
                           </button>
+                          <!-- #123 货描与规格的语种开关（Racyn 裁决，默认关闭）。
+                               关闭＝四语纸面也印英文：报关按英文 HS 走、UCP600 三单一致、型号一翻就错。
+                               打开＝机翻当地语，纸面标「未审定」——机翻稿没有价格效力，不能当终稿。 -->
+                          <button class="quote-freight-toggle" id="quoteItemDescTranslate" type="button" aria-pressed="false" title="货描与规格是否翻成客户语言：关闭（默认）时四语纸面也印英文，保证报关、三单一致与型号不被误译；打开时翻成当地语言，纸面标注「未审定」">
+                            <span class="quote-freight-switch" aria-hidden="true"></span>
+                            货描翻成当地语言
+                          </button>
                           <button class="quote-freight-toggle" id="quoteTruckToggle" type="button" aria-pressed="false" hidden title="卡车/工程机械部分层报价：EXW → FCA → FOB → CIF → CFR → DDP">
                             <span class="quote-freight-switch" aria-hidden="true"></span>
                             <span id="quoteTruckToggleLabel">分层报价</span>
@@ -568,6 +575,7 @@
                           </button>
                         </div>
                         <p class="quote-fee-lines-note" id="quoteFeeLinesNote" hidden></p>
+                        <p class="quote-fee-lines-note" id="quoteItemDescNote" hidden></p>
                         <div class="quote-items" id="quoteItems"></div>
 
                         <div class="quote-freight" id="quoteFreightCalc" hidden>
@@ -1841,6 +1849,7 @@
   <script src="./freight-ui.js"></script>
   <script src="./insurance-ui.js"></script>
   <script src="./fee-lines-ui.js"></script>
+<script src="./item-desc-ui.js"></script>
   <script src="./truck-ui.js"></script>
   <script src="./pi.js"></script>
     <script src="./deposit-ui.js"></script>
