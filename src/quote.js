@@ -734,10 +734,19 @@
         item.unitPrice > 0 ? ((item.unitPrice - costPerUnit) / item.unitPrice) * 100 : 0;
     }
 
+    /* #91：固定单价（mode='price'）的行不承接费用池。
+     * 上面的摊销只遍历 costItems，「固定单价」单据里该集合为空，
+     * 于是 targetPool 里的运费/保险/内陆地费用整池无人承接——
+     * 实测 车价 97,090 + 运费 13,500 + 保险 14.93 时总额只有 97,090。
+     * 费用不摊进固定单价：那个按钮的语义就是客户看到的固定价，改它等于偷改报价。
+     * 所以单独计入合计，结构与 PI 一致（subtotal + freight + insurance = total），
+     * subtotal 仍等于「单价×数量之和」，明细行加得起来。 */
+    const feeNotInSubtotal = costItems.length === 0 ? overheadQuote : 0;
+
     const subtotal = round2(items.reduce((total, item) => total + item.amount, 0));
     const discountRate = clamp(numberOr(quoteState.discountRate, 0), 0, 100);
     const discount = round2((subtotal * discountRate) / 100);
-    const total = round2(subtotal - discount);
+    const total = round2(subtotal + feeNotInSubtotal - discount);
     const grossProfit = round2(total - totalCostQuote);
     const grossMargin = total > 0 ? (grossProfit / total) * 100 : 0;
     const belowCostCount = items.filter((item) => item.belowCost).length;
@@ -774,6 +783,9 @@
       totalCostQuote,
       profitRate,
       preDiscountTotal: subtotal,
+      // #91：未摊入单价的费用（固定单价单据里才有值），TOTAL 已含它。
+      // 纸面若要单列一行「运费与保险」，读这个字段即可，计算侧不再重算。
+      feeNotInSubtotal,
       costPoolCny,
       targetPool,
       fixedSubtotal: round2(priceItems.reduce((total, item) => total + item.amount, 0)),

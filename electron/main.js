@@ -2782,6 +2782,53 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  /* #91：固定单价（mode='price'）的行不承接费用池，CIF 总额只剩车钱。
+   * 车价 97,090 + 运费 13,500 + 保险 14.93 = 110,604.93。
+   * 这条断言在改代码前必须为红、改后为绿，用来锁住「总额 = 车价×数量」不再回来。 */
+  await runCheck(
+    'quote-cif-total-includes-fees',
+    `(async function () {
+      const setValue = function (selector, value) {
+        const el = document.querySelector(selector);
+        if (!el) throw new Error('missing ' + selector);
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const priceBtn = document.querySelector('[data-item-mode="price"]');
+      if (!priceBtn) throw new Error('missing [data-item-mode=price]');
+      priceBtn.click();
+      await new Promise(function (r) { setTimeout(r, 250); });
+      setValue('[data-item-field="qty"]', '1');
+      setValue('[data-item-field="price"]', '97090');
+      setValue('#quoteDomesticFee', '0');
+      setValue('#quoteFreight', '13500');
+      setValue('#quoteInsurance', '14.93');
+      setValue('#quoteDuty', '0');
+      setValue('#quoteOther', '0');
+      setValue('#quoteProfit', '0');
+      setValue('#quoteDiscount', '0');
+      const term = document.getElementById('quoteTradeTerm');
+      term.value = 'CIF';
+      term.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(function (r) { setTimeout(r, 300); });
+      const m = window.QuoteApp.getComputed();
+      const expect = 110604.93;
+      const result = {
+        ok: Math.abs(m.total - expect) < 0.02,
+        subtotal: m.subtotal,
+        total: m.total,
+        expect: expect,
+        delta: Math.round((m.total - expect) * 100) / 100,
+        fixedUnitPrice: m.items.length ? m.items[0].unitPrice : null,
+      };
+      /* 收尾复原：这些断言共用一个 app 实例，留在「固定单价」会把后面的用例带偏 */
+      const costBtn = document.querySelector('[data-item-mode="cost"]');
+      if (costBtn) costBtn.click();
+      await new Promise(function (r) { setTimeout(r, 150); });
+      return result;
+    })()`
+  );
+
   // PI：总额、定金/余款拆分、英文大写金额，以及单据内容不能出现成本与毛利。
   await runCheck(
     'pi-calculations',
