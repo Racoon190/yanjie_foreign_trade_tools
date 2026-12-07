@@ -1584,11 +1584,37 @@ kbd {
   color: #b4483f;
 }
 
+/* ---------- 设置面板底部动作行（#95） ----------
+ *
+ * 改前实测（长状态文本态，七档宽度同值）：
+ *   #bankParse 按钮 48px 宽 / 5 行 / flex-shrink:1 / white-space:normal
+ *   右侧 #bankParseStatus 6 行 —— 长文本把按钮压到 min-content（中文字符可逐字断行）。
+ * 与 #92「更换模板」是同一类缺陷，同一套修法：按钮不收缩不折行，文本块自己换行。
+ */
 .settings-actions {
   display: flex;
+  /* 长状态会换到多行，按钮贴顶而不是被垂直居中拉到怪位置 */
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 10px;
+}
+
+.settings-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 状态文字占满剩余宽度并自行折行；min-width:0 是关键——没有它，
+   长文本会把同胞按钮压到最小内容宽 */
+.settings-actions > .settings-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  /* 与 37px 高按钮的首行做视觉对齐 */
+  padding-top: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .mcp-list {
