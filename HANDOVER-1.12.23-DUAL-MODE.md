@@ -184,3 +184,43 @@ DDP = CIF + 目的港杂费 + 进口清关费 + 目的国关税及税费 + 目�
 2. 后台句柄 `Session not found` **不代表进程已死**，必须查进程列表再决定是否重跑。
 3. 批处理脚本一律纯 ASCII；`.cmd` 里写中文会被 ANSI 解码成命令。
 4. 任何「已完成」必须有：`node --check`、真机实测值、打包态断言 total/failed。
+
+---
+
+## 0.7 Racyn 审定记录（2026-12-07 10:25）—— 老草稿算钱口径
+
+**决定：接受总额变化，不冻结旧单。**
+
+- 旧的「固定单价」草稿重开时，总额 **+13,514.93**（补回原本漏掉的运费 13,500 + 保险 14.93）；
+- 旧的「成本加成」草稿**一字不动**（实测 93,021.69 保持）；
+- **不做**算法版本号、**不做**旧单冻结、**不做**迁移提示弹窗。
+
+依据：旧数字本身就是错的，冻结等于把 bug 固化。此后任何人不得再以「老单会跳数」为由改回旧算法。
+`#91` 的验收第 3 条据此改写为：「旧固定单价草稿只多出费用项，单价/数量/单号/客户/日期原样」。
+
+## 0.8 验证装置已知坑（今天烧掉约 50 分钟，勿重犯）
+
+1. **`audit/q91.js:70` 的 `await cdp.evaluate('location.reload(); 1')` 必然挂死**：导航销毁执行上下文，该 promise 永不 settle，`await` 永久阻塞。实测：node 跑满 8.5 分钟只烧 0.8s CPU，electron 6 秒 CPU 增量 0.05s（纯 idle），连 handshake 都没进去。
+   改法：用 CDP 域方法 `Page.reload`（不返回 JS 值），或给 `evaluate` 套 `Promise.race` + 8s 超时。
+2. **探针写状态别用「先写 localStorage 再 reload」**：旧页面的 `unload` 回写会把注入值盖掉（实测 writtenLen=599 → 重载后键长 1047，即默认态）。用 `Page.addScriptToEvaluateOnNewDocument` 在新文档脚本执行前注入。
+3. **存储键在 2026-12-07 被 `#93` 改过**：`yanjie:quote:current:v1` → `yj.quote.trade.current`。探针没跟上就是全 0，且看着像「算钱算错」。**并行改同一模块时，测试装置必须同时改。**
+4. **收尾 PID 不能对着 `electron.cmd`**：`Start-Process electron.cmd` 拿到的是 cmd 包装 PID（如 8020），真 electron 是另一个（如 21020）。杀错 → electron 被孤立、冒烟跑到 62/80 就断。等待与终止都要针对 `electron.exe` 本体。
+5. **探针必须带超时兜底**：无超时的 `await` 会把「装置卡住」伪装成「还在跑」。
+
+## 0.9 当前代码状态（2026-12-07 10:25）
+
+| commit | 内容 |
+|---|---|
+| `e4bdff5` | baseline：1.12.22 全部改动首次入库（回退点） |
+| `ef0bb45` | `#93` 双版本框架与数据隔离（`src/mode.js` + `src/mode-ui.js`） |
+| `29aab4f` | `#92` 窗口缩放热区与预览铺满（`quote.css` +83 / `styles.css` +34） |
+| **未提交** | `#91`：`src/quote.js` L744 `feeNotInSubtotal` / L749 `total` / L788 暴露字段；`electron/main.js` 断言 `quote-cif-total-includes-fees` |
+
+**改前红数已固定（三方一致）**：
+```
+subtotal 97,090 · total 97,090 · expect 110,604.93 · delta −13,514.93
+差额 = 运费 13,500 + 保险 14.93
+PI 侧同组数：subtotal 97,090 · freight 13,500 · insurance 14.93 · total 110,604.93
+冒烟跑到 62 条时 failed=1，正是这条断言
+```
+**待办**：绿数未取、全量 80 条未跑完、未提交、未出包。

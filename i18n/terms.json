@@ -338,7 +338,7 @@
     "费用": {
       "subtotal": {
         "zh": "货值小计",
-        "en": "Goods Value",
+        "en": "Goods value",
         "es": "Valor de la Mercancía",
         "fr": "Valeur de la Marchandise",
         "ru": "Стоимость товара",
@@ -354,7 +354,7 @@
       },
       "insurance": {
         "zh": "保险费",
-        "en": "Insurance Premium",
+        "en": "Insurance",
         "es": "Prima de Seguro",
         "fr": "Prime d'Assurance",
         "ru": "Страховая премия",
@@ -417,6 +417,30 @@
         "fr": "Frais Bancaires",
         "ru": "Банковские расходы",
         "ar": "المصاريف المصرفية"
+      },
+      "domestic": {
+        "zh": "内陆及报关费用",
+        "en": "Inland & Customs Charges",
+        "es": "Gastos de Transporte Interior y Aduana",
+        "fr": "Frais de Transport Intérieur et de Douane",
+        "ru": "Расходы на внутреннюю перевозку и таможенное оформление",
+        "ar": "مصاريف النقل الداخلي والتخليص الجمركي"
+      },
+      "other": {
+        "zh": "其他费用",
+        "en": "Other Charges",
+        "es": "Otros Gastos",
+        "fr": "Autres Frais",
+        "ru": "Прочие расходы",
+        "ar": "مصاريف أخرى"
+      },
+      "duty": {
+        "zh": "进口关税",
+        "en": "Import Duty",
+        "es": "Derechos de Importación",
+        "fr": "Droits d'Importation",
+        "ru": "Ввозная пошлина",
+        "ar": "الرسوم الجمركية على الاستيراد"
       }
     },
     "条款": {
@@ -1701,6 +1725,9 @@
     "src/quote.js:LABELS.zh.unitPrice": "报价单字段.unitPrice",
     "src/quote.js:PHRASES.decl_quote_price": "报价单声明.decl_quote_price",
     "src/quote.js:PHRASES.decl_quote_validity": "报价单声明.decl_quote_validity",
-    "src/quote.js:PHRASES.decl_quote_tax": "报价单声明.decl_quote_tax"
+    "src/quote.js:PHRASES.decl_quote_tax": "报价单声明.decl_quote_tax",
+    "src/quote.js:PHRASES.domestic": "费用.domestic",
+    "src/quote.js:PHRASES.other": "费用.other",
+    "src/quote.js:PHRASES.duty": "费用.duty"
   }
 }
