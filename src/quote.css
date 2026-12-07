@@ -3545,3 +3545,51 @@ body[data-tab="quote"] .quote-preview-pane {
 .quote-other-row > input { flex: 1 1 auto; min-width: 0; }
 .quote-other-currency { flex: 0 0 auto; max-width: 132px; }
 .quote-other-hint { display: block; margin-top: 4px; font-size: 11px; line-height: 1.4; color: #6b7280; font-style: normal; }
+/* ---------- #108 卡车/工程机械部分层报价面板 ----------
+   与 .quote-freight 面板同一套骨架，只补自己的行/分段/结果样式。
+   980 宽下不挤压：所有 label 与按钮 flex:0 0 auto + nowrap（与 #92/#95/#98 同一条规矩）。 */
+.quote-truck .truck-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 6px; }
+.truck-row-label { flex:0 0 auto; white-space:nowrap; color:#5c6b63; font-size:10px; }
+.truck-row-note { flex:1 1 auto; min-width:0; color:#8a978f; font-size:9.5px; font-style:normal; }
+
+.truck-seg { display:flex; flex:0 0 auto; gap:2px; padding:2px; border:1px solid #e2e7e0; border-radius:7px; background:rgba(255,255,255,.6); }
+.truck-seg > button { flex:0 0 auto; white-space:nowrap; height:22px; padding:0 9px; border:0; border-radius:5px;
+  background:transparent; color:#63736a; font-family:inherit; font-size:9.5px; cursor:pointer; }
+.truck-seg > button.is-active { background:rgba(var(--accent-rgb), .14); color:#2f4a3d; font-weight:600; }
+
+.truck-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(132px, 1fr)); gap:8px 10px; margin-top:6px; }
+.truck-grid--tight { margin-top:2px; }
+.truck-pair { display:flex; gap:6px; min-width:0; }
+.truck-pair > input { flex:1 1 0; min-width:0; }
+
+.truck-check { display:flex; align-items:center; gap:6px; font-size:10px; color:#5c6b63; white-space:nowrap; }
+.truck-check > input { margin:0; }
+
+.truck-fees { margin-top:2px; }
+.truck-detail-btn { margin-top:6px; height:24px; padding:0 10px; border:1px dashed #d7ded6; border-radius:6px;
+  background:transparent; color:#6d7c73; font-family:inherit; font-size:9.5px; cursor:pointer; white-space:nowrap; }
+.truck-detail-btn:hover { border-color:rgba(var(--accent-rgb), .4); color:#2f4a3d; }
+.truck-glue { margin-top:6px; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,.55); border:1px solid #e6ebe4; }
+.truck-glue-sum { display:block; margin-top:6px; color:#6d7c73; font-size:9.5px; font-style:normal; }
+
+.truck-hint { display:block; margin-top:6px; color:#8a978f; font-size:9.5px; font-style:normal; line-height:1.5; }
+.truck-warn { color:#a4610f; }
+
+/* 含证书：许可证费置灰（不计入由引擎负责） */
+.quote-field.is-disabled > span { color:#b3bcb6; }
+.quote-field.is-disabled > input { background:#f2f4f1; color:#a9b3ad; cursor:not-allowed; }
+
+.truck-ddp { margin-top:10px; padding-top:8px; border-top:1px dashed #e6ebe4; }
+.truck-layers { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:3px; }
+.truck-layer { display:grid; grid-template-columns:max-content 1fr; column-gap:10px; align-items:baseline;
+  padding:3px 8px; border-radius:6px; font-size:10px; }
+.truck-layer.is-current { background:rgba(var(--accent-rgb), .10); }
+.truck-layer-key { flex:0 0 auto; color:#6d7c73; font-size:9.5px; letter-spacing:.06em; }
+.truck-layer-amount { justify-self:end; color:#2c3a33; font-variant-numeric:tabular-nums; }
+.truck-layer-note { grid-column:1 / -1; color:#9aa6a0; font-size:9px; font-style:normal; }
+
+@media (max-width: 1160px) {
+  .truck-grid { grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); }
+  .quote-truck .truck-row { row-gap:6px; }
+}
+

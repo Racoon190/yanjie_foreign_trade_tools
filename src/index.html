@@ -558,6 +558,10 @@
                             <span class="quote-freight-switch" aria-hidden="true"></span>
                             费用单独列行
                           </button>
+                          <button class="quote-freight-toggle" id="quoteTruckToggle" type="button" aria-pressed="false" hidden title="卡车/工程机械部分层报价：EXW → FCA → FOB → CIF → CFR → DDP">
+                            <span class="quote-freight-switch" aria-hidden="true"></span>
+                            <span id="quoteTruckToggleLabel">分层报价</span>
+                          </button>
                           <button class="quote-add-btn" id="quoteAddItem" type="button">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
                             添加产品
@@ -676,6 +680,141 @@
                           </div>
                           <em class="quote-insurance-base" id="quoteInsuranceBase"></em>
                           <em class="quote-insurance-hint" id="quoteInsuranceHint"></em>
+                        </div>
+
+                        <!-- ===== #108 卡车/工程机械部分层报价面板（只在 truck 版显示） ===== -->
+                        <div class="quote-freight quote-truck" id="quoteTruckPanel" hidden>
+                          <div class="quote-freight-head">
+                            <div class="quote-freight-title">
+                              <strong id="truckTitle">分层报价（卡车 / 工程机械部）</strong>
+                              <em id="truckDisclaimer"></em>
+                            </div>
+                            <button class="quote-freight-close" id="quoteTruckClose" type="button" title="关闭分层报价">×</button>
+                          </div>
+
+                          <!-- 采购价来源 -->
+                          <div class="truck-row">
+                            <span class="truck-row-label" id="truckSrcLabel"></span>
+                            <div class="truck-seg" role="group" aria-labelledby="truckSrcLabel">
+                              <button type="button" id="truckSrcFactory" data-src="factory" class="is-active"></button>
+                              <button type="button" id="truckSrcFob" data-src="fob"></button>
+                            </div>
+                            <em class="truck-row-note" id="truckSrcNote"></em>
+                          </div>
+
+                          <!-- 采购价 + 数量 + 两个开关 -->
+                          <div class="truck-grid">
+                            <label class="quote-field">
+                              <span id="truckPriceLabel"></span>
+                              <input id="truckPrice" type="number" min="0" step="100" inputmode="decimal" />
+                            </label>
+                            <label class="truck-check">
+                              <input id="truckTaxIncluded" type="checkbox" />
+                              <span id="truckTaxLabel"></span>
+                            </label>
+                            <label class="truck-check">
+                              <input id="truckCertIncluded" type="checkbox" />
+                              <span id="truckCertLabel"></span>
+                            </label>
+                          </div>
+
+                          <!-- 四项费用：FOB 价模式下整块隐藏（已含在 FOB 价里，显示出来会让人以为还要再加一遍） -->
+                          <div class="truck-fees" id="truckFeeBlock">
+                            <div class="truck-grid">
+                              <label class="quote-field">
+                                <span id="truckInlandLabel"></span>
+                                <input id="truckInland" type="number" min="0" step="100" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field">
+                                <span id="truckCustomsLabel"></span>
+                                <input id="truckCustoms" type="number" min="0" step="10" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field" id="truckLicenceField">
+                                <span id="truckLicenceLabel"></span>
+                                <input id="truckLicence" type="number" min="0" step="100" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field">
+                                <span id="truckLocalLabel"></span>
+                                <input id="truckPortGlue" type="number" min="0" step="100" inputmode="decimal" />
+                              </label>
+                            </div>
+                            <button class="truck-detail-btn" id="truckGlueDetailBtn" type="button" aria-expanded="false"></button>
+                            <div class="truck-glue" id="truckGlueDetail" hidden>
+                              <div class="truck-grid truck-grid--tight">
+                                <label class="quote-field">
+                                  <span id="truckLcThcLabel"></span>
+                                  <span class="truck-pair"><input id="truckRateRt" type="number" min="0" step="1" inputmode="decimal" /><input id="truckGlueRt" type="number" min="0" step="1" inputmode="decimal" /></span>
+                                </label>
+                                <label class="quote-field">
+                                  <span id="truckLcHandlingLabel"></span>
+                                  <span class="truck-pair"><input id="truckRateBl" type="number" min="0" step="10" inputmode="decimal" /><input id="truckGlueBl" type="number" min="0" step="1" inputmode="numeric" /></span>
+                                </label>
+                                <label class="quote-field">
+                                  <span id="truckLcCustomsLabel"></span>
+                                  <span class="truck-pair"><input id="truckRateTicket" type="number" min="0" step="10" inputmode="decimal" /><input id="truckGlueTicket" type="number" min="0" step="1" inputmode="numeric" /></span>
+                                </label>
+                              </div>
+                              <em class="truck-glue-sum" id="truckGlueSum"></em>
+                            </div>
+                          </div>
+
+                          <!-- 海运费 -->
+                          <div class="truck-grid">
+                            <label class="quote-field">
+                              <span>体积 <small>CBM</small></span>
+                              <input id="truckVolume" type="number" min="0" step="0.1" inputmode="decimal" />
+                            </label>
+                            <label class="quote-field">
+                              <span>重量 <small>MT</small></span>
+                              <input id="truckWeight" type="number" min="0" step="0.1" inputmode="decimal" />
+                            </label>
+                            <label class="quote-field">
+                              <span>单位运价 <small>USD/RT</small></span>
+                              <input id="truckUnitFreight" type="number" min="0" step="1" inputmode="decimal" />
+                            </label>
+                            <label class="quote-field">
+                              <span>计费数量</span>
+                              <input id="truckFreightQty" type="number" min="0" step="1" inputmode="numeric" />
+                            </label>
+                          </div>
+                          <em class="truck-hint" id="truckSeaHint"></em>
+
+                          <!-- 保险 -->
+                          <div class="truck-row">
+                            <span class="truck-row-label" id="truckInsLabel"></span>
+                            <div class="truck-seg" role="group" aria-labelledby="truckInsLabel">
+                              <button type="button" id="truckInsBasis" data-ins="basis1100" class="is-active"></button>
+                              <button type="button" id="truckIns10" data-ins="perMille10"></button>
+                            </div>
+                            <em class="truck-row-note" id="truckInsAmount"></em>
+                          </div>
+
+                          <!-- DDP 四项目标费用（报价币种录入，引擎不做二次换算） -->
+                          <div class="truck-ddp" id="truckDdpBlock">
+                            <span class="truck-row-label" id="truckDdpLabel"></span>
+                            <div class="truck-grid">
+                              <label class="quote-field">
+                                <span id="truckDestPortLabel"></span>
+                                <input id="truckDestPort" type="number" min="0" step="10" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field">
+                                <span id="truckDestClearLabel"></span>
+                                <input id="truckDestClear" type="number" min="0" step="10" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field">
+                                <span id="truckDestTaxLabel"></span>
+                                <input id="truckDestTax" type="number" min="0" step="10" inputmode="decimal" />
+                              </label>
+                              <label class="quote-field">
+                                <span id="truckDestTruckLabel"></span>
+                                <input id="truckDestTruck" type="number" min="0" step="10" inputmode="decimal" />
+                              </label>
+                            </div>
+                          </div>
+
+                          <!-- 六层结果 -->
+                          <ul class="truck-layers" id="truckLayers"></ul>
+                          <em class="truck-hint truck-warn" id="truckWarnings"></em>
                         </div>
                       </section>
 
@@ -1702,6 +1841,7 @@
   <script src="./freight-ui.js"></script>
   <script src="./insurance-ui.js"></script>
   <script src="./fee-lines-ui.js"></script>
+  <script src="./truck-ui.js"></script>
   <script src="./pi.js"></script>
     <script src="./deposit-ui.js"></script>
     <script src="./port-ui.js"></script>
