@@ -1,0 +1,74 @@
+{
+  "A_empty": {
+    "itemModes": [
+      "cost"
+    ],
+    "itemCount": 1,
+    "activeTabMode": "cost",
+    "unitPrices": [
+      0
+    ],
+    "amounts": [
+      0
+    ],
+    "subtotal": 0,
+    "total": 0,
+    "feeNotInSubtotal": 0
+  },
+  "B_legacyCost": {
+    "itemModes": [
+      "cost"
+    ],
+    "itemCount": 1,
+    "activeTabMode": "cost",
+    "unitPrices": [
+      424000
+    ],
+    "amounts": [
+      424000
+    ],
+    "subtotal": 424000,
+    "total": 424000,
+    "feeNotInSubtotal": 0
+  },
+  "C_noMode": {
+    "itemModes": [
+      "cost"
+    ],
+    "itemCount": 1,
+    "activeTabMode": "cost",
+    "unitPrices": [
+      424000
+    ],
+    "amounts": [
+      424000
+    ],
+    "subtotal": 424000,
+    "total": 424000,
+    "feeNotInSubtotal": 0
+  },
+  "D_legacyPrice": {
+    "itemModes": [
+      "price"
+    ],
+    "itemCount": 1,
+    "activeTabMode": "price",
+    "unitPrices": [
+      144341.21
+    ],
+    "amounts": [
+      144341.21
+    ],
+    "subtotal": 144341.21,
+    "total": 144341.21,
+    "feeNotInSubtotal": 0
+  },
+  "E_addRow": {
+    "before": 1,
+    "after": 2,
+    "modes": [
+      "price",
+      "cost"
+    ]
+  }
+}
