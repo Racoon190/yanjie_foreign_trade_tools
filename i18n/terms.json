@@ -1590,6 +1590,136 @@
         "ru": "Ввозные пошлины и расходы на таможенное оформление в стране назначения не включены, если иное не согласовано в письменной форме.",
         "ar": "لا تشمل الأسعار الرسوم الجمركية على الاستيراد ومصاريف التخليص في بلد الوصول، ما لم يُتفق على خلاف ذلك كتابةً."
       }
+    },
+    "卡车版": {
+      "truckQty": {
+        "zh": "数量",
+        "en": "Quantity",
+        "es": "Cantidad",
+        "fr": "Quantité",
+        "ru": "Количество",
+        "ar": "الكمية"
+      },
+      "truckSrcWorks": {
+        "zh": "工厂价 / 出厂价",
+        "en": "Ex-Works Price",
+        "es": "Precio de Fábrica",
+        "fr": "Prix Départ Usine",
+        "ru": "Цена с завода",
+        "ar": "سعر أرض المصنع"
+      },
+      "truckSrcFob": {
+        "zh": "FOB 价",
+        "en": "FOB Price",
+        "es": "Precio FOB",
+        "fr": "Prix FOB",
+        "ru": "Цена FOB",
+        "ar": "سعر FOB"
+      },
+      "truckTaxIncluded": {
+        "zh": "含税",
+        "en": "Tax Included",
+        "es": "Impuesto Incluido",
+        "fr": "Taxes Incluses",
+        "ru": "С НДС",
+        "ar": "شامل الضريبة"
+      },
+      "truckCertIncluded": {
+        "zh": "含证书",
+        "en": "Certificate Included",
+        "es": "Certificado Incluido",
+        "fr": "Certificat Inclus",
+        "ru": "С сертификатом",
+        "ar": "شامل الشهادة"
+      },
+      "truckInland": {
+        "zh": "国内陆地运输费用",
+        "en": "Inland Haulage",
+        "es": "Transporte Terrestre Nacional",
+        "fr": "Transport Terrestre National",
+        "ru": "Внутренняя наземная перевозка",
+        "ar": "النقل البري المحلي"
+      },
+      "truckCustoms": {
+        "zh": "出口报关费",
+        "en": "Export Customs Clearance",
+        "es": "Despacho de Aduana de Exportación",
+        "fr": "Dédouanement à l'Exportation",
+        "ru": "Экспортное таможенное оформление",
+        "ar": "التخليص الجمركي للتصدير"
+      },
+      "truckLicence": {
+        "zh": "许可证费",
+        "en": "Export Licence Fee",
+        "es": "Tasa de Licencia de Exportación",
+        "fr": "Redevance de Licence d'Exportation",
+        "ru": "Сбор за экспортную лицензию",
+        "ar": "رسوم رخصة التصدير"
+      },
+      "truckLocalCharges": {
+        "zh": "港杂",
+        "en": "Local Charges",
+        "es": "Gastos Locales",
+        "fr": "Frais Locaux",
+        "ru": "Местные расходы",
+        "ar": "المصاريف المحلية"
+      },
+      "truckLcThc": {
+        "zh": "码头作业费",
+        "en": "Terminal Handling Charge (THC)",
+        "es": "Tasa de Manipulación en Terminal (THC)",
+        "fr": "Redevance de Manutention Portuaire (THC)",
+        "ru": "Терминальная обработка (THC)",
+        "ar": "رسوم المناولة في المحطة (THC)"
+      },
+      "truckLcHandling": {
+        "zh": "递载费",
+        "en": "Handling Charge (per B/L)",
+        "es": "Gastos de Manipulación (por B/L)",
+        "fr": "Frais de Manutention (par B/L)",
+        "ru": "Расходы на обработку (за коносамент)",
+        "ar": "رسوم المناولة (لكل بوليصة)"
+      },
+      "truckLcCustoms": {
+        "zh": "报关费",
+        "en": "Customs Declaration",
+        "es": "Declaración en Aduana",
+        "fr": "Déclaration en Douane",
+        "ru": "Таможенное декларирование",
+        "ar": "البيان الجمركي"
+      },
+      "truckBasisRt": {
+        "zh": "计费吨（RT）",
+        "en": "Revenue Ton (RT)",
+        "es": "Tonelada de Flete (RT)",
+        "fr": "Tonne de Fret (RT)",
+        "ru": "Расчётная тонна (RT)",
+        "ar": "طن الإيراد (RT)"
+      },
+      "truckInsRate11": {
+        "zh": "出厂价 × 1.1‰（默认）",
+        "en": "Ex-Works Value × 1.1‰ (default)",
+        "es": "Valor de Fábrica × 1,1‰ (por defecto)",
+        "fr": "Valeur Départ Usine × 1,1‰ (par défaut)",
+        "ru": "Цена с завода × 1,1‰ (по умолчанию)",
+        "ar": "قيمة أرض المصنع × 1.1‰ (افتراضي)"
+      },
+      "truckInsRate10": {
+        "zh": "出厂价 × 千分之十（10‰）",
+        "en": "Ex-Works Value × 10‰",
+        "es": "Valor de Fábrica × 10‰",
+        "fr": "Valeur Départ Usine × 10‰",
+        "ru": "Цена с завода × 10‰",
+        "ar": "قيمة أرض المصنع × 10‰"
+      },
+      "truckDisclaimer": {
+        "zh": "本计算口径仅适用于卡车 / 工程机械部",
+        "en": "This calculation method applies only to the Truck & Construction Machinery Division.",
+        "es": "Este método de cálculo se aplica únicamente a la División de Camiones y Maquinaria de Construcción.",
+        "fr": "Cette méthode de calcul ne s’applique qu’à la Division Camions et Engins de Construction.",
+        "ru": "Данная методика расчёта применяется только для подразделения грузовых автомобилей и строительной техники.",
+        "ar": "تنطبق طريقة الحساب هذه على قسم الشاحنات وآلات الإنشاء فقط."
+      }
     }
   },
   "mustMatch": [
@@ -1764,6 +1894,22 @@
     "src/quote.js:PHRASES.sellerCompanyLabel": "报价单字段.sellerCompanyLabel",
     "src/quote.js:PHRASES.sellerAddressLabel": "报价单字段.sellerAddressLabel",
     "src/quote.js:PHRASES.sellerEmailLabel": "报价单字段.sellerEmailLabel",
-    "src/quote.js:PHRASES.sellerPhoneLabel": "报价单字段.sellerPhoneLabel"
+    "src/quote.js:PHRASES.sellerPhoneLabel": "报价单字段.sellerPhoneLabel",
+    "src/quote.js:PHRASES.truckSrcWorks": "卡车版.truckSrcWorks",
+    "src/quote.js:PHRASES.truckSrcFob": "卡车版.truckSrcFob",
+    "src/quote.js:PHRASES.truckTaxIncluded": "卡车版.truckTaxIncluded",
+    "src/quote.js:PHRASES.truckCertIncluded": "卡车版.truckCertIncluded",
+    "src/quote.js:PHRASES.truckInland": "卡车版.truckInland",
+    "src/quote.js:PHRASES.truckCustoms": "卡车版.truckCustoms",
+    "src/quote.js:PHRASES.truckLicence": "卡车版.truckLicence",
+    "src/quote.js:PHRASES.truckLocalCharges": "卡车版.truckLocalCharges",
+    "src/quote.js:PHRASES.truckLcThc": "卡车版.truckLcThc",
+    "src/quote.js:PHRASES.truckLcHandling": "卡车版.truckLcHandling",
+    "src/quote.js:PHRASES.truckLcCustoms": "卡车版.truckLcCustoms",
+    "src/quote.js:PHRASES.truckBasisRt": "卡车版.truckBasisRt",
+    "src/quote.js:PHRASES.truckInsRate11": "卡车版.truckInsRate11",
+    "src/quote.js:PHRASES.truckInsRate10": "卡车版.truckInsRate10",
+    "src/quote.js:PHRASES.truckDisclaimer": "卡车版.truckDisclaimer",
+    "src/quote.js:PHRASES.truckQty": "卡车版.truckQty"
   }
 }
