@@ -292,6 +292,12 @@
       if (blank(model.portDestination)) {
         out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', '#quoteDestination'));
       }
+      /* #101：这里原来直接 return，导致下面那段「装运港未填」对报价单**从不执行**——
+       * 这就是「界面上没有装运港控件」之外的第二层原因：即便加了控件、填了值，
+       * 告警也不会出现/消失，因为规则根本没跑到。判据与第 317 行完全一致，不是新规则。 */
+      if (blank(model.portLoading)) {
+        out.push(issue('warn', '装运港未填', '提单与报关都要用', '#quotePortLoading'));
+      }
       return;
     }
     const email = model.buyerEmail || '';

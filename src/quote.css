@@ -3493,3 +3493,49 @@ body[data-tab="quote"] .quote-preview-pane {
   font-size: 10px;
   line-height: 1.5;
 }
+/* ---- #101 商品行 HS 编码（选填，纸面不印，只供检查器复核位数） ---- */
+.quote-item-hs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.quote-item-hs > span {
+  flex: 0 0 auto;
+  color: #939e97;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.quote-item-hs > span small {
+  color: #b3bcb6;
+  font-size: 8px;
+}
+
+.quote-item-hs > input {
+  flex: 0 1 260px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #e2e7e0;
+  border-radius: 7px;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.7);
+  color: #2c3a33;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.quote-item-hs > input::placeholder {
+  color: #b6bfb9;
+}
+
+.quote-item-hs > input:focus {
+  border-color: rgba(var(--accent-rgb), 0.52);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.08);
+}
+

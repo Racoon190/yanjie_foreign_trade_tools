@@ -437,6 +437,8 @@
       id: inherited || `item-${Date.now()}-${itemCounter}`,
       name: typeof data.name === 'string' ? data.name : '',
       spec: typeof data.spec === 'string' ? data.spec : '',
+      // #101 HS 编码：可选。纸面不印（PI 才印在明细里），只给检查器复核位数用。
+      hsCode: typeof data.hsCode === 'string' ? data.hsCode : '',
       qty: Math.max(0, numberOr(data.qty, 1)),
       unit: typeof data.unit === 'string' && data.unit ? data.unit : '件',
       costCny: Math.max(0, numberOr(data.costCny, 0)),
@@ -462,6 +464,10 @@
       customer: '',
       contact: '',
       destination: '',
+      /* #101 装运港：报价单自己存一份，**不与 PI 共用**。
+       * PI 是确认单、报价单是比较单，同一客户可能报不同装运港；共用一份会互相改写。
+       * 默认沿用 PI 的 Qingdao, China，让检查器那条「装运港未填」不再永远亮着。 */
+      portLoading: 'Qingdao, China',
       country: '',
       tradeTerm: 'FOB',
       // 新建 / 清空单据时从当前公司档案带出；清空单据不会清档案
@@ -994,6 +1000,7 @@
       customer: document.getElementById('quoteCustomer'),
       contact: document.getElementById('quoteContact'),
       destination: document.getElementById('quoteDestination'),
+      portLoading: document.getElementById('quotePortLoading'),
       country: document.getElementById('quoteCountry'),
       tradeTerm: document.getElementById('quoteTradeTerm'),
       currency: document.getElementById('quoteCurrency'),
@@ -1058,6 +1065,7 @@
     els.customer.value = quoteState.customer;
     els.contact.value = quoteState.contact;
     els.destination.value = quoteState.destination;
+    if (els.portLoading) els.portLoading.value = quoteState.portLoading || '';
     els.tradeTerm.value = quoteState.tradeTerm;
     els.currency.value = quoteState.currency;
     els.rate.value = quoteState.rates[quoteState.currency];
@@ -1203,6 +1211,10 @@
           </button>
         </div>
         <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="规格 / 材质 / 尺寸：如 Q235B、6000×1500×3mm；厢房 6×3m 彩钢板含门窗……">${escapeHtml(item.spec)}</textarea>
+        <label class="quote-item-hs">
+          <span>HS 编码 <small>选填</small></span>
+          <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="如 8704.23 / 8429.52，中国海关口径 10 位" autocomplete="off" inputmode="numeric" />
+        </label>
         <div class="quote-item-bottom">
           <div class="quote-item-mode" role="group" aria-label="定价方式">
             <button type="button" data-item-mode="cost" class="${isPriceMode ? '' : 'is-active'}">成本加成</button>
@@ -2182,6 +2194,7 @@
       [els.customer, 'customer'],
       [els.contact, 'contact'],
       [els.destination, 'destination'],
+      [els.portLoading, 'portLoading'],
       [els.country, 'country'],
       [els.quoteNo, 'quoteNo'],
       [els.date, 'date'],
@@ -2228,6 +2241,8 @@
     };
 
     for (const [element, path] of textBindings) {
+      // 控件缺失时不许整条链路抛错：历史上一个未定义变量就让后面所有监听器全废
+      if (!element) continue;
       element.addEventListener('input', () => {
         setPath(path, element.value);
         if (path === 'quoteNo') quoteState.docNoManual = true;
