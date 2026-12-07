@@ -1,0 +1,24 @@
+{
+  "mode": "costfreight",
+  "data": {
+    "rate": 1,
+    "currency": "CNY",
+    "items": [
+      {
+        "mode": "cost",
+        "qty": 1,
+        "unitPrice": 219229.72,
+        "amount": 219229.72
+      }
+    ],
+    "subtotal": 219229.72,
+    "freightIncluded": 13500,
+    "insuranceIncluded": 240.89,
+    "feeNotInSubtotal": 0,
+    "total": 219229.72,
+    "base": 218988.83,
+    "insuranceValue": 240.89,
+    "active": true,
+    "recomputed": 240.89
+  }
+}

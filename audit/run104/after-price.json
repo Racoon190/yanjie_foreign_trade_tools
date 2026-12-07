@@ -1,0 +1,30 @@
+{
+  "mode": "price",
+  "data": {
+    "rate": 1,
+    "currency": "CNY",
+    "items": [
+      {
+        "mode": "price",
+        "qty": 1,
+        "unitPrice": 144352.93,
+        "amount": 144352.93
+      }
+    ],
+    "subtotal": 144352.93,
+    "freightIncluded": 0,
+    "insuranceIncluded": 158.79,
+    "feeNotInSubtotal": 158.79,
+    "total": 144511.72,
+    "base": 144352.93,
+    "insuranceValue": 158.79,
+    "active": true,
+    "recomputed": 158.79,
+    "paper": {
+      "hasInsuranceRow": true,
+      "hasInsAmount": true,
+      "insAmount": 158.79,
+      "len": 554
+    }
+  }
+}
