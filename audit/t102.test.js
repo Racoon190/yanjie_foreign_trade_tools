@@ -23,15 +23,21 @@ const KEY = 'yj.quote.trade.current';
 const DRAFT = {
   quoteNo: 'Q20261207001',
   date: '2026-12-07',
+  validityDays: 14,
   currency: 'CAD',
   rates: { CAD: 1.4234 },
   tradeTerm: 'CIF',
+  customer: 'Gary Cormier',
+  contact: 'Gary Cormier',
+  portLoading: 'Qingdao, China',
+  country: 'Canada',
+  payment: '30% T/T deposit, balance before shipment',
   destination: 'Halifax',
   profitRate: 0,
   discountRate: 0,
   fees: { domestic: 0, freight: 143555.02, insurance: 158.61, other: 640, duty: 0 },
   insuranceCalc: { enabled: true, markupPct: 110, ratePermille: 1 },
-  items: [{ desc: 'SANY STC800 Crane', qty: 1, unit: 'unit', mode: 'price', price: 144352.93 }],
+  items: [{ name: 'SANY STC800 Crane', qty: 1, unit: 'unit', mode: 'price', price: 144352.93 }],
 };
 
 const EXPR = `(() => {
