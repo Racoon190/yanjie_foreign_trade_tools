@@ -198,6 +198,10 @@ body[data-tab="quote"] .status-light {
   align-items: flex-start;
   gap: 10px;
   margin-bottom: 13px;
+  /* #98：02 区多了「费用单独列行」后共 4 个控件，窄档放不下时换行，
+     而不是把按钮压扁（与 #92 / #95 同一条规矩：控件不许被挤压折行） */
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
 .quote-section-index {
@@ -2496,6 +2500,7 @@ textarea.is-flash {
   align-items: center;
   gap: 5px;
   height: 26px;
+  flex: 0 0 auto;
   margin-left: auto;
   padding: 0 9px;
   border: 1px solid #d8ded7;
@@ -3477,3 +3482,14 @@ body[data-tab="quote"] .quote-preview-pane {
   }
 }
 
+/* ---- #98 费用单列提示（开关下方一行说明） ---- */
+.quote-fee-lines-note {
+  margin: -4px 0 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.18);
+  border-radius: 7px;
+  background: rgba(var(--accent-rgb), 0.04);
+  color: #5c6b63;
+  font-size: 10px;
+  line-height: 1.5;
+}

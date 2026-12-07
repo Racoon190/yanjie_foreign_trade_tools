@@ -169,6 +169,33 @@
     return en;
   }
 
+  /* #98 费用行的行名：六语已在词表「费用」组，这里只给键与中英字面量（中英直出不走词表）。
+   * 口径选词依据见 FEE-LINES-SPEC.md 第一节；不要在这里另造词。 */
+  /* 「货值小计 / Goods value」这一行在单列模式下要用口径的 `费用.subtotal`。
+   *
+   * 坑：`费用.subtotal` 的 map 键是 `src/pi.js:LABELS.zh.subtotal` → 注册进 **pi 桶**；
+   * 而 quote 桶里也有一个同名的 `subtotal`（值是小计 / Subtotal / Sous-total…）。
+   * paperLabel 默认先查 quote 桶，于是四语会印成通用「小计」——中英因为直出字面量反而正确，
+   * 这种「中英对、四语错」最容易在验收时被漏掉。所以这里显式先查 pi 桶。 */
+  function feeSubtotalLabel() {
+    const lang = quoteLang(previewLanguage);
+    if (lang === 'zh') return '货值小计';
+    if (lang === 'en') return 'Goods value';
+    const pi = I18N && typeof I18N.labels === 'function' ? I18N.labels('pi', lang) || {} : {};
+    if (typeof pi.subtotal === 'string' && pi.subtotal.trim()) return pi.subtotal;
+    const quote = labelsFor(lang) || {};
+    if (typeof quote.subtotal === 'string' && quote.subtotal.trim()) return quote.subtotal;
+    return 'Goods value';
+  }
+
+  const FEE_LINE_LABELS = {
+    freight: { keys: ['freight'], en: 'Freight', zh: '海运费' },
+    insurance: { keys: ['insurance'], en: 'Insurance', zh: '保险费' },
+    domestic: { keys: ['domestic'], en: 'Inland & Customs Charges', zh: '内陆及报关费用' },
+    other: { keys: ['other'], en: 'Other Charges', zh: '其他费用' },
+    duty: { keys: ['duty'], en: 'Import Duty', zh: '进口关税' },
+  };
+
   let itemCounter = 0;
   let previewLanguage = 'zh';
   let saveTimer = null;
@@ -460,6 +487,11 @@
       // 保险费计算器，默认关闭；关闭时保险费仍是手填值，不会被清零
       insuranceCalc: makeInsuranceCalc(),
       exportScope: 'both',
+      /* #98 费用单列：开启后纸面在「货值小计」与「合计」之间逐项列出未摊入单价的费用
+       * （运费 / 保险费 / 内陆及报关 / 其他 / 进口关税，按 TERM_RULES 与金额>0 过滤）。
+       * 默认关：已发出的单据版式不变；成本加成单据本来就摊进了单价，用不了这个开关。
+       * 口径见仓库根 FEE-LINES-SPEC.md。 */
+      feesItemized: false,
       payment: '30% T/T 定金，尾款发货前付清',
       delivery: '收到定金后 30 天内',
       notes: '',
@@ -743,6 +775,38 @@
      * subtotal 仍等于「单价×数量之和」，明细行加得起来。 */
     const feeNotInSubtotal = costItems.length === 0 ? overheadQuote : 0;
 
+    /* #98 费用单列的逐项构成（纸面按这个顺序印）。
+     *
+     * 一条硬约束：**Σ(打印出来的行) 必须恒等于 feeNotInSubtotal**。
+     * 口径里的反面教材是「只列运费+保险」，会印出货值 80,000 + 13,500 + 14.93 = 93,514.93
+     * 而合计 94,014.93 —— 差的那 500 内陆没有行可落，客户拿计算器一加就会问。
+     * 所以这里逐项列全（运费/保险/内陆/其他/关税），并按 TERM_RULES 与金额>0 过滤。
+     *
+     * 分位舍入可能差 0.01（每项先 round2 再相加，与 feeNotInSubtotal 的算法路径不同），
+     * 残差并进金额最大的那一行，保证「印出来的钱相加 = 合计里的费用部分」，
+     * 而不是让纸面自己去凑数。 */
+    const feeLines = (() => {
+      if (!feeNotInSubtotal) return [];
+      const lines = [
+        { key: 'freight', amount: round2(freightIncluded) },
+        { key: 'insurance', amount: round2(insuranceIncluded) },
+        { key: 'domestic', amount: rate > 0 ? round2(domesticIncluded / rate) : 0 },
+        { key: 'other', amount: round2(other) },
+        { key: 'duty', amount: round2(dutyIncluded) },
+      ].filter((line) => line.amount > 0);
+      if (!lines.length) return [];
+      const printed = round2(lines.reduce((sum, line) => sum + line.amount, 0));
+      const residual = round2(feeNotInSubtotal - printed);
+      if (residual !== 0) {
+        let biggest = 0;
+        lines.forEach((line, index) => {
+          if (line.amount > lines[biggest].amount) biggest = index;
+        });
+        lines[biggest].amount = round2(lines[biggest].amount + residual);
+      }
+      return lines;
+    })();
+
     const subtotal = round2(items.reduce((total, item) => total + item.amount, 0));
     const discountRate = clamp(numberOr(quoteState.discountRate, 0), 0, 100);
     const discount = round2((subtotal * discountRate) / 100);
@@ -786,6 +850,8 @@
       // #91：未摊入单价的费用（固定单价单据里才有值），TOTAL 已含它。
       // 纸面若要单列一行「运费与保险」，读这个字段即可，计算侧不再重算。
       feeNotInSubtotal,
+      // #98：逐项费用（{key, amount}[]），Σamount ≡ feeNotInSubtotal；空数组=成本加成单据
+      feeLines,
       costPoolCny,
       targetPool,
       fixedSubtotal: round2(priceItems.reduce((total, item) => total + item.amount, 0)),
@@ -1459,6 +1525,23 @@
         ? `<div class="paper-total-row"><span>${escapeHtml(L.discount)} ${model.discountRate}%</span><strong>-${formatMoney(model.discount).replace(/^\-/, '')}</strong></div>`
         : '';
 
+    /* #98 费用单列：只有「开关打开」且「本单确实有未摊入单价的费用」才印。
+     * 成本加成单据 feeLines 为空 → 一行都不印（费用已经在单价里，再列一遍就是收两遍）。
+     * 金额列加 dir="ltr"：阿语 RTL 下数字与货币符号不会与相邻阿拉伯字母换位。 */
+    const itemized = Boolean(quoteState.feesItemized) && Boolean(model.feeLines && model.feeLines.length);
+    const feeRows = itemized
+      ? model.feeLines
+          .map((line) => {
+            const label = FEE_LINE_LABELS[line.key];
+            const text = label ? paperLabel(label.keys, label.en, label.zh) : line.key;
+            return `<div class="paper-total-row is-fee"><span>${escapeHtml(text)}</span><strong dir="ltr">${formatMoney(line.amount)}</strong></div>`;
+          })
+          .join('')
+      : '';
+    // 单列时首行改用口径里的「货值小计 / Goods value」；关着时沿用原来的 L.subtotal，
+    // 保证未开启的单据与改动前逐字一致。
+    const subtotalLabel = itemized ? feeSubtotalLabel() : L.subtotal;
+
     const notes = [
       quoteState.payment
         ? `<p><b>${escapeHtml(L.payment)}</b>${escapeHtml(tr(quoteState.payment, previewLanguage))}</p>`
@@ -1596,7 +1679,8 @@
       <div class="paper-total">
         <div class="paper-total-spacer"></div>
         <div class="paper-total-box">
-          <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal)}</strong></div>
+          <div class="paper-total-row"><span>${escapeHtml(subtotalLabel)}</span><strong>${formatMoney(model.subtotal)}</strong></div>
+          ${feeRows}
           ${discountRow}
           <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total)}</strong></div>
           <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, previewLanguage) || '')}</small>
@@ -2399,6 +2483,28 @@
         ...JSON.parse(JSON.stringify(quoteState.insuranceCalc)),
         ...model.insuranceCalc,
         termIncludesInsurance: Boolean(termRule(quoteState.tradeTerm).insurance),
+      };
+    },
+    /* #98 费用单列开关。与运费/保险费计算器同一套分工：界面只递交开关，
+     * 「印哪几行、印多少」在 computeQuote（feeLines）与 buildPdfHtml 里。
+     * getFeesItemized 返回实况，供界面说清「本单能不能单列」——成本加成单据不能，
+     * 但也不能静默什么都不发生。 */
+    setFeesItemized: (value) => {
+      quoteState.feesItemized = Boolean(value);
+      renderComputed();
+      scheduleSave();
+      return Boolean(quoteState.feesItemized);
+    },
+    getFeesItemized: () => {
+      const model = computeQuote();
+      const lines = Array.isArray(model.feeLines) ? model.feeLines : [];
+      return {
+        enabled: Boolean(quoteState.feesItemized),
+        lines: JSON.parse(JSON.stringify(lines)),
+        feeNotInSubtotal: model.feeNotInSubtotal,
+        // 有商品但没有任何可列费用 = 费用已摊进单价（成本加成单据）
+        spreadIntoUnit: lines.length === 0 && Boolean(model.hasItems),
+        term: quoteState.tradeTerm,
       };
     },
     refreshLanguageControls: () => {

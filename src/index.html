@@ -550,11 +550,16 @@
                             <span class="quote-freight-switch" aria-hidden="true"></span>
                             运费计算器
                           </button>
+                          <button class="quote-freight-toggle" id="quoteFeesItemized" type="button" aria-pressed="false" title="费用单独列行（运费 / 保险 / 内陆等）：开启后货物表下方逐项列出未计入货值的费用，合计仍含这些费用">
+                            <span class="quote-freight-switch" aria-hidden="true"></span>
+                            费用单独列行
+                          </button>
                           <button class="quote-add-btn" id="quoteAddItem" type="button">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
                             添加产品
                           </button>
                         </div>
+                        <p class="quote-fee-lines-note" id="quoteFeeLinesNote" hidden></p>
                         <div class="quote-items" id="quoteItems"></div>
 
                         <div class="quote-freight" id="quoteFreightCalc" hidden>
@@ -1687,6 +1692,7 @@
     <script src="./quote.js"></script>
   <script src="./freight-ui.js"></script>
   <script src="./insurance-ui.js"></script>
+  <script src="./fee-lines-ui.js"></script>
   <script src="./pi.js"></script>
     <script src="./deposit-ui.js"></script>
     <script src="./port-ui.js"></script>
