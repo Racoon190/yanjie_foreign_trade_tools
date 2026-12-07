@@ -472,10 +472,39 @@
     return text.startsWith('-') ? `${currency} -${text.slice(1)}` : `${currency} ${text}`;
   }
 
+  /* #123 与 quote.js 同一把尺子：zh 直出；出厂默认文案按语种取 #116 定稿词；
+   * en 走术语表且必须 `|| raw` 兜底；其余语种取机译缓存，没有就回退原文并计入残留。
+   * 原来这里写 `if (language !== 'en') return raw;`——PI 的西/法/俄/阿纸面一律中文，
+   * 和报价单是同一个根因。 */
+  function piLangOf(code) {
+    const I = window.YanJieI18n;
+    if (I && typeof I.resolveLang === 'function') return I.resolveLang(code);
+    return code === 'zh' ? 'zh' : 'en';
+  }
+  function presetTerm(key, lang) {
+    const groups = window.YanJieTerms && window.YanJieTerms.groups;
+    const entry = groups && groups['默认文案'] && groups['默认文案'][key];
+    const value = entry && entry[lang];
+    return typeof value === 'string' && value ? value : '';
+  }
+  const PI_PRESETS = [
+    { key: 'payment30', zh: '30% T/T 定金，尾款发货前付清', en: '30% T/T deposit, balance before shipment' },
+    { key: 'delivery30', zh: '收到定金后 30 天内', en: 'Within 30 days after receipt of deposit' },
+  ];
   function tr(value, language = previewLanguage) {
-    if (language !== 'en') return typeof value === 'string' ? value : String(value ?? '');
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    return window.QuoteI18n ? window.QuoteI18n.translate(text) : text;
+    const raw = typeof value === 'string' ? value : String(value ?? '');
+    const lang = piLangOf(language);
+    if (lang === 'zh') return raw;
+    if (!window.QuoteI18n) return raw;
+    const text = raw.trim();
+    for (const preset of PI_PRESETS) {
+      if (text === preset.zh || text === preset.en) {
+        const presetValue = presetTerm(preset.key, lang);
+        if (presetValue) return presetValue;
+      }
+    }
+    if (lang === 'en') return window.QuoteI18n.translate(raw, 'en') || raw;
+    return (window.QuoteI18n.cached ? window.QuoteI18n.cached(raw, lang) : '') || raw;
   }
 
   /* ---------------- 金额大写 ---------------- */

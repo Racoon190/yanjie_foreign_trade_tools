@@ -609,15 +609,31 @@
    * 不重复翻译就等于不重复花额度。
    */
   const LEGACY_MACHINE_KEY = 'yanjie:translate:machine:v1';
+  /* 预览支持的语种。zh 直出原文，不译。 */
+  const LANGS = ['zh', 'en', 'es', 'fr', 'ru', 'ar'];
+  /*
+   * 缓存分两层：语言 → 原文 → 译文。
+   * 之前是一个扁平 map 只服务英文；#117 放开四语后如果还共用一个桶，
+   * 西语译文会被俄语请求当成「这句已经翻过」直接返回——同一个原文 key，
+   * 结果就是一张俄语单里混进西语。所以必须按目标语言分开。
+   */
   let machine = {};
+  function bucket(lang) {
+    const key = LANGS.includes(lang) ? lang : 'en';
+    if (!machine[key]) machine[key] = {};
+    return machine[key];
+  }
+  bucket('en');
   try {
     const legacy = window.localStorage.getItem(LEGACY_MACHINE_KEY);
     if (legacy) {
-      machine = JSON.parse(legacy) || {};
+      const parsed = JSON.parse(legacy) || {};
+      /* 老缓存只有英文一条线，整包并进 en 桶，不丢已花的额度 */
+      Object.assign(machine.en, parsed);
       window.localStorage.removeItem(LEGACY_MACHINE_KEY);
     }
   } catch {
-    machine = {};
+    /* 读坏就当没有缓存 */
   }
   /* 统计：给断言与排障用，不参与业务 */
   const tStats = { requested: 0, fromServer: 0, failed: 0, rounds: 0 };
@@ -658,11 +674,21 @@
       .trim();
   }
 
-  function translate(value) {
+  /**
+   * 取词。
+   *   translate(text)          英文：本地术语表（确定性、零网络）——老调用点保持不变
+   *   translate(text, 'es')    其余语种：只返回**已经取到的机译缓存**，没有就给空串。
+   *
+   * 为什么不给非英文语种做本地兜底：术语表只有中→英一份，
+   * 拿英文冒充西语等于印错语言，而且中文残留计数（CJK）也抓不到它。
+   * 取不到就返回空串，由调用方明确回退原文并计入「N 处未翻译」。
+   */
+  function translate(value, lang = 'en') {
     const source = typeof value === 'string' ? value : value == null ? '' : String(value);
     if (!source.trim()) return '';
+    if (lang && lang !== 'en') return bucket(lang)[source.trim()] || '';
     if (!CJK_RE.test(source)) return source.trim();
-    const cached = machine[source.trim()];
+    const cached = bucket('en')[source.trim()];
     if (cached) return cached;
 
     let text = source;
@@ -703,7 +729,10 @@
 
 
   let prefetchTimer = null;
+  /* 待翻池：key = 语言 原文，value = 语言 */
   let prefetchPending = new Map();
+  /* 通道打不通的语言记在这里，避免反复重试白烧额度 */
+  const blockedLangs = new Set();
   let prefetchCallback = null;
   let prefetchRounds = 0;
   let prefetchRetryTimer = null;
@@ -723,11 +752,12 @@
    *   model    模型/在线翻译（需人工过目，尤其条款类）
    *   fallback 还没翻出来，原文照发（继续计入「N 处未翻译」）
    */
-  function sourceOf(value) {
+  function sourceOf(value, lang = 'en') {
     const source = typeof value === 'string' ? value : value == null ? '' : String(value);
     if (!source.trim()) return 'empty';
     if (!CJK_RE.test(source)) return 'literal';
-    if (machine[source.trim()]) return 'model';
+    if (lang !== 'en') return bucket(lang)[source.trim()] ? 'model' : 'fallback';
+    if (bucket('en')[source.trim()]) return 'model';
     const glossary = translate(source);
     return CJK_RE.test(glossary) ? 'fallback' : 'glossary';
   }
@@ -735,40 +765,52 @@
   /**
    * 把术语表翻不干净的中文交给在线翻译，翻完回调重绘。
    * 只提交「含中文且不在缓存里」的句子，避免每次输入都打网络。
+   *
+   * lang：目标语种。英文走「术语表优先」——术语表能翻干净的就不打网络；
+   * 其余语种（es/fr/ru/ar）术语表帮不上忙，含中文就整句提交。
+   * 待翻池按「语言 + 原文」存，四语各排各的队（IPC 的目标语言是整批统一参数）。
    */
-  function prefetch(texts, onUpdated) {
+  function prefetch(texts, onUpdated, lang = 'en') {
     if (!window.desktop || typeof window.desktop.translateTexts !== 'function') return Promise.resolve({ skipped: true });
-    const targets = [];
+    const target = LANGS.includes(lang) ? lang : 'en';
+    if (target === 'zh') return Promise.resolve({ skipped: true });
+    const dict = bucket(target);
     for (const value of texts || []) {
       if (typeof value !== 'string') continue;
       const text = value.trim();
-      if (!text || !CJK_RE.test(text) || machine[text]) continue;
-      const glossary = translate(text);
-      if (!/[\u4e00-\u9fff]/.test(glossary)) continue;
-      if (!prefetchPending.has(text)) prefetchPending.set(text, true);
-      targets.push(text);
+      if (!text || !CJK_RE.test(text) || dict[text]) continue;
+      if (target === 'en') {
+        const glossary = translate(text, 'en');
+        if (!CJK_RE.test(glossary)) continue;
+      }
+      if (blockedLangs.has(target)) continue;
+      const key = `${target}\u0000${text}`;
+      if (!prefetchPending.has(key)) prefetchPending.set(key, target);
     }
-    if (!targets.length) return Promise.resolve({ skipped: true });
+    if (!prefetchPending.size) return Promise.resolve({ skipped: true });
     prefetchCallback = onUpdated || prefetchCallback;
     if (prefetchTimer) return Promise.resolve({ queued: true });
     return new Promise((resolve) => {
       prefetchTimer = window.setTimeout(async () => {
+        const entries = Array.from(prefetchPending.entries());
+        const batchTarget = entries[0][1];
         // 一次多带几条：整张单的自由文本通常 4–8 段，批量太小会一轮轮挤牙膏
-        const batch = Array.from(prefetchPending.keys()).slice(0, 6);
-        prefetchPending = new Map();
+        const batchKeys = entries.filter(([, t]) => t === batchTarget).slice(0, 6).map(([k]) => k);
+        const batch = batchKeys.map((k) => k.slice(batchTarget.length + 1));
+        for (const k of batchKeys) prefetchPending.delete(k);
         prefetchTimer = null;
         try {
           tStats.requested += batch.length;
-          const result = await window.desktop.translateTexts(batch, 'en');
+          const result = await window.desktop.translateTexts(batch, batchTarget);
+          const dict2 = bucket(batchTarget);
           let changed = 0;
           let failed = 0;
           for (const [source, value] of Object.entries(result?.translations || {})) {
             if (value && value !== source && !CJK_RE.test(value)) {
-              machine[source] = value;
+              dict2[source] = value;
               changed += 1;
             } else {
               failed += 1;
-              prefetchPending.set(source, true);
             }
           }
           tStats.fromServer += changed;
@@ -776,23 +818,27 @@
           if (changed) saveMachine();
           if (changed && typeof prefetchCallback === 'function') prefetchCallback();
           /*
-           * 只有「本轮确实翻成了几条、但还有剩下」才继续补。
-           * 一条都没翻成说明通道不通（无 Key / 断网 / 被限流），
-           * 再重试只是白烧额度，直接保留原文并让界面继续计「N 处未翻译」。
+           * 一条都没翻成说明这条语言的通道不通（无 Key / 断网 / 被限流 / 模型不支持该语种）：
+           * 把这条语言标成 blocked，不再排队重试，免得每 2 秒白烧一次额度；
+           * 纸面继续显示原文，残留计数照实报。
            */
-          if (failed && changed && prefetchRounds < 4 && !prefetchRetryTimer) {
+          if (failed && !changed) blockedLangs.add(batchTarget);
+          /* 还有别的语言在等，就接着跑下一批 */
+          if (prefetchPending.size && prefetchRounds < 8 && !prefetchRetryTimer) {
             prefetchRounds += 1;
             prefetchRetryTimer = window.setTimeout(() => {
               prefetchRetryTimer = null;
-              const again = Array.from(prefetchPending.keys());
-              if (again.length && typeof prefetchCallback === 'function') {
-                prefetch(again, prefetchCallback);
-              }
-            }, 2500);
+              const again = Array.from(prefetchPending.entries());
+              if (!again.length) return;
+              const nextLang = again[0][1];
+              const nextTexts = again.filter(([, t]) => t === nextLang).map(([k]) => k.slice(nextLang.length + 1));
+              prefetch(nextTexts, prefetchCallback, nextLang);
+            }, 60);
           }
-          resolve({ translated: changed, failed, error: result?.error || '' });
+          resolve({ translated: changed, failed, lang: batchTarget, error: result?.error || '' });
         } catch (error) {
-          resolve({ translated: false, error: error && error.message });
+          blockedLangs.add(batchTarget);
+          resolve({ translated: false, lang: batchTarget, error: error && error.message });
         }
       }, 500);
     });
@@ -803,8 +849,11 @@
     prefetch,
     sourceOf,
     stats: () => ({ ...tStats }),
-    machineSize: () => Object.keys(machine).length,
-    machineEntries: () => ({ ...machine }),
+    machineSize: (lang = 'en') => Object.keys(bucket(lang)).length,
+    machineEntries: (lang = 'en') => ({ ...bucket(lang) }),
+    cached: (text, lang) => (typeof text === 'string' && text.trim() ? bucket(lang || 'en')[text.trim()] || '' : ''),
+    blocked: () => Array.from(blockedLangs),
+    LANGS,
     hasCjk,
     untranslated,
     terms: TERMS,

@@ -548,6 +548,11 @@
        * 默认关：已发出的单据版式不变；成本加成单据本来就摊进了单价，用不了这个开关。
        * 口径见仓库根 FEE-LINES-SPEC.md。 */
       feesItemized: false,
+      /* #123 货描与规格的语种（Racyn 裁决，默认关闭）。
+       * false = 四语纸面也印英文（报关按英文 HS、UCP600 三单一致、型号一翻就错）；
+       * true  = 走机翻当地语，纸面标「未审定」。
+       * 老草稿没有这个字段 → 取默认 false，不抛错。 */
+      itemDescTranslate: false,
       /* #107 其他费用的录入币种：Racyn 有时按人民币收到费用，直接填进「其他费用 CAD」会被当加元收走。
        * 存的是「原值 + 原始币种 + 折算当时的汇率快照」，
        * 汇率后来变了也不许改写历史单据（快照优先于实时汇率）。 */
@@ -1051,39 +1056,151 @@
    * 英文输出统一走这里：中文进、英文出。
    * 术语表覆盖不到的写法会原样保留，并由 i18nResidue() 统计后提示到预览右上角。
    */
-  function tr(value, language = previewLanguage) {
-    if (language !== 'en') return typeof value === 'string' ? value : String(value ?? '');
-    const text = typeof value === 'string' ? value : String(value ?? '');
-    if (!window.QuoteI18n) return text;
-    return window.QuoteI18n.translate(text);
+  /*
+   * #117：之前这里写着 `if (language !== 'en') return raw;`——四种小语种一律直出中文原文。
+   * 于是「切到西语」只换了表头和标签，货描、规格、付款、交货、备注全是中文。
+   *
+   * 现在的取词阶梯（每种语言各走各的）：
+   *   zh        原文直出
+   *   en        本地术语表（确定性、已审定，绝不联网猜）
+   *   es/fr/ru/ar 机器译文缓存（#97 的磁盘缓存按「文本+目标语言」哈希）→ 取不到就回退原文
+   *
+   * 为什么不给四语做英文兜底：术语表只有中→英一份，拿英文冒充西语等于印错语言，
+   * 而且「中文残留」是靠 CJK 判定的，英文兜底会让它显示 0 处——把缺口藏起来。
+   * 回退原文至少能被 i18nResidue() 如实数出来。
+   */
+  /*
+   * #123 出厂默认文案（#116 定稿词，六语齐全，见 terms.js「默认文案」组）。
+   *
+   * 这三个字段出厂值就是一句中文；走机翻会出「30% T/T anticipo」这种半中半西的句子，
+   * 而它们是有法律含义的付款/交货表述，必须逐字用口径定稿词。
+   * 所以：字段值**仍等于出厂默认**时按语种取词表；用户改过一个字就尊重用户原文（走机翻）。
+   * zh/en 取值与原文逐字相同，中英纸面零改动。
+   *
+   * remarksPort 带 {port}，阿语整句手写（terms.js 已给），这里只做 {port} 替换，
+   * 不做 {trigger} 之类拼接。
+   */
+  const PRESET_TEXTS = [
+    { key: 'payment30', zh: '30% T/T 定金，尾款发货前付清', en: '30% T/T deposit, balance before shipment' },
+    { key: 'delivery30', zh: '收到定金后 30 天内', en: 'Within 30 days after receipt of deposit' },
+  ];
+  function presetText(raw, lang) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    for (const preset of PRESET_TEXTS) {
+      if (text !== preset.zh && text !== preset.en) continue;
+      return paperLabel([preset.key], preset.en, preset.zh);
+    }
+    return '';
+  }
+  /* remarksPort：{port} 由调用方给，阿语整句直接取自词表，不做分片拼接 */
+  function presetPortText(port, lang = previewLanguage) {
+    const label = paperLabel(
+      ['remarksPort'],
+      'Price includes freight and insurance to {port}',
+      '价格已包含至 {port} 港口运费和保险费'
+    );
+    const target = String(port || '').trim() || paperLabel(['toBeAdvised'], 'To be advised', '待通知');
+    return label.split('{port}').join(target);
   }
 
+  function tr(value, language = previewLanguage) {
+    const raw = typeof value === 'string' ? value : String(value ?? '');
+    const lang = quoteLang(language);
+    if (lang === 'zh') return raw;
+    if (!window.QuoteI18n) return raw;
+    /* 出厂默认文案先按语种取定稿词，取不到再往下走机翻 */
+    const preset = presetText(raw, lang);
+    if (preset) return preset;
+    /* #123：这里原来没有 `|| raw`——机翻没命中就返回 undefined，把原件整句吞掉，
+     * 英文单的商品名因此变成空白/中文。四个语种分支都补兜底。 */
+    if (lang === 'en') return window.QuoteI18n.translate(raw, 'en') || raw;
+    const cached = window.QuoteI18n.cached ? window.QuoteI18n.cached(raw, lang) : '';
+    return cached || raw;
+  }
+
+  /*
+   * #123 货描与规格的语种取词（Racyn 裁决：做成开关，默认关闭）。
+   *
+   * 关闭（默认）：四语纸面也印**英文**。理由：报关按英文 HS 走、三单必须一致
+   *   （UCP600 第 18 条）、型号一翻就错（6×4 → 6 por 4，Q235B → Q doscientos treinta y cinco B）。
+   * 打开：走机翻当地语，并在纸面标「未审定」——它没有价格效力，也不该当报关依据。
+   *
+   * 老草稿没有 itemDescTranslate 字段 → `!undefined` 为 true → 按关闭处理，不抛错。
+   */
+  function itemText(value, language = previewLanguage) {
+    const raw = typeof value === 'string' ? value : String(value ?? '');
+    const lang = quoteLang(language);
+    if (lang === 'zh') return raw;
+    if (!quoteState.itemDescTranslate) return tr(raw, 'en');
+    return tr(raw, lang);
+  }
+
+  /*
+   * 卖方公司法定名称与地址：中文档取中文档案，其余语种取**英文档案**（拉丁字母可读）。
+   * 与 pi.js:sellerDisplay 同一口径；`#111` 之后 PI 那边已经是对的，这里补上。
+   * 公司名**不做机器翻译**——银行审单要与营业执照/账户名一致，机翻会出事；
+   * 英文档案为空时退回本地术语表（确定性替换，如「有限公司」→「Co., Ltd.」），
+   * 术语表也翻不干净的会留中文并计入残留，提示用户去填英文档案。
+   */
   function sellerField(field, language = previewLanguage) {
     const seller = quoteState.seller || {};
     const raw = String(seller[field] || '').trim();
-    if (language !== 'en') return raw;
+    if (quoteLang(language) === 'zh') return raw;
     const enKey = field === 'company' ? 'companyEn' : field === 'address' ? 'addressEn' : '';
     const manual = enKey ? String(seller[enKey] || '').trim() : '';
-    return manual || tr(raw, 'en');
+    return manual || (window.QuoteI18n ? window.QuoteI18n.translate(raw, 'en') : raw);
   }
 
+  /*
+   * #123 白名单：**故意不翻**的中文，不参与残留统计。
+   *
+   * 只收「翻了反而错」的：
+   *   · 人名（韩雪）——单据上的签字位要与护照/签字页逐字一致，印 Han Xue 银行核不了；
+   *   · 中文标点/单位符号类残留不单列，由 CJK 判定天然排除。
+   * 新增条目必须有上面这种理由，不然就是把缺口藏起来。
+   */
+  const RESIDUE_WHITELIST = [
+    '韩雪', // 报价方联系人姓名，保留中文
+  ];
+  function stripWhitelist(text) {
+    let out = String(text || '');
+    for (const allowed of RESIDUE_WHITELIST) out = out.split(allowed).join('');
+    return out;
+  }
+
+  /*
+   * #123 未翻译中文计数：直接数**纸面上真的印出来的** CJK。
+   *
+   * 原来按「我以为该翻的字段列表」逐字段判，只能查出自己列过的那几项：
+   * 商品名翻漏、签字区冒出来一句中文，都查不到 —— 所以出现「检查器说 0 处、纸面是中文」。
+   * 现在反过来：从 #quotePaper 的文本节点里抓 CJK，再过滤白名单，
+   * 数量必然等于「纸面 CJK 行数 − 白名单行数」，纸面多出中文就一定会被数出来。
+   * zh 不参与统计。
+   */
   function i18nResidue(language = previewLanguage) {
-    if (language !== 'en' || !window.QuoteI18n) return [];
-    const fields = [
-      sellerField('company', 'en'),
-      sellerField('address', 'en'),
-      tr(quoteState.customer, 'en'),
-      tr(quoteState.destination, 'en'),
-      tr(quoteState.payment, 'en'),
-      tr(quoteState.delivery, 'en'),
-      tr(quoteState.notes, 'en'),
-      ...quoteState.items.map((item) => tr(item.name, 'en')),
-      ...quoteState.items.map((item) => tr(item.spec, 'en')),
-    ];
+    if (!window.QuoteI18n) return [];
+    const lang = quoteLang(language);
+    if (lang === 'zh') return [];
+    const host = document.getElementById('quotePaper') || elementCache.paper;
+    if (!host) return [];
+    const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
     const seen = new Set();
-    for (const field of fields) {
-      for (const run of window.QuoteI18n.untranslated(field)) seen.add(run);
-    }
+    const walk = (node) => {
+      const kids = node.childNodes || [];
+      for (const child of kids) {
+        if (child.nodeType === 3) {
+          const text = String(child.nodeValue || '').replace(/\s+/g, ' ').trim();
+          if (!text || !CJK.test(text)) continue;
+          /* 白名单剥离后还剩中文才算残留 */
+          if (!CJK.test(stripWhitelist(text))) continue;
+          seen.add(text);
+        } else if (child.nodeType === 1) {
+          walk(child);
+        }
+      }
+    };
+    walk(host);
     return Array.from(seen);
   }
 
@@ -1099,7 +1216,16 @@
     }
     hint.hidden = false;
     hint.textContent = `${residue.length} 处未翻译`;
-    hint.title = `术语表未收录：${residue.join('、')}。可在「设置 → 报价方信息」补英文名，或直接填写英文。`;
+    const blocked = window.QuoteI18n && window.QuoteI18n.blocked ? window.QuoteI18n.blocked() : [];
+    const lang = quoteLang(previewLanguage);
+    if (lang !== 'en' && blocked.includes(lang)) {
+      /* 说明「不是没接，是通道没给译文」，否则用户会以为是漏翻 */
+      hint.title = `翻译通道未返回译文：${residue.join('、')}。请到「设置」确认翻译服务的 Key 可用。`;
+    } else if (lang === 'en') {
+      hint.title = `术语表未收录：${residue.join('、')}。可在「设置 → 报价方信息」补英文名，或直接填写英文。`;
+    } else {
+      hint.title = `尚未取到译文：${residue.join('、')}。已提交翻译，回来后自动替换。`;
+    }
   }
 
   function timestamp() {
@@ -1413,7 +1539,8 @@
         ...quoteState.items.map((item) => item.name),
         ...quoteState.items.map((item) => item.spec),
       ],
-      () => renderComputed()
+      () => renderComputed(),
+      quoteLang(previewLanguage)
     );
     els.metricCost.textContent = formatMoney(model.totalCostQuote);
     els.metricTotal.textContent = formatMoney(model.total);
@@ -1728,8 +1855,8 @@
               <tr>
                 <td class="paper-index">${String(index + 1).padStart(2, '0')}</td>
                 <td class="paper-product">
-                  <strong>${escapeHtml(tr(item.name, previewLanguage) || L.itemTbd)}</strong>
-                  ${item.spec ? `<span>${escapeHtml(tr(item.spec, previewLanguage))}</span>` : ''}
+<strong>${escapeHtml(itemText(item.name, previewLanguage) || L.itemTbd)}</strong>
+            ${item.spec ? `<span>${escapeHtml(itemText(item.spec, previewLanguage))}</span>` : ''}
                 </td>
                 <td class="paper-qty">${escapeHtml(formatQty(item.qty))} <small>${escapeHtml(displayUnit(item.unit, previewLanguage, item.qty))}</small></td>
                 <td class="paper-money">${formatMoney(item.unitPrice)}</td>
@@ -1862,6 +1989,15 @@
             signTitle: paperLabel(['signatureLabel'], 'SIGNATURE & DATE', '签字与日期'),
             company: sellerName,
             sealerLabel: paperLabel(['seller'], 'SELLER', '报价方'),
+            /* #117 四个签字行：以前一个都没传，四语只能落到 doc-sections 的英文兜底。
+             * 中英两版字面量就是 'By' / 'Name' / 'Title' / 'Date'（保持已发单据一字不变），
+             * 四语查词表；词条还没定稿时 paperLabel 会回落英文，不会回落中文。 */
+            byLabel: paperLabel(['sellerBy'], 'By', 'By'),
+            nameLabel: paperLabel(['sellerName'], 'Name', 'Name'),
+            titleLabel: paperLabel(['sellerTitle'], 'Title', 'Title'),
+            dateLabel: paperLabel(['sellerDate'], 'Date', 'Date'),
+            /* 冒号由 doc-sections 按语种拼：中文全角，其余「: 」 */
+            lang: declLang,
             sealHtml: window.YanJieSeals ? window.YanJieSeals.html() : '',
           })
         : '';
@@ -1952,8 +2088,8 @@
         address: sellerField('address', language),
       },
       items: model.items.map((item) => ({
-        name: tr(item.name, language),
-        spec: tr(item.spec, language),
+        name: itemText(item.name, language),
+        spec: itemText(item.spec, language),
         qty: item.qty,
         unit: displayUnit(item.unit, language, item.qty),
         unitPrice: item.unitPrice,
@@ -2679,7 +2815,8 @@
           ...quoteState.items.map((item) => item.name),
           ...quoteState.items.map((item) => item.spec),
         ],
-        () => renderComputed()
+        () => renderComputed(),
+        quoteLang(previewLanguage)
       );
     }, 2000);
   }
