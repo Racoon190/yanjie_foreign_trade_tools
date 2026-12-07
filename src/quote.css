@@ -3540,10 +3540,15 @@ body[data-tab="quote"] .quote-preview-pane {
 }
 
 
-/* #107 其他费用：原值输入框 + 录入币种下拉 + 折算提示（默认跟随报价币种） */
-.quote-other-row { display: flex; gap: 6px; align-items: center; }
-.quote-other-row > input { flex: 1 1 auto; min-width: 0; }
-.quote-other-currency { flex: 0 0 auto; max-width: 132px; }
+/* #107 其他费用：原值输入框 + 录入币种下拉 + 折算提示（默认跟随报价币种）
+   #121 修挤压：原来 `min-width: 0` 等于允许把输入框压到 0——1440 宽下它只有 40px
+   （scrollWidth 72 > clientWidth 38，六个数字看不全），1161 宽下只剩 22px。
+   现在：输入框 68px 实值下限；下拉只显示币种代码（「跟随报价币种（CAD）」这类长文案
+   正是它撑到 132px 的原因）并固定 88px；两者相加仍超格子宽（窗口窄于约 1320）时让下拉换行，
+   任何宽度都不再裁字。栅格本身不动。 */
+.quote-other-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.quote-other-row > input { flex: 1 1 68px; min-width: 68px; }
+.quote-other-currency { flex: 0 0 auto; width: 88px; max-width: 88px; }
 .quote-other-hint { display: block; margin-top: 4px; font-size: 11px; line-height: 1.4; color: #6b7280; font-style: normal; }
 /* ---------- #108 卡车/工程机械部分层报价面板 ----------
    与 .quote-freight 面板同一套骨架，只补自己的行/分段/结果样式。

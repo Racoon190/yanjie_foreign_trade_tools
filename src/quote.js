@@ -2518,13 +2518,15 @@
     function renderOtherCurrencyOptions() {
       if (!els.otherCurrency) return;
       const follow = quoteState.currency;
-      const rows = [`<option value="">跟随报价币种（${follow}）</option>`].concat(
-        Object.keys(CURRENCIES).map(
-          (code) => `<option value="${code}">${code} · ${CURRENCIES[code].name}</option>`
-        )
+      /* #121：下拉在纸面表单里只有 88px，显示「跟随报价币种（CAD）」「CAD · 加元」这种长文案
+       * 会被裁掉半截（它原本撑到 132px，把同一行的输入框压得只剩 40px）。
+       * 所以关闭态只印币种代码，币种全名与「跟随谁」的解释挪到 title。 */
+      const rows = [`<option value="">跟随 ${follow}</option>`].concat(
+        Object.keys(CURRENCIES).map((code) => `<option value="${code}">${code}</option>`)
       );
       els.otherCurrency.innerHTML = rows.join('');
       els.otherCurrency.value = (quoteState.otherInput || {}).currency || '';
+      els.otherCurrency.title = `其他费用的录入币种。选「跟随 ${follow}」时随上方「报价币种」变化；选具体币种则固定不随报价币种变。`;
     }
 
     if (els.otherCurrency) {
