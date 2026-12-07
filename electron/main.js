@@ -2843,6 +2843,220 @@ async function runSmokeTest(win) {
     })()`
   );
 
+  /* ==== #98 费用单独列行（三条，口径 FEE-LINES-SPEC.md）=========================
+   * 共同前提：这几条共用一个 app 实例，**每条都自带收尾复原**（关开关、回固定单价），
+   * 否则会把后面的 freight / deposit 用例带偏——#91 就是靠 costBtn.click() 复原才没串。
+   * 注入脚本里一律不用反斜杠（换行用 String.fromCharCode(10)），
+   * 模板字符串会把 \n 解析成真换行，历史上因此出现过 "Script failed to execute"。 */
+
+  // ① 开：每一行都要印出来，且 Σ(行) 恒等于 feeNotInSubtotal，合计仍由算法给
+  await runCheck(
+    'quote-fee-lines-sum',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const setV = function (sel, v) {
+        const el = document.querySelector(sel);
+        if (!el) throw new Error('missing ' + sel);
+        el.value = String(v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const Q = window.QuoteApp;
+      window.__YJ_TEST__.activate('quote');
+      await wait(200);
+      const priceBtn = document.querySelector('[data-item-mode="price"]');
+      if (priceBtn) priceBtn.click();
+      await wait(250);
+      setV('[data-item-field="qty"]', '1');
+      setV('[data-item-field="price"]', '161500');
+      setV('#quoteDomesticFee', '0');
+      setV('#quoteFreight', '13500');
+      setV('#quoteInsurance', '14.93');
+      setV('#quoteDuty', '0');
+      setV('#quoteOther', '200');
+      setV('#quoteProfit', '0');
+      setV('#quoteDiscount', '0');
+      const term = document.getElementById('quoteTradeTerm');
+      if (term) { term.value = 'CIF'; term.dispatchEvent(new Event('change', { bubbles: true })); }
+      Q.setPreviewLanguage('zh');
+      await wait(350);
+
+      const toggle = document.getElementById('quoteFeesItemized');
+      if (!toggle) throw new Error('missing #quoteFeesItemized');
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(400); }
+
+      const info = Q.getFeesItemized();
+      const m = Q.getComputed();
+      const lines = (m.feeLines || []).map(function (l) { return { key: l.key, amount: l.amount }; });
+      const sum = Math.round(lines.reduce(function (s, l) { return s + l.amount; }, 0) * 100) / 100;
+      const fee = Math.round(Number(m.feeNotInSubtotal) * 100) / 100;
+      const paper = Q.getPreviewText();
+      const labelMap = {
+        freight: ['海运费', 'Freight'],
+        insurance: ['保险费', 'Insurance'],
+        domestic: ['内陆及报关费用', 'Inland & Customs Charges'],
+        other: ['其他费用', 'Other Charges'],
+        duty: ['进口关税', 'Import Duty'],
+      };
+      const missingOnPaper = [];
+      lines.forEach(function (l) {
+        const cands = labelMap[l.key] || [];
+        if (!cands.length) return;
+        const hit = cands.some(function (t) { return paper.indexOf(t) >= 0; });
+        if (!hit) missingOnPaper.push(l.key);
+      });
+      let shownTotal = false;
+      lines.forEach(function (l) {
+        const money = Number(l.amount).toFixed(2);
+        if (paper.split(',').join('').indexOf(money) >= 0) shownTotal = true;
+      });
+      const totalClean = paper.split(',').join('');
+      const totalPrinted = totalClean.indexOf(Number(m.total).toFixed(2)) >= 0;
+      const identityOk = Math.abs(Number(m.total) - (Number(m.subtotal) + fee - Number(m.discount || 0))) <= 0.01;
+
+      if (toggle.getAttribute('aria-pressed') === 'true') { toggle.click(); await wait(300); }
+      const restored = Q.getFeesItemized();
+
+      return {
+        ok:
+          info.enabled === true &&
+          lines.length >= 3 &&
+          Math.abs(sum - fee) <= 0.01 &&
+          identityOk &&
+          missingOnPaper.length === 0 &&
+          shownTotal === true &&
+          totalPrinted === true &&
+          restored.enabled === false,
+        enabled: info.enabled,
+        feeNotInSubtotal: fee,
+        lineSum: sum,
+        sumDelta: Math.round((sum - fee) * 100) / 100,
+        lineCount: lines.length,
+        lines: lines,
+        subtotal: m.subtotal,
+        discount: m.discount,
+        total: m.total,
+        totalIdentityOk: identityOk,
+        missingOnPaper: missingOnPaper,
+        lineAmountOnPaper: shownTotal,
+        totalOnPaper: totalPrinted,
+        restoredEnabled: restored.enabled,
+      };
+    })()`
+  );
+
+  // ② 关：六语纸面与「开→关」往返后逐字相等，且一个字都不出现费用行名
+  await runCheck(
+    'quote-fee-lines-off-identical',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const Q = window.QuoteApp;
+      window.__YJ_TEST__.activate('quote');
+      await wait(200);
+      const toggle = document.getElementById('quoteFeesItemized');
+      if (!toggle) throw new Error('missing #quoteFeesItemized');
+      if (toggle.getAttribute('aria-pressed') === 'true') { toggle.click(); await wait(320); }
+
+      const langs = ['zh', 'en', 'es', 'fr', 'ru', 'ar'];
+      const banned = ['海运费', 'Freight', 'Flete', 'Fret', 'Фрахт', 'أجرة الشحن',
+                      '保险费', 'Insurance', 'Prima de Seguro', 'Prime d',
+                      'Страховая премия', 'قسط التأمين'];
+      const before = {};
+      const hits = {};
+      for (let i = 0; i < langs.length; i += 1) {
+        Q.setPreviewLanguage(langs[i]);
+        await wait(250);
+        const text = Q.getPreviewText();
+        before[langs[i]] = text;
+        hits[langs[i]] = banned.filter(function (w) { return text.indexOf(w) >= 0; });
+      }
+
+      Q.setPreviewLanguage('zh');
+      await wait(200);
+      toggle.click();
+      await wait(350);
+      toggle.click();
+      await wait(350);
+
+      const after = {};
+      for (let i = 0; i < langs.length; i += 1) {
+        Q.setPreviewLanguage(langs[i]);
+        await wait(220);
+        after[langs[i]] = Q.getPreviewText();
+      }
+      Q.setPreviewLanguage('zh');
+      await wait(150);
+
+      const same = {};
+      const lenDelta = {};
+      langs.forEach(function (l) {
+        same[l] = before[l] === after[l];
+        lenDelta[l] = after[l].length - before[l].length;
+      });
+      const info = Q.getFeesItemized();
+      return {
+        ok:
+          langs.every(function (l) { return hits[l].length === 0 && same[l] === true; }) &&
+          info.enabled === false,
+        hits: hits,
+        same: same,
+        lenDelta: lenDelta,
+        restoredEnabled: info.enabled,
+      };
+    })()`
+  );
+
+  // ③ 成本加成：费用已摊进单价 → 一行不印，但必须明说原因，不许静默
+  await runCheck(
+    'quote-fee-lines-cost-mode-empty',
+    `(async function () {
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const Q = window.QuoteApp;
+      window.__YJ_TEST__.activate('quote');
+      await wait(200);
+      const toggle = document.getElementById('quoteFeesItemized');
+      if (!toggle) throw new Error('missing #quoteFeesItemized');
+      const costBtn = document.querySelector('[data-item-mode="cost"]');
+      if (!costBtn) throw new Error('missing [data-item-mode=cost]');
+      costBtn.click();
+      await wait(350);
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(400); }
+
+      const info = Q.getFeesItemized();
+      const m = Q.getComputed();
+      const note = document.getElementById('quoteFeeLinesNote');
+      const noteShown = note ? note.hidden === false : false;
+      const noteText = note ? String(note.textContent || '') : '';
+      const paper = Q.getPreviewText();
+      const banned = ['海运费', 'Freight', '保险费', 'Insurance'];
+      const hits = banned.filter(function (w) { return paper.indexOf(w) >= 0; });
+
+      if (toggle.getAttribute('aria-pressed') === 'true') { toggle.click(); await wait(280); }
+      const priceBtn = document.querySelector('[data-item-mode="price"]');
+      if (priceBtn) priceBtn.click();
+      await wait(250);
+      const restored = Q.getFeesItemized();
+
+      return {
+        ok:
+          Number(m.feeNotInSubtotal) === 0 &&
+          (m.feeLines || []).length === 0 &&
+          info.spreadIntoUnit === true &&
+          hits.length === 0 &&
+          noteShown === true &&
+          noteText.indexOf('已摊入单价') >= 0 &&
+          restored.enabled === false,
+        feeNotInSubtotal: m.feeNotInSubtotal,
+        feeLinesCount: (m.feeLines || []).length,
+        spreadIntoUnit: info.spreadIntoUnit,
+        paperHits: hits,
+        noteShown: noteShown,
+        noteText: noteText,
+        restoredEnabled: restored.enabled,
+      };
+    })()`
+  );
+
   // PI：总额、定金/余款拆分、英文大写金额，以及单据内容不能出现成本与毛利。
   await runCheck(
     'pi-calculations',
