@@ -51,6 +51,37 @@ contextBridge.exposeInMainWorld('desktop', {
   onDownloadComplete: (callback) => subscribe('app:download-complete', callback),
 });
 
+/* 外部数据层（第三方公开数据，只进界面、不上纸面）。
+ * 契约见 EXTERN-CONTRACT.md；所有方法 async，统一信封
+ * {ok:boolean, data?, reason?, cached?, stale?}，永不 throw。 */
+contextBridge.exposeInMainWorld('Extern', {
+  ports: {
+    status: (key) => ipcRenderer.invoke('extern:ports-status', key),
+    bulk: (keys) => ipcRenderer.invoke('extern:ports-bulk', keys),
+    meta: () => ipcRenderer.invoke('extern:ports-meta'),
+  },
+  incidents: {
+    list: () => ipcRenderer.invoke('extern:incidents-list'),
+    forPort: (key, opts) => ipcRenderer.invoke('extern:incidents-port', key, opts),
+    forRoute: (a, b, opts) => ipcRenderer.invoke('extern:incidents-route', a, b, opts),
+  },
+  hs: {
+    lookup: (productName) => ipcRenderer.invoke('extern:hs-lookup', productName),
+  },
+  eta: {
+    estimate: (a, b, opts) => ipcRenderer.invoke('extern:eta', a, b, opts),
+  },
+  // 陆运驾车：本地估算，method 恒为 'local'。要真实路况需自申请 Mapbox token（未接入）。
+  road: {
+    estimate: (a, b, opts) => ipcRenderer.invoke('extern:road-estimate', a, b, opts),
+  },
+  routes: {
+    list: () => ipcRenderer.invoke('extern:routes-list'),
+  },
+  refresh: (scope) => ipcRenderer.invoke('extern:refresh', scope),
+  health: () => ipcRenderer.invoke('extern:health'),
+});
+
 contextBridge.exposeInMainWorld('deepseekApi', {
   getConfig: () => ipcRenderer.invoke('deepseek:config'),
   saveConfig: (payload) => ipcRenderer.invoke('deepseek:save-config', payload),

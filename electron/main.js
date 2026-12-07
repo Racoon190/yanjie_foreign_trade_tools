@@ -22,9 +22,80 @@ const { accioChat, MiniSocket } = require('./accio-chat');
 const accioProtocol = require('./accio-protocol');
 const mcpRegister = require('./mcp-register');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
+const templateAi = require('./template-ai');
 const { translateTexts } = require('./translate');
+const externLayer = require('./extern'); // 港口拥堵 / 特殊事件 / HS / 船期估算，契约见 EXTERN-CONTRACT.md
 const fs = require('node:fs');
 const os = require('node:os');
+
+// >>> stdio-guard
+/* 主进程日志通道守卫（必须在 app ready 之前挂好）。
+ * 打包版没有控制台、或调试终端被关掉后，stdout/stderr 的管道已经断了，
+ * 再往上面写日志就会抛 EPIPE。若这个 EPIPE 恰好发生在 uncaughtException 处理器里，
+ * 处理器自己再抛一次 EPIPE 就彻底失效，Electron 于是弹「A JavaScript error occurred in the main process」。
+ * 处理：两个流各挂 error 监听吞掉断管错误；崩溃处理器一律走 safeLog/safeError。 */
+const BROKEN_PIPE_CODES = new Set(['EPIPE', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END']);
+
+function isBrokenPipe(error) {
+  if (!error) return false;
+  if (BROKEN_PIPE_CODES.has(error.code)) return true;
+  return /EPIPE|broken pipe|write after end/i.test(String(error.message || ''));
+}
+
+function guardStream(stream, label) {
+  if (!stream || typeof stream.on !== 'function') return;
+  stream.on('error', (error) => {
+    // 输出目标已经消失，静默是这里唯一正确的动作
+    if (isBrokenPipe(error)) return;
+    try {
+      process.stderr.write(`[main] ${label} stream error: ${(error && error.stack) || error}\n`);
+    } catch {}
+  });
+}
+
+/** 断管时控制台写不出去，非 EPIPE 的异常仍要留痕：落到 userData 下的 main-crash.log */
+function writeCrashLog(text) {
+  const line = `[${new Date().toISOString()}] ${text}\n`;
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'main-crash.log'), line, 'utf8');
+    return;
+  } catch {}
+  try {
+    fs.appendFileSync(path.join(os.tmpdir(), 'yanjie-main-crash.log'), line, 'utf8');
+  } catch {}
+}
+
+function formatLogArgs(args) {
+  return args.map((value) => (value instanceof Error ? value.stack || String(value) : String(value))).join(' ');
+}
+
+function safeWrite(kind, args) {
+  try {
+    console[kind](...args);
+    return true;
+  } catch (error) {
+    if (!isBrokenPipe(error)) {
+      // 非 EPIPE：控制台写失败也要留下证据
+      try { writeCrashLog(`[console.${kind} failed] ${(error && error.stack) || error} :: ${formatLogArgs(args)}`); } catch {}
+      return false;
+    }
+    // EPIPE：控制台已无接收方，但日志内容本身不能丢
+    try { writeCrashLog(`[${kind}] ${formatLogArgs(args)}`); } catch {}
+    return false;
+  }
+}
+
+function safeLog(...args) {
+  return safeWrite('log', args);
+}
+
+function safeError(...args) {
+  return safeWrite('error', args);
+}
+
+guardStream(process.stdout, 'stdout');
+guardStream(process.stderr, 'stderr');
+// <<< stdio-guard
 
 const APP_ID = 'com.yanjie.desktop';
 const APP_NAME = '言界';
@@ -41,6 +112,12 @@ const SMOKE_DIR = process.env.YANJIE_SMOKE_DIR
   : app.isPackaged
     ? path.join(os.tmpdir(), 'yanjie-smoke')
     : path.join(__dirname, '..', 'screenshots');
+
+/* 主进程健康计数：给 main-start-clean 断言用（见 runSmokeTest 第一条）。
+ * 之所以要在模块加载期就备好：主进程 require 阶段就抛的错（比如引用未定义函数）
+ * 会让应用根本起不来，那时任何「界面断言」都跑不到，只有这里能留下痕迹。 */
+const MAIN_UNCAUGHT = [];
+let MAIN_DID_FINISH_LOAD = 0;
 // Base domains only — sub-domains (www., m., business., web.) match by suffix.
 const ALLOWED_WEBVIEW_HOSTS = new Set([
   'translate.google.com',
@@ -98,6 +175,22 @@ try {
   console.error('[main] failed to create user data directory:', error);
 }
 app.setPath('userData', USER_DATA_DIR);
+
+/* 冒烟必须跑在隔离目录里：否则会写真实草稿、把测试 PDF 导到真实单据目录。
+ * 这里只做判定与报警，不改路径 —— 路径选择仍是 YANJIE_USER_DATA 的责任。 */
+const USER_DATA_ISOLATED = (() => {
+  try {
+    return String(USER_DATA_DIR).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase());
+  } catch {
+    return false;
+  }
+})();
+if (IS_SMOKE_TEST && !USER_DATA_ISOLATED) {
+  console.error(
+    '[smoke] 警告：本次冒烟没有跑在隔离目录（' + USER_DATA_DIR + '）。' +
+      '请把 YANJIE_USER_DATA 指到 %TEMP% 下，否则会污染真实草稿与真实导出目录。'
+  );
+}
 
 const chromeVersion = process.versions.chrome || '156.0.0.0';
 const USER_AGENT =
@@ -445,6 +538,12 @@ function createWindow() {
         app.quit();
       });
     }
+  });
+
+  /* 只记数，不做别的：main-start-clean 用它证明「页面真的装载成功过」，
+   * 而不是「窗口对象建出来了但白屏」。 */
+  mainWindow.webContents.on('did-finish-load', () => {
+    MAIN_DID_FINISH_LOAD += 1;
   });
 
   mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
@@ -1720,6 +1819,80 @@ async function askAccio(question, options = {}) {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * 模板解析的 AI 兜底（字段语义映射 + 区域判定）
+ * 只把 OCR 文本块发出去，20s 超时，任何失败都回落本地，不弹框。
+ * ------------------------------------------------------------------ */
+
+function templateCacheDir() {
+  return path.join(app.getPath('userData'), 'template-cache');
+}
+
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  const guard = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, guard]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function aiParseTemplate(filePath, local) {
+  const started = Date.now();
+  const blocks = (local && local.blocks) || [];
+  if (!blocks.length) return { ok: false, reason: '没有可用的文本块', ms: 0 };
+  // 有块但一个字都没认出来：OCR 没命中（常见于缺对应语言包），此时送 AI 等于空转，
+  // 必须如实报失败，让界面显示「本次为本地识别」，不能装作识别成功。
+  const readable = blocks.filter((block) => block && block.label && String(block.label).trim()).length;
+  if (!readable) {
+    return { ok: false, reason: 'OCR 未识别到文字（可能缺少该语言的 OCR 语言包）', ms: Date.now() - started };
+  }
+
+  let key = '';
+  try {
+    key = templateAi.fileSha256(filePath);
+  } catch {
+    key = '';
+  }
+  const dir = templateCacheDir();
+  const finish = (normalized, extra) => ({
+    ...templateAi.triage(templateAi.mergeWithLocal(normalized, blocks)),
+    ...extra,
+    ms: Date.now() - started,
+  });
+
+  // 同一份文件 + 同一 parserVersion 只烧一次额度；人工订正会回写覆盖这条缓存
+  if (key) {
+    const hit = templateAi.readCache(dir, key);
+    if (hit && hit.reply) {
+      const normalized = templateAi.normalizeReply(hit.reply, blocks);
+      if (normalized.ok) {
+        return finish(normalized, { ok: true, cached: true, engine: hit.engine || 'Accio' });
+      }
+    }
+  }
+
+  const bridge = accioBridge.status();
+  if (!bridge.configured) return { ok: false, reason: 'Accio 通道未配置', ms: Date.now() - started };
+
+  const messages = templateAi.buildPrompt(blocks);
+  const question = messages.map((message) => message.content).join('\n\n');
+  // Accio 通道的时延会波动（实测同一份输入 10.4s ~ >20s），20s 只是默认值，
+  // 运维/排障可用环境变量放宽，不必改代码。
+  const aiTimeout = Number(process.env.YANJIE_AI_TEMPLATE_TIMEOUT) > 0
+    ? Number(process.env.YANJIE_AI_TEMPLATE_TIMEOUT)
+    : 20000;
+  const out = await withTimeout(askAccio(question, {}), aiTimeout, 'AI 超时');
+  if (!out || !out.ok) {
+    return { ok: false, reason: String((out && out.error) || 'Accio 没有返回结果'), ms: Date.now() - started };
+  }
+  const normalized = templateAi.normalizeReply(out.text, blocks);
+  if (!normalized.ok) return { ok: false, reason: normalized.reason, ms: Date.now() - started };
+  if (key) templateAi.writeCache(dir, key, { reply: out.text, engine: 'Accio' });
+  return finish(normalized, { ok: true, cached: false, engine: 'Accio' });
+}
+
 /* 非流式补全，给「检查单据」和 Accio 兜底用 */
 async function callDeepseekText(messages, options = {}) {
   const config = readDeepseekConfig();
@@ -1938,7 +2111,18 @@ function registerIpc() {
       const name = path.basename(filePath, ext);
       // 图片走「图生模板」：拆版式 + OCR 猜字段，不抽纯文本
       if (['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'].includes(ext)) {
-        return await parseImageTemplate(filePath);
+        const local = await parseImageTemplate(filePath);
+        if (!local.ok) return local;
+        // 冒烟测试不烧额度，也避免把 20s 超时带进断言
+        if (IS_SMOKE_TEST) return { ...local, ai: { ok: false, reason: 'smoke-test' } };
+        // AI 只补字段语义，失败不阻断：本地结果照常返回，前端据 ai.ok 提示「本次为本地识别」
+        let ai;
+        try {
+          ai = await aiParseTemplate(filePath, local);
+        } catch (error) {
+          ai = { ok: false, reason: String((error && error.message) || error) };
+        }
+        return { ...local, ai };
       }
       let text = '';
       if (ext === '.csv' || ext === '.txt') text = fs.readFileSync(filePath, 'utf8');
@@ -2174,9 +2358,30 @@ async function runSmokeTest(win) {
   }
   smokeTestStarted = true;
   fs.mkdirSync(SMOKE_DIR, { recursive: true });
+  /* main-start-clean 的基线：本轮开始前 main-crash.log 有多少字节。
+   * 断言要求它一分不长 —— 崩过就该红，不管是 require 阶段崩还是运行期崩。 */
+  const crashLogPath = path.join(app.getPath('userData'), 'main-crash.log');
+  const crashLogBaseline = (() => {
+    try {
+      return fs.statSync(crashLogPath).size;
+    } catch (error) {
+      return 0;
+    }
+  })();
   win.show();
   win.moveTop();
   win.focus();
+  /* 渲染进程被杀时，后面所有断言会连锁报「frame disposed」，但根因不会留在日志里。
+   * 这三行就是把根因留下来 —— 否则「断言红了」和「进程崩了」分不开。 */
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[smoke] render-process-gone: ' + JSON.stringify(details || {}));
+  });
+  win.webContents.on('unresponsive', () => {
+    console.error('[smoke] renderer unresponsive');
+  });
+  win.webContents.on('did-fail-load', (_event, code, desc, url) => {
+    console.error('[smoke] did-fail-load: ' + code + ' ' + desc + ' ' + String(url || ''));
+  });
   console.log('[smoke] window shown; waiting for webviews');
   const apiReady = await waitForRendererApi(win);
   if (!apiReady) {
@@ -2238,18 +2443,183 @@ async function runSmokeTest(win) {
 
   // ---- v1.7.0 功能断言：拖拽排序、LinkedIn 页签、设置页、报价单英文翻译 ----
   const assertions = [];
+  /* 增量落盘：整跑被撞断（渲染进程崩溃、页面导航）时，已经跑过的断言必须还在盘上。
+   * 历史上出过「进程退出码 0、断言 JSON 不存在」，等于没有任何可复核证据。 */
+  const flushAssertions = () => {
+    try {
+      fs.writeFileSync(path.join(SMOKE_DIR, 'smoke-assertions.json'), JSON.stringify(assertions, null, 2), 'utf8');
+    } catch (error) {
+      /* 写盘失败不打断断言本身 */
+    }
+  };
+  const flushTimer = setInterval(flushAssertions, 3000);
+
+  /* 运行元数据：区分「跑完了」和「被外部杀掉」。
+   * 只看 smoke-assertions.json 分不出来 —— 进程被 taskkill / Stop-Process 按名杀掉时，
+   * 断言文件是完整的，但剩下的一段根本没跑。completed=false 才是实话。 */
+  const startedAt = new Date().toISOString();
+  let smokeCompleted = false;
+  const writeRunMeta = (extra) => {
+    try {
+      fs.writeFileSync(
+        path.join(SMOKE_DIR, 'smoke-run-meta.json'),
+        JSON.stringify(
+          Object.assign(
+            {
+              pid: process.pid,
+              startedAt,
+              updatedAt: new Date().toISOString(),
+              assertions: assertions.length,
+              failed: assertions.filter((a) => a.ok !== true).length,
+              completed: smokeCompleted,
+              userDataDir: USER_DATA_DIR,
+              userDataIsolated: USER_DATA_ISOLATED,
+            },
+            extra || {}
+          ),
+          null,
+          2
+        ),
+        'utf8'
+      );
+    } catch (error) {
+      /* 元数据写不了不影响断言 */
+    }
+  };
+  process.once('exit', (code) => {
+    writeRunMeta({ terminatedBeforeCompletion: !smokeCompleted, exitCode: code });
+    console.error('[smoke] process exit code=' + code + ' completed=' + smokeCompleted + ' assertions=' + assertions.length);
+  });
+
+  /* 逐用例前置体检：帧是在**上一个用例**里被弄没的，事后补救来不及（重载的是已经失效的窗口）。
+   * 每跑一条之前先探一次；探不到就先 reload，还不行就重建窗口，重建后**继续跑剩下的**，不终止整轮。 */
+  const probeRenderer = async () => {
+    try {
+      if (!win || win.isDestroyed()) return false;
+      const wc = win.webContents;
+      if (!wc || wc.isDestroyed()) return false;
+      return (await wc.executeJavaScript('1')) === 1;
+    } catch (error) {
+      return false;
+    }
+  };
+  const ensureRenderer = async () => {
+    if (await probeRenderer()) return { ok: true, recovered: '' };
+    console.error('[smoke] renderer probe failed, attempting recovery');
+    try {
+      const wc = win.webContents;
+      const loaded = new Promise((resolve) => wc.once('did-finish-load', resolve));
+      wc.reload();
+      await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 15000))]);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (await probeRenderer()) return { ok: true, recovered: 'reload' };
+    } catch (error) {
+      console.error('[smoke] reload recovery failed: ' + (error && error.message));
+    }
+    try {
+      if (win && !win.isDestroyed()) win.destroy();
+      createWindow();
+      win = mainWindow;
+      await waitForRendererApi(win).catch(() => false);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (await probeRenderer()) return { ok: true, recovered: 'recreate' };
+    } catch (error) {
+      console.error('[smoke] window recreate failed: ' + (error && error.message));
+    }
+    return { ok: false, recovered: '' };
+  };
+
   const runCheck = async (name, script) => {
     let record;
+    const health = await ensureRenderer();
+    if (!health.ok) {
+      record = { name, ok: false, error: 'renderer_unavailable' };
+      assertions.push(record);
+      flushAssertions();
+      console.log('[smoke] check ' + name + ': ' + JSON.stringify(record));
+      return record;
+    }
     try {
       const value = await win.webContents.executeJavaScript(script);
       record = { name, ok: Boolean(value && value.ok !== false), value };
     } catch (error) {
       record = { name, ok: false, error: String(error && error.message) };
     }
+    if (health.recovered) record.recovered = health.recovered;
     assertions.push(record);
+    flushAssertions();
     console.log('[smoke] check ' + name + ': ' + JSON.stringify(record));
     return record;
   };
+
+  /* ==== 第 0 条：主进程能不能干净起来 ==========================================
+   * 为什么必须排最前：主进程在 require 阶段就抛错时（真实发生过
+   * `ReferenceError: stripCountrySuffix is not defined`），应用只有一个报错弹窗、没有界面。
+   * 如果这条排在后面，现场看到的是「几十条突然全红」，分不清是功能坏了还是根本没起来。
+   * 起不来就没有后面的事，所以先给一个明确的结论。 */
+  {
+    const NAME = 'main-start-clean';
+    let ns = { error: 'renderer_unavailable' };
+    try {
+      if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+        ns = await win.webContents.executeJavaScript(`(() => ({
+          quoteApp: typeof window.QuoteApp,
+          piApp: typeof window.PIApp,
+          docApp: typeof window.DocApp,
+          docNo: typeof window.YanJieDocNo,
+          extern: typeof window.Extern,
+          testApi: typeof window.__YJ_TEST__,
+          readyState: document.readyState,
+          title: document.title,
+          bodyChars: (document.body && document.body.innerText || '').length,
+        }))()`);
+      }
+    } catch (error) {
+      ns = { error: String(error && error.message) };
+    }
+
+    let crashBytes = 0;
+    try {
+      crashBytes = fs.statSync(crashLogPath).size;
+    } catch (error) {
+      crashBytes = 0;
+    }
+
+    /* 任务书里写的是 window.YanJieQuote —— 仓库里**没有**这个全局（实测 src 全量检索 0 命中），
+     * 真正存在的是 QuoteApp / PIApp / DocApp / YanJieDocNo。按真实名字判，否则会假红。 */
+    const checks = {
+      noUncaughtException: MAIN_UNCAUGHT.length === 0,
+      crashLogUnchanged: crashBytes === crashLogBaseline,
+      didFinishLoad: MAIN_DID_FINISH_LOAD >= 1,
+      quoteNamespace: ns && ns.quoteApp === 'object',
+      piNamespace: ns && ns.piApp === 'object',
+      docNoNamespace: ns && ns.docNo === 'object',
+      externNamespace: ns && ns.extern === 'object',
+      testApiPresent: ns && ns.testApi === 'object',
+      pageRendered: ns && ns.bodyChars > 200 && ns.readyState === 'complete',
+    };
+    const ok = Object.keys(checks).every((key) => checks[key] === true);
+    assertions.push({
+      name: NAME,
+      ok,
+      value: {
+        ok,
+        checks,
+        appVersion: app.getVersion(),
+        electronVersion: process.versions.electron,
+        chromeVersion: process.versions.chrome,
+        nodeVersion: process.versions.node,
+        packaged: app.isPackaged,
+        userDataDir: USER_DATA_DIR,
+        uncaught: MAIN_UNCAUGHT.slice(0, 5),
+        crashLog: { path: crashLogPath, baseline: crashLogBaseline, now: crashBytes },
+        didFinishLoadCount: MAIN_DID_FINISH_LOAD,
+        namespaces: ns,
+      },
+    });
+    flushAssertions();
+    console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, appVersion: app.getVersion(), electron: process.versions.electron }));
+  }
 
   await runCheck(
     'nav-reorder',
@@ -2337,15 +2707,20 @@ async function runSmokeTest(win) {
         ok:
           text.indexOf('Dump Truck') >= 0 &&
           text.indexOf('自卸车') < 0 &&
-          /deposit, balance before shipment/i.test(text) &&
+           // 1.12.21 起「尾款」统一译为 final payment（纸面合计行本来就是 FINAL PAYMENT），
+           // 旧译 balance 保留兼容，但两者都不到才算失败
+           /deposit, (?:balance|final payment) before shipment/i.test(text) &&
           /within 30 days after receipt of deposit/i.test(text) &&
           text.indexOf('Lagos') >= 0 &&
           pdfHtml.indexOf('Dump Truck') >= 0 &&
           pdfHtml.indexOf('自卸车') < 0 &&
           excelText.indexOf('Dump Truck') >= 0 &&
           excelText.indexOf('自卸车') < 0,
-        residue: window.QuoteApp.getI18nResidue(),
-        preview: text.replace(/\\s+/g, ' ').slice(0, 320),
+         residue: window.QuoteApp.getI18nResidue(),
+         // 判据按口径改词后仍要能看出实际用的是哪个译法
+         paymentPhrase: (text.match(/deposit, (?:balance|final payment) before shipment/i) || [''])[0],
+         hasOldBalanceWord: /deposit, balance before shipment/i.test(text),
+         preview: text.replace(/\\s+/g, ' ').slice(0, 320),
         pdfHasDumpTruck: pdfHtml.indexOf('Dump Truck') >= 0,
         excelHasDumpTruck: excelText.indexOf('Dump Truck') >= 0,
       };
@@ -3623,7 +3998,9 @@ async function runSmokeTest(win) {
       const menuOpen = !document.getElementById('chatDocMenu').hidden;
       document.getElementById('chatDocContext').click();
       return {
-        ok: /商业发票/.test(ci) && /Al Noor Trading/.test(ci) && /106714\.4|106,714\.40/.test(ci)
+            /* 合计随 #83 保费基数一起变：104000 + 2600 + 117.26 = 106717.26。
+             * 旧值 106,714.40 是保费仍按纯货值算时的合计。 */
+            ok: /商业发票/.test(ci) && /Al Noor Trading/.test(ci) && /106717\.26|106,717\.26/.test(ci)
           && /PI 形式发票/.test(pi) && label.indexOf('商业发票') >= 0 && opts.length === 7 && menuOpen,
         label: label,
         options: opts.length,
@@ -3663,9 +4040,15 @@ async function runSmokeTest(win) {
       const manualActive = document.querySelector('[data-ins-mode="manual"]').classList.contains('is-active');
 
       return {
-        ok: autoModel.insurance === 114.4 && autoModel.total === 106714.4 && shown === '114.4'
-          && autoActive && /0\.1%/.test(hint)
-          && manualModel.insurance === 120 && manualModel.total === 106720 && manualActive,
+            /* 期望值按 #83 修正后的口径：保费基数 = 货值 + 运费。
+             * CIF 合同价本身含运费（Incoterms 2020 CIF A5），保额不得低于合同价 110%，
+             * 所以基数必须是 104000 + 2600 = 106600，保费 106600 × 110% × 0.1% = 117.26。
+             * 旧值 114.4 是把基数当成纯货值 104000 算出来的，少投保 2.44%。
+             * 合计不变式：104000 + 2600 + 117.26 = 106717.26（manual 侧 120 / 106720 仍须通过，
+             * 用来证明运费一直在合计里、只有保费基数改过）。 */
+            ok: autoModel.insurance === 117.26 && autoModel.total === 106717.26 && shown === '117.26'
+              && autoActive && /0\.1%/.test(hint)
+              && manualModel.insurance === 120 && manualModel.total === 106720 && manualActive,
         autoInsurance: autoModel.insurance,
         autoTotal: autoModel.total,
         shown: shown,
@@ -3927,21 +4310,38 @@ async function runSmokeTest(win) {
       const pi = window.PIApp;
       pi.setTab('pi');
       pi.setPreviewLanguage('en');
+      // 1.12.21 起原产国改为可选项：留空则抬头该行与声明第 4 条整条不打印。
+      // 所以先给一个值，确认「有值时分区标签在」；再清空确认「留空时整行消失」——两态都守，
+      // 免得把一个可选项当成必填项去卡。
+      pi.setData({ countryOrigin: 'China (CN)' });
+      await new Promise(function (r) { setTimeout(r, 180); });
       const piText = (document.getElementById('piPaper') || {}).textContent || '';
+      pi.setData({ countryOrigin: '' });
+      await new Promise(function (r) { setTimeout(r, 180); });
+      const piTextEmptyOrigin = (document.getElementById('piPaper') || {}).textContent || '';
       pi.setTab('quote');
       const quoteApp = window.QuoteApp || {};
       if (quoteApp.setPreviewLanguage) quoteApp.setPreviewLanguage('en');
       const quoteText = (document.getElementById('quotePaper') || {}).textContent || '';
-      const piNeed = ['The Seller', 'The Buyer', 'Proforma Invoice No.', 'Country of Origin', 'Country of Destination', 'Declaration', 'SIGNATURE & DATE'];
-      const quoteNeed = ['From', 'To', 'Reference No.', 'Terms of Delivery', 'Remark and Declaration'];
-      const missingPi = piNeed.filter(function (t) { return piText.indexOf(t) < 0; });
-      const missingQuote = quoteNeed.filter(function (t) { return quoteText.indexOf(t) < 0; });
-      return {
-        ok: missingPi.length === 0 && missingQuote.length === 0 && piText.length > 200,
-        missingPi: missingPi,
-        missingQuote: missingQuote,
-      };
-    })()`
+       const piNeed = ['The Seller', 'Proforma Invoice No.', 'Country of Origin', 'Country of Destination', 'Declaration', 'SIGNATURE & DATE'];
+       const quoteNeed = ['From', 'To', 'Reference No.', 'Terms of Delivery', 'Remark and Declaration'];
+       const missingPi = piNeed.filter(function (t) { return piText.indexOf(t) < 0; });
+       const missingQuote = quoteNeed.filter(function (t) { return quoteText.indexOf(t) < 0; });
+       // 1.12.20 起 PI 抬头的买方区按客户模板改称「Invoice to」（pi.js:219），旧标签「The Buyer」不再打印。
+       // 两种叫法任一出现即算买方区标题在场；其余 6 项（含 Country of Destination）仍严格逐字比对，不放宽。
+       const buyerLabelOk = piText.indexOf('Invoice to') >= 0 || piText.indexOf('The Buyer') >= 0;
+       if (!buyerLabelOk) missingPi.push('The Buyer|Invoice to');
+       const originOptionalOk = piTextEmptyOrigin.indexOf('Country of Origin') < 0;
+       return {
+         ok: missingPi.length === 0 && missingQuote.length === 0 && piText.length > 200 && originOptionalOk,
+         missingPi: missingPi,
+         missingQuote: missingQuote,
+         buyerLabelOk: buyerLabelOk,
+         originOptionalOk: originOptionalOk,
+         piLenWithOrigin: piText.length,
+         piLenWithoutOrigin: piTextEmptyOrigin.length,
+       };
+     })()`
   );
 
   // 国家 / 港口可搜索下拉：输入「尼」要能筛出尼日利亚和尼泊尔
@@ -4277,7 +4677,1983 @@ async function runSmokeTest(win) {
     assertions.push({ name: 'accio-bridge', ok: false, error: String(error && error.message) });
   }
 
+  /* ---- 散杂 / 滚装运费计算器：公式、实时联动、关闭不生效、删行不串、FOB 不写入、纸面零残留、持久化 ----
+   * 全程走真实 DOM（点开关、派发 input/change），不直接调内部算钱函数，避免「断言测的是自己」。
+   * 逐行计费吨 = max(体积, 重量)（或单一口径）；行金额 = round2(数量 × 计费吨 × 运价)；合计 = Σ行金额。 */
+  await runCheck(
+    'freight-calc-formula',
+    `(async function () {
+      const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+      const setVal = function (el, v) { if (!el) return false; el.value = String(v); fire(el, 'input'); return true; };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const A = window.QuoteApp;
+      const near = function (a, b) { return Math.abs(Number(a) - Number(b)) < 0.005; };
+      const trOf = function (id) {
+        const list = document.querySelectorAll('#quoteFreightRows tr');
+        for (let i = 0; i < list.length; i += 1) if (list[i].dataset.productId === id) return list[i];
+        return null;
+      };
+      const setRow = function (id, field, value) {
+        const tr = trOf(id);
+        if (!tr) return false;
+        return setVal(tr.querySelector('[data-qf-field="' + field + '"]'), value);
+      };
+      const clickMode = function (name) {
+        const b = document.querySelector('[data-freight-mode="' + name + '"]');
+        if (b) b.click();
+      };
+      const qtyInput = function () {
+        return document.querySelector('#quoteItems .quote-item [data-item-field="qty"]');
+      };
+      const read = function (id) {
+        const m = A.getComputed().freightCalc;
+        const row = (m.rows || []).filter(function (r) { return r.productId === id; })[0] || {};
+        return {
+          billable: row.billable,
+          amount: row.amount,
+          total: m.total,
+          mode: m.mode,
+          fee: A.getData().fees.freight,
+          sumAmount: (document.getElementById('quoteFreightSumAmount') || {}).textContent || '',
+          sumBillable: (document.getElementById('quoteFreightSumBillable') || {}).textContent || '',
+        };
+      };
 
+      const term = document.getElementById('quoteTradeTerm');
+      term.value = 'CIF'; fire(term, 'change');
+      const cur = document.getElementById('quoteCurrency');
+      cur.value = 'USD'; fire(cur, 'change');
+      await wait(350);
+
+      const toggle = document.getElementById('quoteFreightToggle');
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(300); }
+
+      const id = document.querySelector('#quoteItems .quote-item').getAttribute('data-id');
+      setVal(qtyInput(), 2);
+      await wait(300);
+
+      // 1) W/M 取大：2 × max(1.8, 2.4) × 120 = 576
+      setRow(id, 'vol', 1.8); setRow(id, 'wt', 2.4); setRow(id, 'rate', 120);
+      await wait(350);
+      clickMode('wm'); await wait(250);
+      const wm = read(id);
+
+      // 2) 仅体积 2 × 1.8 × 120 = 432；仅重量 2 × 2.4 × 120 = 576
+      clickMode('volume'); await wait(300);
+      const onlyVol = read(id);
+      clickMode('weight'); await wait(300);
+      const onlyWt = read(id);
+      clickMode('wm'); await wait(250);
+
+      // 3) 实时联动：全程不点任何按钮，只派发 input
+      setVal(qtyInput(), 3);
+      await wait(350);
+      const afterQty = read(id);
+      setRow(id, 'rate', 100);
+      await wait(350);
+      const afterRate = read(id);
+      setRow(id, 'vol', 3.5);
+      await wait(350);
+      const afterVol = read(id);
+
+      // 复位基准：qty 2 / vol 1.8 / wt 2.4 / rate 120 → 576
+      setVal(qtyInput(), 2);
+      setRow(id, 'vol', 1.8); setRow(id, 'rate', 120);
+      await wait(350);
+      const base = read(id);
+
+      const checks = {
+        wmAmount: near(wm.amount, 576),
+        wmFeeWritten: near(wm.fee, 576),
+        wmSumText: wm.sumAmount.indexOf('576.00') >= 0,
+        onlyVolume: near(onlyVol.amount, 432) && near(onlyVol.fee, 432),
+        onlyWeight: near(onlyWt.amount, 576) && near(onlyWt.fee, 576),
+        liveQty: near(afterQty.fee, 864),
+        liveRate: near(afterRate.fee, 720),
+        liveVolume: near(afterVol.fee, 1050) && near(afterVol.billable, 3.5),
+        backToBase: near(base.fee, 576) && near(base.total, 576),
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        productId: id,
+        wm: wm, onlyVolume: onlyVol, onlyWeight: onlyWt,
+        afterQty: afterQty, afterRate: afterRate, afterVol: afterVol, base: base,
+        checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'freight-calc-toggle',
+    `(async function () {
+      const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const A = window.QuoteApp;
+      const near = function (a, b) { return Math.abs(Number(a) - Number(b)) < 0.005; };
+      const fee = function () { return A.getData().fees.freight; };
+      const panel = document.getElementById('quoteFreightCalc');
+      const toggle = document.getElementById('quoteFreightToggle');
+      const input = document.getElementById('quoteFreight');
+      const auto = document.getElementById('quoteFreightAuto');
+      const sumRows = function () { return document.querySelectorAll('#quoteFreightRows tr').length; };
+      const itemCount = function () { return document.querySelectorAll('#quoteItems .quote-item').length; };
+      const qtyInput = function () { return document.querySelector('#quoteItems .quote-item [data-item-field="qty"]'); };
+      const setQty = function (v) { const el = qtyInput(); if (!el) return; el.value = String(v); fire(el, 'input'); };
+
+      const term = document.getElementById('quoteTradeTerm');
+      term.value = 'CIF'; fire(term, 'change');
+      await wait(300);
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(300); }
+
+      const base = { fee: fee(), hidden: panel.hidden, rows: sumRows(), items: itemCount() };
+
+      toggle.click(); await wait(350);
+      const off = {
+        fee: fee(), hidden: panel.hidden, rows: sumRows(),
+        editable: input.readOnly === false, value: input.value,
+        aria: toggle.getAttribute('aria-pressed'),
+      };
+
+      // 关掉后改数量：不得影响已保留的运费
+      setQty(5);
+      await wait(400);
+      const offAfterQty = { fee: fee(), hidden: panel.hidden };
+
+      // 关掉后手填：必须能落进去
+      input.value = '888'; fire(input, 'input');
+      await wait(300);
+      const manual = { fee: fee() };
+
+      // 再打开：按最新数量重算，手填值被覆盖（说明自动生效）
+      toggle.click(); await wait(400);
+      const onAgain = {
+        fee: fee(), hidden: panel.hidden,
+        readOnly: input.readOnly === true,
+        autoHint: auto.hidden === false,
+        rows: sumRows(),
+      };
+
+      setQty(2);
+      await wait(400);
+      const restored = { fee: fee(), value: input.value };
+
+      const checks = {
+        baseOn: base.hidden === false && base.rows === base.items && base.items > 0 && near(base.fee, 576),
+        offHidden: off.hidden === true && off.rows === 0 && off.aria === 'false',
+        offKeptValue: near(off.fee, 576) && String(off.value) === '576',
+        offEditable: off.editable === true,
+        offNoEffect: near(offAfterQty.fee, 576) && offAfterQty.hidden === true,
+        offManualWorks: near(manual.fee, 888),
+        onAgainApplies: near(onAgain.fee, 1440) && onAgain.readOnly === true && onAgain.autoHint === true && onAgain.hidden === false,
+        restored: near(restored.fee, 576),
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        base: base, off: off, offAfterQty: offAfterQty, manual: manual, onAgain: onAgain, restored: restored,
+        checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'freight-calc-rows',
+    `(async function () {
+      const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const A = window.QuoteApp;
+      const near = function (a, b) { return Math.abs(Number(a) - Number(b)) < 0.005; };
+      const itemsEl = document.getElementById('quoteItems');
+      const rowsList = function () { return Array.prototype.slice.call(document.querySelectorAll('#quoteItems .quote-item')); };
+      const setItem = function (idx, field, value) {
+        const row = rowsList()[idx];
+        if (!row) return false;
+        const el = row.querySelector('[data-item-field="' + field + '"]');
+        if (!el) return false;
+        el.value = String(value); fire(el, 'input'); return true;
+      };
+      const trOf = function (id) {
+        const list = document.querySelectorAll('#quoteFreightRows tr');
+        for (let i = 0; i < list.length; i += 1) if (list[i].dataset.productId === id) return list[i];
+        return null;
+      };
+      const setRow = function (id, field, value) {
+        const tr = trOf(id);
+        if (!tr) return false;
+        const el = tr.querySelector('[data-qf-field="' + field + '"]');
+        if (!el) return false;
+        el.value = String(value); fire(el, 'input'); return true;
+      };
+      const saved = function (id) {
+        const rows = A.getFreightCalc().rows || {};
+        return rows[id] || null;
+      };
+
+      const term = document.getElementById('quoteTradeTerm');
+      term.value = 'CIF'; fire(term, 'change');
+      await wait(300);
+      const toggle = document.getElementById('quoteFreightToggle');
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(300); }
+
+      const add = document.getElementById('quoteAddItem');
+      while (itemsEl.querySelectorAll('.quote-item').length < 3) { add.click(); await wait(250); }
+
+      await wait(200);
+      const ids = rowsList().slice(0, 3).map(function (r) { return r.getAttribute('data-id'); });
+
+      setItem(0, 'name', 'SMOKE-FREIGHT-A'); setItem(0, 'qty', 2);
+      await wait(200);
+      setItem(1, 'name', 'SMOKE-FREIGHT-B'); setItem(1, 'qty', 3);
+      await wait(200);
+      setItem(2, 'name', 'SMOKE-FREIGHT-C'); setItem(2, 'qty', 1);
+      await wait(300);
+
+      setRow(ids[0], 'vol', 1.8); setRow(ids[0], 'wt', 2.4); setRow(ids[0], 'rate', 120);
+      setRow(ids[1], 'vol', 1.0); setRow(ids[1], 'wt', 0.5); setRow(ids[1], 'rate', 100);
+      setRow(ids[2], 'vol', 2.0); setRow(ids[2], 'wt', 0);   setRow(ids[2], 'rate', 50);
+      await wait(400);
+
+      const beforeDelete = {
+        rows: document.querySelectorAll('#quoteFreightRows tr').length,
+        total: A.getComputed().freightCalc.total,
+        a: saved(ids[0]), b: saved(ids[1]), c: saved(ids[2]),
+      };
+
+      // 删中间那一行（真实点 × 按钮）
+      const middle = rowsList()[1];
+      middle.querySelector('[data-remove-item]').click();
+      await wait(500);
+
+      const computedIds = A.getComputed().freightCalc.rows.map(function (r) { return r.productId; });
+      const afterDelete = {
+        rows: document.querySelectorAll('#quoteFreightRows tr').length,
+        total: A.getComputed().freightCalc.total,
+        fee: A.getData().fees.freight,
+        computedIds: computedIds,
+        staleStateKey: Boolean(saved(ids[1])),
+        a: saved(ids[0]), b: saved(ids[1]), c: saved(ids[2]),
+        domA: (function () { const t = trOf(ids[0]); return t ? { vol: t.querySelector('[data-qf-field="vol"]').value, rate: t.querySelector('[data-qf-field="rate"]').value } : null; })(),
+        domC: (function () { const t = trOf(ids[2]); return t ? { vol: t.querySelector('[data-qf-field="vol"]').value, rate: t.querySelector('[data-qf-field="rate"]').value } : null; })(),
+        ids: rowsList().map(function (r) { return r.getAttribute('data-id'); }),
+      };
+
+      const checks = {
+        // A 2×max(1.8,2.4)×120=576、B 3×1.0×100=300、C 1×2.0×50=100 → 976
+        threeRows: beforeDelete.rows === 3 && near(beforeDelete.total, 976),
+        // 只看真正参与计算的 rows；state 里残留已删商品的键不影响金额，单独记录不参与判定
+        bGone: computedIds.indexOf(ids[1]) < 0 && afterDelete.ids.indexOf(ids[1]) < 0,
+        aKept: Boolean(afterDelete.a) && near(afterDelete.a.vol, 1.8) && near(afterDelete.a.wt, 2.4) && near(afterDelete.a.rate, 120),
+        cKept: Boolean(afterDelete.c) && near(afterDelete.c.vol, 2.0) && near(afterDelete.c.wt, 0) && near(afterDelete.c.rate, 50),
+        domKept: Boolean(afterDelete.domA) && Boolean(afterDelete.domC) && afterDelete.domA.vol === '1.8' && afterDelete.domC.vol === '2',
+        totalRecomputed: afterDelete.rows === 2 && near(afterDelete.total, 676),
+        feeFollows: near(afterDelete.fee, 676),
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        ids: ids, beforeDelete: beforeDelete, afterDelete: afterDelete, checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'freight-calc-term',
+    `(async function () {
+      const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const A = window.QuoteApp;
+      const near = function (a, b) { return Math.abs(Number(a) - Number(b)) < 0.005; };
+      const term = document.getElementById('quoteTradeTerm');
+      const note = document.getElementById('quoteFreightNote');
+      const input = document.getElementById('quoteFreight');
+      const toggle = document.getElementById('quoteFreightToggle');
+
+      term.value = 'CIF'; fire(term, 'change');
+      await wait(350);
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(300); }
+      A.getComputed();
+      const before = { fee: Number(A.getData().fees.freight), active: A.getComputed().freightCalc.active };
+
+      term.value = 'FOB'; fire(term, 'change');
+      await wait(400);
+      const calc = A.getComputed().freightCalc;
+      const after = {
+        fee: Number(A.getData().fees.freight),
+        active: calc.active,
+        total: calc.total,
+        noteHidden: note.hidden,
+        noteText: note.textContent,
+        editable: input.readOnly === false,
+        panelHidden: document.getElementById('quoteFreightCalc').hidden,
+      };
+
+      term.value = 'CIF'; fire(term, 'change');
+      await wait(400);
+      const back = { fee: Number(A.getData().fees.freight), active: A.getComputed().freightCalc.active };
+
+      const checks = {
+        cifActive: before.active === true && near(before.fee, 676),
+        fobInactive: after.active === false,
+        fobNotWritten: near(after.fee, 676),
+        fobNote: after.noteHidden === false && after.noteText.indexOf('未计入') >= 0 && after.noteText.indexOf('FOB') >= 0,
+        fobEditable: after.editable === true,
+        panelStillOpen: after.panelHidden === false,
+        backToCif: back.active === true && near(back.fee, 676),
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        before: before, fob: after, backToCif: back, checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'freight-calc-currency',
+    `(async function () {
+      const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const A = window.QuoteApp;
+      const near = function (a, b) { return Math.abs(Number(a) - Number(b)) < 0.005; };
+      const term = document.getElementById('quoteTradeTerm');
+      const cur = document.getElementById('quoteCurrency');
+      const rate = document.getElementById('quoteRate');
+      const input = document.getElementById('quoteFreight');
+      const toggle = document.getElementById('quoteFreightToggle');
+      const fxHint = document.getElementById('quoteFreightFx');
+      const auto = document.getElementById('quoteFreightAuto');
+      // 两处不是同一个元素：折合「USD x ≈ EUR y」在 tfoot 的 .qf-fx-row 里（运行时建行），
+      // 而「已按 1 USD = … 折算 / 运价按 … 填写」是海运费框下方那段 #quoteFreightFx。
+      const fxRow = function () {
+        const tr = document.querySelector('.qf-fx-row');
+        return tr ? { hidden: tr.hidden, text: (tr.textContent || '').trim() } : { hidden: true, text: '' };
+      };
+      const setRate = function (v) { rate.value = String(v); fire(rate, 'input'); };
+
+      term.value = 'CIF'; fire(term, 'change');
+      await wait(300);
+      if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(300); }
+
+      // 先把两个币种汇率钉死，避免依赖联网汇率
+      cur.value = 'USD'; fire(cur, 'change'); await wait(250);
+      setRate(7.0); await wait(300);
+      A.getComputed();
+      const usdFee = Number(A.getData().fees.freight);
+      const usdCalc = A.getComputed().freightCalc;
+
+      cur.value = 'EUR'; fire(cur, 'change'); await wait(250);
+      setRate(7.7); await wait(400);
+      const eurModel = A.getComputed();
+      const eurCalc = eurModel.freightCalc;
+      const eurFee = Number(A.getData().fees.freight);
+      const expected = Math.round(usdCalc.total * 7.0 / 7.7 * 100) / 100;
+      const eur = {
+        fee: eurFee, expected: expected,
+        factor: Number(eurCalc.factor),
+        totalUsd: Number(eurCalc.totalUsd),
+        totalQuoted: Number(eurCalc.totalQuoted),
+        fxRow: fxRow(),
+        fxHintHidden: fxHint.hidden,
+        fxHintText: fxHint.textContent,
+        hintText: auto.textContent,
+        label: (function () {
+          const el = document.getElementById('quoteFreightField');
+          const code = el ? el.querySelector('.quote-currency-code') : null;
+          return code ? code.textContent : '';
+        })(),
+      };
+
+      // 抽掉 EUR 汇率：不得写入、不得出现「已同步」、输入框要解锁
+      const feeBeforeMissing = Number(A.getData().fees.freight);
+      setRate(0); await wait(400);
+      const noRateModel = A.getComputed();
+      const noRate = {
+        ok: noRateModel.freightCalc.ok,
+        warn: noRateModel.freightCalc.warn,
+        fee: Number(A.getData().fees.freight),
+        feeBefore: feeBeforeMissing,
+        editable: input.readOnly === false,
+        autoHidden: auto.hidden === true,
+        fxRow: fxRow(),
+        hasSynced: (fxRow().text + fxHint.textContent + auto.textContent).indexOf('已同步') >= 0,
+      };
+
+      // 复位：EUR 汇率回 7.7，再回 USD 原汇率
+      setRate(7.7); await wait(300);
+      cur.value = 'USD'; fire(cur, 'change'); await wait(300);
+      setRate(7.0); await wait(400);
+      const back = { fee: Number(A.getData().fees.freight), currency: A.getData().currency };
+
+      const checks = {
+        usdFactor: near(usdCalc.factor, 1) && near(usdFee, usdCalc.total),
+        eurConverted: near(eurFee, expected) && near(eur.totalQuoted, expected),
+        eurFactor: near(eur.factor, 7 / 7.7),
+        eurLabelFollows: eur.label === 'EUR',
+        eurFxShown: eur.fxRow.hidden === false && eur.fxRow.text.indexOf('≈') >= 0 && eur.fxRow.text.indexOf('EUR') >= 0,
+        eurHintShown: eur.fxHintHidden === false && eur.fxHintText.indexOf('折算') >= 0,
+        noRateWarnRow: noRate.fxRow.hidden === false && noRate.fxRow.text.indexOf('缺少汇率') >= 0,
+        noRateBlocked: noRate.ok === false && noRate.warn === 'NO_RATE',
+        noRateNotWritten: near(noRate.fee, noRate.feeBefore),
+        noRateEditable: noRate.editable === true && noRate.autoHidden === true,
+        noRateNoSynced: noRate.hasSynced === false,
+        backToUsd: near(back.fee, usdCalc.total) && back.currency === 'USD',
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        usd: { fee: usdFee, total: usdCalc.total, factor: usdCalc.factor },
+        eur: eur, noRate: noRate, back: back, checks: checks,
+      };
+    })()`
+  );
+
+  /* 真实 PDF 数页数：printToPDF 输出里每页一个 /Type /Page 对象，页树 /Count 给总页数。
+   * 两个值互相印证；只读文件，不改产物。 */
+  const countPdfPages = (file) => {
+    try {
+      const raw = fs.readFileSync(file).toString('latin1');
+      const pages = (raw.match(/\/Type\s*\/Page[^s]/g) || []).length;
+      const counts = (raw.match(/\/Count\s+(\d+)/g) || []).map((m) => Number(m.split(/\s+/)[1]));
+      return { pages, count: counts.length ? Math.max.apply(null, counts) : 0 };
+    } catch (error) {
+      return { pages: -1, count: -1, error: String(error && error.message) };
+    }
+  };
+
+  /* 计算器只能活在面板里：纸面（buildPdfHtml 的真实产物）不得出现它的任何字样，
+   * 同时真实导出的中英 PDF 各 1 页——多出来的那块会把它顶到第二页。 */
+  {
+    const NAME = 'freight-calc-paper';
+    try {
+      const stage = await win.webContents.executeJavaScript(`(async function () {
+        const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+        const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+        const A = window.QuoteApp;
+        const banned = ['计费吨', '单件体积', '散杂', '折合', '≈', 'qf-', 'quoteFreight'];
+        const plain = function (html) { return String(html || '').replace(/<[^>]*>/g, ' '); };
+        const hits = function (text) {
+          return banned.filter(function (word) { return text.indexOf(word) >= 0; });
+        };
+
+        const term = document.getElementById('quoteTradeTerm');
+        term.value = 'CIF'; fire(term, 'change');
+        await wait(300);
+        const toggle = document.getElementById('quoteFreightToggle');
+        if (toggle.getAttribute('aria-pressed') !== 'true') { toggle.click(); await wait(350); }
+        const scope = document.getElementById('quoteExportScope');
+        if (scope) { scope.value = 'both'; fire(scope, 'change'); await wait(200); }
+
+        const model = A.getComputed();
+        const zhText = plain(A.__test.buildPdfHtml(model, 'zh'));
+        const enText = plain(A.__test.buildPdfHtml(model, 'en'));
+        let exported = null;
+        try { exported = await A.exportPdf(); } catch (error) { exported = { ok: false, error: String(error && error.message) }; }
+
+        return {
+          totals: {
+            totalUsd: model.freightCalc.totalUsd,
+            totalQuoted: model.freightCalc.totalQuoted,
+            fee: A.getData().fees.freight,
+          },
+          zhHits: hits(zhText),
+          enHits: hits(enText),
+          zhLength: zhText.length,
+          enLength: enText.length,
+          exportOk: Boolean(exported && exported.ok),
+          exportError: (exported && exported.error) || '',
+          files: (exported && exported.files) || [],
+        };
+      })()`);
+
+      // exportQuotePdf 回的是 { path, name } 对象（1.12.21 起），不是裸字符串
+      const files = (stage.files || []).map((entry) => {
+        const file = typeof entry === 'string' ? entry : (entry && (entry.path || entry.file)) || '';
+        if (!file) return { name: '', pages: -1, count: -1, error: 'no path in export result' };
+        return { name: entry.name || path.basename(file), ...countPdfPages(file) };
+      });
+      const allOnePage = files.length >= 2 && files.every((f) => f.pages === 1 && f.count === 1);
+      const checks = {
+        calculatorActive: Number(stage.totals.totalUsd) > 0 && Math.abs(Number(stage.totals.fee) - Number(stage.totals.totalQuoted)) < 0.005,
+        noBannedInZh: stage.zhHits.length === 0,
+        noBannedInEn: stage.enHits.length === 0,
+        paperNonEmpty: stage.zhLength > 300 && stage.enLength > 300,
+        exported: stage.exportOk === true,
+        twoFiles: files.length >= 2,
+        onePageEach: allOnePage,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key]);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: { ok, checks, files, exportError: stage.exportError, zhHits: stage.zhHits, enHits: stage.enHits, totals: stage.totals },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, files }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 持久化：重载后开关/口径/逐行数值都还在；老草稿没有 freightCalc 时按默认（关闭）载入且不报错。 */
+  {
+    const NAME = 'freight-calc-persist';
+    const DRAFT_KEY = 'yanjie:quote:current:v1';
+    const BACKUP_KEY = 'yanjie:__smoke_freight_backup';
+    const reloadRenderer = async () => {
+      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await Promise.race([loaded, delay(20000)]);
+      const ready = await waitForRendererApi(win, 30000);
+      await delay(500);
+      return ready;
+    };
+    // beforeunload 的 saveNow 会把内存状态写回草稿，测「落盘的草稿」前先封住这个键
+    const guardScript = `(function () {
+      const KEY = ${JSON.stringify(DRAFT_KEY)};
+      const nativeSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === KEY) return;
+        return nativeSet.call(this, k, v);
+      };
+      return true;
+    })()`;
+    try {
+      // 1) 真机改一遍：开关打开、口径只按重量、两行不同数值，等它自己落盘
+      const seeded = await win.webContents.executeJavaScript(`(async function () {
+        const fire = function (el, type) { el.dispatchEvent(new Event(type, { bubbles: true })); };
+        const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+        const A = window.QuoteApp;
+        const raw = window.localStorage.getItem(${JSON.stringify(DRAFT_KEY)});
+        window.localStorage.setItem(${JSON.stringify(BACKUP_KEY)}, JSON.stringify({ draft: raw }));
+
+        const term = document.getElementById('quoteTradeTerm');
+        term.value = 'CIF'; fire(term, 'change');
+        await wait(250);
+        const ids = Array.prototype.slice.call(document.querySelectorAll('#quoteItems .quote-item')).map(function (r) { return r.dataset.id; });
+        A.setFreightCalc({ enabled: true, mode: 'weight' });
+        A.setFreightCalcRow(ids[0], 'vol', 1.8);
+        A.setFreightCalcRow(ids[0], 'wt', 2.4);
+        A.setFreightCalcRow(ids[0], 'rate', 120);
+        if (ids[1]) {
+          A.setFreightCalcRow(ids[1], 'vol', 3);
+          A.setFreightCalcRow(ids[1], 'wt', 1);
+          A.setFreightCalcRow(ids[1], 'rate', 90);
+        }
+        await wait(700);
+        const draft = window.localStorage.getItem(${JSON.stringify(DRAFT_KEY)}) || '';
+        const parsed = draft ? JSON.parse(draft) : {};
+        return {
+          ids: ids.slice(0, 2),
+          allIds: ids,
+          before: A.getFreightCalc(),
+          savedInDraft: Boolean(parsed.freightCalc),
+          savedEnabled: Boolean(parsed.freightCalc && parsed.freightCalc.enabled),
+          draftFees: parsed.fees || null,
+          fee: A.getData().fees.freight,
+        };
+      })()`);
+
+      const reloadedOnce = await reloadRenderer();
+      const afterReload = await win.webContents.executeJavaScript(`(async function () {
+        const A = window.QuoteApp;
+        const calc = A.getFreightCalc();
+        const panel = document.getElementById('quoteFreightCalc');
+        A.getComputed();
+        return {
+          calc: calc,
+          panelHidden: panel ? panel.hidden : null,
+          aria: (document.getElementById('quoteFreightToggle') || {}).getAttribute
+            ? document.getElementById('quoteFreightToggle').getAttribute('aria-pressed') : null,
+          fee: A.getData().fees.freight,
+          rows: document.querySelectorAll('#quoteFreightRows tr').length,
+          itemIds: A.getData().items.map(function (i) { return i.id; }),
+          rowDetail: (A.getComputed().freightCalc.rows || []).map(function (r) {
+            return { id: r.productId, vol: r.vol, wt: r.wt, rate: r.rate, amount: r.amount };
+          }),
+        };
+      })()`);
+
+      // 2) 老草稿：把落盘草稿里的 freightCalc 抹掉，重载后必须是默认（关闭）且不抛错
+      await win.webContents.executeJavaScript(`(function () {
+        const key = ${JSON.stringify(DRAFT_KEY)};
+        const raw = window.localStorage.getItem(key);
+        const draft = raw ? JSON.parse(raw) : {};
+        delete draft.freightCalc;
+        window.localStorage.setItem(key, JSON.stringify(draft));
+        return true;
+      })()`);
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedTwice = await reloadRenderer();
+      const legacy = await win.webContents.executeJavaScript(`(async function () {
+        const A = window.QuoteApp;
+        const calc = A.getFreightCalc();
+        const panel = document.getElementById('quoteFreightCalc');
+        A.getComputed();
+        return {
+          calc: calc,
+          panelHidden: panel ? panel.hidden : null,
+          fee: A.getData().fees.freight,
+        };
+      })()`);
+
+      // 3) 还原原草稿
+      const restored = await win.webContents.executeJavaScript(`(function () {
+        const key = ${JSON.stringify(DRAFT_KEY)};
+        const bk = ${JSON.stringify(BACKUP_KEY)};
+        const raw = window.localStorage.getItem(bk);
+        if (!raw) return { restored: false };
+        const data = JSON.parse(raw);
+        if (data.draft == null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, data.draft);
+        window.localStorage.removeItem(bk);
+        return { restored: true };
+      })()`);
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedThird = await reloadRenderer();
+
+      const savedRows = (seeded.before && seeded.before.rows) || {};
+      const reloadedRows = (afterReload.calc && afterReload.calc.rows) || {};
+      const row0 = reloadedRows[seeded.ids[0]] || {};
+      const checks = {
+        draftSaved: seeded.savedInDraft === true && seeded.savedEnabled === true,
+        reloadEnabled: afterReload.calc && afterReload.calc.enabled === true,
+        reloadMode: afterReload.calc && afterReload.calc.mode === 'weight',
+        reloadRows: Math.abs(Number(row0.vol) - 1.8) < 0.005 && Math.abs(Number(row0.wt) - 2.4) < 0.005 && Math.abs(Number(row0.rate) - 120) < 0.005,
+        reloadPanelVisible: afterReload.panelHidden === false && afterReload.aria === 'true' && afterReload.rows === seeded.ids.length,
+        // 商品 id 必须跨重载稳定，否则以 productId 为键的逐行数值会全部落空（见 rowDetail）
+        itemIdsStable: Array.isArray(afterReload.itemIds) &&
+          JSON.stringify(afterReload.itemIds) === JSON.stringify(seeded.allIds),
+        rowValuesSurvive: (afterReload.rowDetail || []).some(function (r) {
+          return Number(r.vol) > 0 || Number(r.wt) > 0 || Number(r.rate) > 0;
+        }),
+        reloadFee: Math.abs(Number(afterReload.fee) - Number(seeded.fee)) < 0.005,
+        legacyDefaultsOff: legacy.calc && legacy.calc.enabled === false && legacy.calc.mode === 'wm' && Object.keys(legacy.calc.rows || {}).length === 0,
+        legacyPanelHidden: legacy.panelHidden === true,
+        legacyNoError: Number.isFinite(Number(legacy.fee)),
+        reloadsOk: reloadedOnce === true && reloadedTwice === true && reloadedThird === true,
+        restoredDraft: restored && restored.restored !== false,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key]);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: {
+          ok, checks,
+          seeded: {
+            ids: seeded.ids,
+            allIds: seeded.allIds,
+            fee: seeded.fee,
+            draftFees: seeded.draftFees,
+            savedInDraft: seeded.savedInDraft,
+            before: seeded.before,
+          },
+          afterReload: afterReload,
+          legacy: legacy,
+          savedRowsKeys: Object.keys(savedRows),
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks }));
+    } catch (error) {
+      try {
+        await win.webContents.executeJavaScript(guardScript);
+        await reloadRenderer();
+      } catch (ignored) { /* 还原失败不掩盖原始错误 */ }
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* ---- 定金「可退 / 不可退」开关（1.12.21）：默认不可退；切可退整套换词、期限上纸面、上限告警消失 ----
+   * 判据只读纸面（PIApp.getPreviewText()，与 printToPDF 同源）与公开接口（getDepositCapWarn / auditDepositMode）。
+   * 注意 PI 的全局对象是 window.PIApp，不是 YanJiePi。 */
+  await runCheck(
+    'deposit-mode-default',
+    `(async function () {
+      const P = window.PIApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const paperOf = function (lang) { P.setPreviewLanguage(lang); return String(P.getPreviewText() || ''); };
+      const count = function (text, word) { return text.split(word).length - 1; };
+
+      P.setData({
+        buyer: 'SMOKE BUYER LLC',
+        portDestination: 'Lagos (Apapa)',
+        payment: '30% T/T 定金，尾款发货前付清',
+        tradeTerm: 'CIF',
+        freight: 500,
+        insurance: 100,
+        depositPct: 30,
+        items: [{ description: 'SMOKE QUOTED ITEM', qty: 2, unitPrice: 1000 }],
+      });
+      P.setDepositRefundable(false);
+      P.setDepositReturnDays(0);
+      await wait(300);
+      const zh = paperOf('zh');
+      const en = paperOf('en');
+      const capWarn = P.getDepositCapWarn();
+      const audit = P.auditDepositMode();
+      const refundable = P.getDepositRefundable();
+      const zhDeposit = count(zh, '定金');
+      const zhBooking = count(zh, '订金');
+      const enDeposit = count(en, 'DEPOSIT');
+      const enPrepayment = count(en, 'PREPAYMENT');
+      const checks = {
+        defaultNotRefundable: refundable === false,
+        zhHasDeposit: zhDeposit >= 1,
+        zhNoBooking: zhBooking === 0,
+        enHasDeposit: enDeposit >= 1,
+        enNoPrepayment: enPrepayment === 0,
+        capWarnAt30: capWarn.indexOf('30%') >= 0 && capWarn.indexOf('20%') >= 0,
+        auditClean: Array.isArray(audit) && audit.length === 0,
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        refundable: refundable,
+        zhDeposit: zhDeposit,
+        zhBooking: zhBooking,
+        enDeposit: enDeposit,
+        enPrepayment: enPrepayment,
+        // 罚则句（双倍返还）目前不在纸面上：Racyn 尚未定是否上纸，这里只如实记录，不参与判定
+        penaltyOnPaper: zh.indexOf('双倍') >= 0,
+        capWarn: capWarn,
+        audit: audit,
+        checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'deposit-mode-refundable',
+    `(async function () {
+      const P = window.PIApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const count = function (text, word) { return text.split(word).length - 1; };
+      const paperOf = function (lang) { P.setPreviewLanguage(lang); return String(P.getPreviewText() || ''); };
+
+      P.setData({ depositPct: 30 });
+      P.setDepositRefundable(true);
+      P.setDepositReturnDays(7);
+      await wait(300);
+      const zh = paperOf('zh');
+      const en = paperOf('en');
+
+      const refundable = P.getDepositRefundable();
+      // 「不适用定金罚则」是口径要求的否定式表述，本身含「定金」二字；先剥否定句再数，
+      // 否则合规纸面会被算成「可退单上仍写定金」。
+      const stripNeg = function (text) { return String(text).replace(/不适用[^。；]*/g, ' '); };
+      const zhBooking = count(zh, '订金');
+      const zhDeposit = count(stripNeg(zh), '定金');
+      const zhDouble = count(zh, '双倍');
+      const zhForfeit = count(zh, '无权请求返还');
+      const zhMixedCoin = count(zh, '可退定金');
+      const enPrepayment = count(en, 'PREPAYMENT');
+      const enDouble = count(en, 'twice the amount') + count(en, 'double the deposit');
+      const capWarn = P.getDepositCapWarn();
+      const audit = P.auditDepositMode();
+      const checks = {
+        isRefundable: refundable === true,
+        zhUsesBooking: zhBooking >= 1,
+        zhNoDepositWord: zhDeposit === 0,
+        zhNoPenaltyPhrase: zhDouble === 0 && zhForfeit === 0,
+        noMixedCoinage: zhMixedCoin === 0,
+        enUsesPrepayment: enPrepayment >= 1,
+        enNoDoubleClause: enDouble === 0,
+        capWarnCleared: capWarn === '',
+        auditClean: Array.isArray(audit) && audit.length === 0,
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        refundable: refundable,
+        zhBooking: zhBooking, zhDeposit: zhDeposit, zhDouble: zhDouble, zhForfeit: zhForfeit, zhMixedCoin: zhMixedCoin,
+        enPrepayment: enPrepayment, enDouble: enDouble,
+        capWarn: capWarn, audit: audit, checks: checks,
+        zhPaper: zh.slice(0, 500),
+      };
+    })()`
+  );
+
+  await runCheck(
+    'deposit-days-paper',
+    `(async function () {
+      const P = window.PIApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const paperOf = function (lang) { P.setPreviewLanguage(lang); return String(P.getPreviewText() || ''); };
+
+      // 可退 + 7 天：期限必须出现在纸面
+      P.setDepositRefundable(true);
+      P.setDepositReturnDays(7);
+      await wait(250);
+      const zh7 = paperOf('zh');
+      const en7 = paperOf('en');
+      const scope = document.getElementById('piExportScope');
+      if (scope) { scope.value = 'both'; scope.dispatchEvent(new Event('change', { bubbles: true })); }
+      const exported7 = await P.exportPdf();
+
+      // 可退 + 0 天：不留占位、且导出被拦
+      P.setDepositReturnDays(0);
+      await wait(250);
+      const zh0 = paperOf('zh');
+      const en0 = paperOf('en');
+      const exported0 = await P.exportPdf();
+
+      // 不可退：纸面不得出现任何期限字样
+      P.setDepositRefundable(false);
+      await wait(250);
+      const zhOff = paperOf('zh');
+      const enOff = paperOf('en');
+
+      const checks = {
+        zh7HasDays: zh7.indexOf('7 个工作日') >= 0,
+        en7HasDays: en7.indexOf('7 working days') >= 0,
+        noPlaceholder7: zh7.indexOf('{days}') < 0 && en7.indexOf('{days}') < 0,
+        export7Ok: Boolean(exported7 && exported7.ok),
+        zh0NoDays: zh0.indexOf('个工作日') < 0,
+        zh0NoZero: zh0.indexOf('0 个工作日') < 0,
+        zh0NoPlaceholder: zh0.indexOf('{days}') < 0,
+        en0NoDays: en0.indexOf('working days') < 0,
+        en0NoPlaceholder: en0.indexOf('{days}') < 0,
+        export0Blocked: (exported0 && exported0.reason) === 'DEPOSIT_DAYS_REQUIRED' && !exported0.ok,
+        offNoDaysZh: zhOff.indexOf('工作日') < 0,
+        offNoDaysEn: enOff.indexOf('working days') < 0,
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        zh7HasDays: checks.zh7HasDays,
+        en7HasDays: checks.en7HasDays,
+        export7Ok: checks.export7Ok,
+        files7: ((exported7 && exported7.files) || []).map(function (f) { return f && (f.name || f.path); }),
+        zh0NoDays: checks.zh0NoDays,
+        export0Reason: (exported0 && exported0.reason) || '',
+        export0Ok: Boolean(exported0 && exported0.ok),
+        zh0PaperHasDaysWord: zh0.indexOf('工作日') >= 0,
+        checks: checks,
+        zh7Paper: zh7.slice(0, 400),
+      };
+    })()`
+  );
+
+  await runCheck(
+    'deposit-rows-boundary',
+    `(async function () {
+      const P = window.PIApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const paperOf = function (lang) { P.setPreviewLanguage(lang); return String(P.getPreviewText() || ''); };
+      // 只数合计区的行元素：全文文本里还有付款说明「30% T/T 定金，尾款发货前付清」，
+      // 那是用户写的条款原文，不是合计行——按全文计数会把正确的抑制判成没生效。
+      const rowsOf = function () {
+        return Array.prototype.slice.call(document.querySelectorAll('#piPaper .paper-total-row'))
+          .map(function (el) { return (el.textContent || '').trim(); });
+      };
+      const probe = function (pct, refundable) {
+        P.setDepositRefundable(refundable);
+        P.setDepositReturnDays(7);
+        P.setData({ depositPct: pct });
+        paperOf('zh');
+        const zhRows = rowsOf();
+        paperOf('en');
+        const enRows = rowsOf();
+        const has = function (list, re) { return list.some(function (t) { return re.test(t); }); };
+        return {
+          pct: pct, refundable: refundable,
+          zhRows: zhRows,
+          depositRow: has(zhRows, /定金|订金/),
+          balanceRow: has(zhRows, /尾款/),
+          enBalanceRow: has(enRows, /FINAL PAYMENT/),
+        };
+      };
+      const r100ir = probe(100, false);
+      await wait(200);
+      const r0ir = probe(0, false);
+      await wait(200);
+      const r100ref = probe(100, true);
+      await wait(200);
+      const r0ref = probe(0, true);
+      await wait(200);
+      P.setData({ depositPct: 30 });
+      P.setDepositRefundable(false);
+      const checks = {
+        // 100% 不打尾款行、0 不打定金行——两种模式都要成立
+        ir100DepositOnly: r100ir.depositRow === true && r100ir.balanceRow === false && r100ir.enBalanceRow === false,
+        ir0BalanceOnly: r0ir.depositRow === false && r0ir.balanceRow === true,
+        ref100DepositOnly: r100ref.depositRow === true && r100ref.balanceRow === false && r100ref.enBalanceRow === false,
+        ref0BalanceOnly: r0ref.depositRow === false && r0ref.balanceRow === true,
+      };
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        r100ir: r100ir, r0ir: r0ir, r100ref: r100ref, r0ref: r0ref, checks: checks,
+      };
+    })()`
+  );
+
+  await runCheck(
+    'deposit-six-langs',
+    `(async function () {
+      const P = window.PIApp;
+      const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+      const paperOf = function (lang) { P.setPreviewLanguage(lang); return String(P.getPreviewText() || ''); };
+      const want = { zh: ['定金', '订金'], en: ['DEPOSIT', 'PREPAYMENT'], ru: ['ЗАДАТОК', 'АВАНС'],
+        es: ['ANTICIPO NO REEMBOLSABLE', 'ANTICIPO REEMBOLSABLE'],
+        fr: ['ACOMPTE NON REMBOURSABLE', 'ACOMPTE REMBOURSABLE'],
+        ar: ['الدفعة المقدمة غير قابلة للاسترداد', 'دفعة مقدمة قابلة للاسترداد'] };
+      const clause = {
+        zh: '7 个工作日内可全额返还；不适用定金罚则',
+        en: 'Refundable within 7 working days; not subject to any deposit forfeiture rule',
+        ru: 'Возврат в течение 7 рабочих дней; правила о задатке не применяются',
+        es: 'Reembolsable en 7 días hábiles; no sujeto a la regla de pérdida del anticipo',
+        fr: 'Remboursable sous 7 jours ouvrés ; non soumis à la règle de perte de l’acompte',
+        ar: 'قابلة للاسترداد خلال 7 أيام عمل؛ لا تنطبق عليها قواعد مصادرة الدفعة المقدمة',
+      };
+      P.setData({ depositPct: 30 });
+      P.setDepositReturnDays(7);
+      const out = {};
+      const keys = ['zh', 'en', 'ru', 'es', 'fr', 'ar'];
+      for (let i = 0; i < keys.length; i += 1) {
+        const lang = keys[i];
+        P.setDepositRefundable(false);
+        await wait(120);
+        const ir = paperOf(lang);
+        P.setDepositRefundable(true);
+        await wait(120);
+        const ref = paperOf(lang);
+        out[lang] = {
+          irHasLabel: ir.indexOf(want[lang][0]) >= 0,
+          refHasLabel: ref.indexOf(want[lang][1]) >= 0,
+          refHasClause: ref.indexOf(clause[lang]) >= 0,
+          // 可退态不该再出现不可退专有词（阿语「غير」、俄语 ЗАДАТОК、中文定金）
+          // 中文同样要先剥「不适用定金罚则」这句否定表述，否则合规纸面会被判泄漏
+          refLeaksIr: (lang === 'zh' && ref.replace(/不适用[^。；]*/g, ' ').indexOf('定金') >= 0) ||
+            (lang === 'ru' && ref.indexOf('ЗАДАТОК') >= 0) ||
+            (lang === 'ar' && ref.indexOf('غير قابلة للاسترداد') >= 0),
+        };
+      }
+      P.setDepositRefundable(false);
+      P.setPreviewLanguage('zh');
+      const checks = {};
+      for (let i = 0; i < keys.length; i += 1) {
+        const lang = keys[i];
+        const row = out[lang];
+        checks['lang_' + lang] = row.irHasLabel && row.refHasLabel && row.refHasClause && row.refLeaksIr === false;
+      }
+      return {
+        ok: Object.keys(checks).every(function (k) { return checks[k]; }),
+        langs: out, checks: checks,
+        want: want, clause: clause,
+      };
+    })()`
+  );
+
+  /* 页数：不可退 / 可退 各出中英两份，四份都必须 1 页（真导出后数 PDF 页对象，不用 scrollHeight 推）。 */
+  {
+    const NAME = 'deposit-export-pages';
+    try {
+      const stage = await win.webContents.executeJavaScript(`(async function () {
+        const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+        const P = window.PIApp;
+        const scope = document.getElementById('piExportScope');
+        if (scope) { scope.value = 'both'; scope.dispatchEvent(new Event('change', { bubbles: true })); }
+        const run = async function (refundable) {
+          P.setData({ depositPct: 30 });
+          P.setDepositRefundable(refundable);
+          P.setDepositReturnDays(7);
+          await wait(350);
+          const result = await P.exportPdf();
+          return {
+            refundable: refundable,
+            ok: Boolean(result && result.ok),
+            reason: (result && result.reason) || '',
+            files: ((result && result.files) || []).map(function (f) { return { name: f && f.name, path: f && f.path }; }),
+          };
+        };
+        const ir = await run(false);
+        const ref = await run(true);
+        P.setDepositRefundable(false);
+        P.setDepositReturnDays(0);
+        return { ir: ir, ref: ref };
+      })()`);
+
+      const measure = (group) => (group.files || []).map((file) => ({
+        name: file.name || '',
+        mode: group.refundable ? 'refundable' : 'irrevocable',
+        ...countPdfPages(file.path || ''),
+      }));
+      const files = [...measure(stage.ir), ...measure(stage.ref)];
+      const checks = {
+        irrevocableExported: stage.ir.ok === true && stage.ir.files.length >= 2,
+        refundableExported: stage.ref.ok === true && stage.ref.files.length >= 2,
+        fourFiles: files.length >= 4,
+        allOnePage: files.length >= 4 && files.every((f) => f.pages === 1 && f.count === 1),
+        namesDiffer: new Set(files.map((f) => f.name)).size === files.length,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key]);
+      assertions.push({ name: NAME, ok, value: { ok, checks, files, irReason: stage.ir.reason, refReason: stage.ref.reason } });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, files }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 词表与纸面对账：口径要求「与 terms.json 逐字一致」。这条只读文件，不改词表。 */
+  {
+    const NAME = 'deposit-terms-alignment';
+    try {
+      const raw = fs.readFileSync(path.join(__dirname, '..', 'i18n', 'terms.json'), 'utf8');
+      const words = [
+        '定金', '订金', 'DEPOSIT', 'PREPAYMENT', 'ЗАДАТОК', 'АВАНС',
+        'ANTICIPO NO REEMBOLSABLE', 'ANTICIPO REEMBOLSABLE',
+        'ACOMPTE NON REMBOURSABLE', 'ACOMPTE REMBOURSABLE',
+        'الدفعة المقدمة غير قابلة للاسترداد', 'دفعة مقدمة قابلة للاسترداد',
+      ];
+      const missing = words.filter((word) => raw.indexOf(word) < 0);
+      const checks = { allPresent: missing.length === 0 };
+      const ok = checks.allPresent;
+      assertions.push({ name: NAME, ok, value: { ok, checks, missing, total: words.length } });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, missing }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 持久化：开关 + 天数 + 比例重载后一致；老草稿无这三个字段按「不可退 / 0 天」载入且不报错。 */
+  {
+    const NAME = 'deposit-persist';
+    const DRAFT_KEY = 'yanjie:pi:current:v1';
+    const BACKUP_KEY = 'yanjie:__smoke_deposit_backup';
+    const reloadRenderer = async () => {
+      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await Promise.race([loaded, delay(20000)]);
+      const ready = await waitForRendererApi(win, 30000);
+      await delay(500);
+      return ready;
+    };
+    const guardScript = `(function () {
+      const KEY = ${JSON.stringify(DRAFT_KEY)};
+      const nativeSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === KEY) return;
+        return nativeSet.call(this, k, v);
+      };
+      return true;
+    })()`;
+    try {
+      const seeded = await win.webContents.executeJavaScript(`(async function () {
+        const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+        const P = window.PIApp;
+        const raw = window.localStorage.getItem(${JSON.stringify(DRAFT_KEY)});
+        window.localStorage.setItem(${JSON.stringify(BACKUP_KEY)}, JSON.stringify({ draft: raw }));
+        P.setData({ depositPct: 15 });
+        P.setDepositRefundable(true);
+        P.setDepositReturnDays(5);
+        await wait(600);
+        const draft = window.localStorage.getItem(${JSON.stringify(DRAFT_KEY)}) || '';
+        const parsed = draft ? JSON.parse(draft) : {};
+        return {
+          refundable: P.getDepositRefundable(),
+          days: P.getDepositReturnDays(),
+          pct: P.getData().depositPct,
+          saved: {
+            refundable: parsed.depositRefundable,
+            days: parsed.depositReturnDays,
+            pct: parsed.depositPct,
+          },
+        };
+      })()`);
+      const reloadedOnce = await reloadRenderer();
+      const after = await win.webContents.executeJavaScript(`(function () {
+        const P = window.PIApp;
+        return {
+          refundable: P.getDepositRefundable(),
+          days: P.getDepositReturnDays(),
+          pct: P.getData().depositPct,
+          capWarn: P.getDepositCapWarn(),
+          audit: P.auditDepositMode(),
+          paperHasDays: String(P.getPreviewText() || '').indexOf(String(P.getDepositReturnDays()) + ' 个工作日') >= 0,
+        };
+      })()`);
+      // 老草稿：抹掉三个字段后重载
+      await win.webContents.executeJavaScript(`(function () {
+        const key = ${JSON.stringify(DRAFT_KEY)};
+        const raw = window.localStorage.getItem(key);
+        const draft = raw ? JSON.parse(raw) : {};
+        delete draft.depositRefundable;
+        delete draft.depositReturnDays;
+        delete draft.depositPct;
+        window.localStorage.setItem(key, JSON.stringify(draft));
+        return true;
+      })()`);
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedTwice = await reloadRenderer();
+      const legacy = await win.webContents.executeJavaScript(`(function () {
+        const P = window.PIApp;
+        return { refundable: P.getDepositRefundable(), days: P.getDepositReturnDays(), capWarn: P.getDepositCapWarn() };
+      })()`);
+      const restored = await win.webContents.executeJavaScript(`(function () {
+        const key = ${JSON.stringify(DRAFT_KEY)};
+        const bk = ${JSON.stringify(BACKUP_KEY)};
+        const raw = window.localStorage.getItem(bk);
+        if (!raw) return { restored: false };
+        const data = JSON.parse(raw);
+        if (data.draft == null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, data.draft);
+        window.localStorage.removeItem(bk);
+        return { restored: true };
+      })()`);
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedThird = await reloadRenderer();
+
+      const checks = {
+        savedToDraft: seeded.saved.refundable === true && Number(seeded.saved.days) === 5 && Number(seeded.saved.pct) === 15,
+        reloadRefundable: after.refundable === true,
+        reloadDays: Number(after.days) === 5,
+        reloadPct: Number(after.pct) === 15,
+        reloadCapWarnEmpty: after.capWarn === '',
+        reloadAuditClean: Array.isArray(after.audit) && after.audit.length === 0,
+        reloadDaysOnPaper: after.paperHasDays === true,
+        legacyRefundableFalse: legacy.refundable === false,
+        legacyDaysZero: Number(legacy.days) === 0,
+        reloadsOk: reloadedOnce === true && reloadedTwice === true && reloadedThird === true,
+        restoredDraft: restored && restored.restored !== false,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key]);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: { ok, checks, seeded: seeded, after: after, legacy: legacy },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks }));
+    } catch (error) {
+      try {
+        await win.webContents.executeJavaScript(guardScript);
+        await reloadRenderer();
+      } catch (ignored) { /* 还原失败不掩盖原始错误 */ }
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* ---- 老草稿换号（1.12.20 P0-1）：有单号、无规则指纹 → 打开不换号；改规则 → 按新规则重排、不额外烧流水 ----
+   * 这条只有走「整页重载」才真跑到 init() → loadState() → ensureQuoteNo() 的老草稿分支（quote.js:182-185），
+   * 而 executeJavaScript 在页面导航时会被销毁，所以不复用 runCheck：分三段执行，只记一条断言。
+   * 2) 的「改规则」走的是设置面板同一条代码路径：YanJieDocNo.save(conf) + announce()（settings-ext.js:172-176）。 */
+  {
+    const NAME = 'docno-legacy-draft';
+    const DRAFT_KEY = 'yanjie:quote:current:v1';
+    const DOCNO_KEY = 'yanjie:docno:v1';
+    const BACKUP_KEY = 'yanjie:__smoke_docno_backup';
+    const LEGACY_NO = 'WANCHI-Q-20260105-007';
+    const LEGACY_DAY = '2026-01-05';
+
+    /* quote.js:1868 注册了 beforeunload → saveNow，重载时旧页面会把内存里的当前草稿写回去，
+     * 正好把测试塞进去的状态冲掉。所以凡是要靠重载换草稿，先封住对这个键的写入。 */
+    const guardScript = `(function () {
+      const KEY = ${JSON.stringify(DRAFT_KEY)};
+      const nativeSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === KEY) return;
+        return nativeSet.call(this, k, v);
+      };
+      return true;
+    })()`;
+
+    /* 还原脚本：把测试前备份的草稿、单号设置、当天计数器原样放回，别把真实用户的草稿留成测试件 */
+    const restoreScript = `(function () {
+      const BK = ${JSON.stringify(BACKUP_KEY)};
+      const raw = window.localStorage.getItem(BK);
+      if (!raw) return { restored: false, reason: 'no backup' };
+      const bk = JSON.parse(raw);
+      if (bk.draft == null) window.localStorage.removeItem(${JSON.stringify(DRAFT_KEY)});
+      else window.localStorage.setItem(${JSON.stringify(DRAFT_KEY)}, bk.draft);
+      if (bk.docno == null) window.localStorage.removeItem(${JSON.stringify(DOCNO_KEY)});
+      else window.localStorage.setItem(${JSON.stringify(DOCNO_KEY)}, bk.docno);
+      const day = window.YanJieDocNo ? window.YanJieDocNo.dateKey(${JSON.stringify(LEGACY_DAY)}) : '';
+      if (day) window.localStorage.setItem('yanjie:docno:seq:Q:' + day, String(bk.counterBefore || 0));
+      window.localStorage.removeItem(BK);
+      return { restored: true, draftBack: bk.draft != null, docnoBack: bk.docno != null };
+    })()`;
+
+    const reloadRenderer = async () => {
+      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await Promise.race([loaded, delay(20000)]);
+      const ready = await waitForRendererApi(win, 30000);
+      await delay(500);
+      return Boolean(ready);
+    };
+
+    try {
+      // 1) 造老草稿：只有单号，没有 docNoSig / docNoSerial / docNoManual（1.12.19 及更早存档的形状）
+      const seed = await win.webContents.executeJavaScript(`(function () {
+        const KEY = ${JSON.stringify(DRAFT_KEY)};
+        const BK = ${JSON.stringify(BACKUP_KEY)};
+        const day = window.YanJieDocNo.dateKey(${JSON.stringify(LEGACY_DAY)});
+        const counterKey = 'yanjie:docno:seq:Q:' + day;
+        const raw = window.localStorage.getItem(KEY);
+        window.localStorage.setItem(BK, JSON.stringify({
+          draft: raw,
+          docno: window.localStorage.getItem(${JSON.stringify(DOCNO_KEY)}),
+          counterBefore: Number(window.localStorage.getItem(counterKey) || 0),
+        }));
+        const draft = raw ? JSON.parse(raw) : {};
+        const legacy = Object.assign({}, draft, {
+          quoteNo: ${JSON.stringify(LEGACY_NO)},
+          date: ${JSON.stringify(LEGACY_DAY)},
+          customer: 'SMOKE LEGACY DRAFT',
+        });
+        delete legacy.docNoSig;
+        delete legacy.docNoSerial;
+        delete legacy.docNoManual;
+        window.localStorage.setItem(KEY, JSON.stringify(legacy));
+        return { seeded: true, legacyNo: legacy.quoteNo, day: day, counterBefore: Number(window.localStorage.getItem(counterKey) || 0) };
+      })()`);
+
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedOnce = await reloadRenderer();
+
+      // 2)+3) 真实 init 之后：读回单号 → 改一次规则 → 再改一次规则，看流水有没有被重复消耗
+      const stage = await win.webContents.executeJavaScript(`(async function () {
+        const app = window.QuoteApp;
+        const D = window.YanJieDocNo;
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const bk = JSON.parse(window.localStorage.getItem(${JSON.stringify(BACKUP_KEY)}) || '{}');
+        const s0 = app.getData();
+        const day = D.dateKey(s0.date);
+        const counterKey = 'yanjie:docno:seq:Q:' + day;
+        const tail = (no) => String(no || '').split('-').pop();
+        const loadedNo = s0.quoteNo;
+        const adoptedSig = s0.docNoSig || '';
+        const sigNow = D.signature();
+        const counterAfterLoad = Number(window.localStorage.getItem(counterKey) || 0);
+        // 设置面板改前缀走的就是这两行
+        D.save({ prefix: 'WANCHI2' });
+        D.announce();
+        await wait(250);
+        const s1 = app.getData();
+        const c1 = Number(window.localStorage.getItem(counterKey) || 0);
+        D.save({ prefix: 'WANCHI3' });
+        D.announce();
+        await wait(250);
+        const s2 = app.getData();
+        const c2 = Number(window.localStorage.getItem(counterKey) || 0);
+        return {
+          counterBefore: bk.counterBefore,
+          day: day,
+          loadedDate: s0.date,
+          loadedCustomer: s0.customer,
+          loadedNo: loadedNo,
+          loadedNoSig: s0.docNoSig || '',
+          adoptedSig: adoptedSig,
+          sigNow: sigNow,
+          counterAfterLoad: counterAfterLoad,
+          reissuedNo: s1.quoteNo,
+          reissuedSerial: tail(s1.quoteNo),
+          counterAfterFirstChange: c1,
+          secondNo: s2.quoteNo,
+          secondSerial: tail(s2.quoteNo),
+          counterAfterSecondChange: c2,
+        };
+      })()`);
+
+      // 4) 还原并重载，把环境交回测试前的状态
+      const restored = await win.webContents.executeJavaScript(restoreScript);
+      await win.webContents.executeJavaScript(guardScript);
+      const reloadedTwice = await reloadRenderer();
+
+      const v = stage || {};
+      const before = Number(v.counterBefore);
+      const checks = {
+        // 先自证「载入的确实是那条老草稿」：否则下面全是在测另一份状态
+        loadedSeededDraft: v.loadedDate === LEGACY_DAY && v.loadedCustomer === 'SMOKE LEGACY DRAFT',
+        loadedNoUnchanged: v.loadedNo === LEGACY_NO,
+        sigAdopted: Boolean(v.adoptedSig) && v.adoptedSig === v.sigNow,
+        loadBurnedNoSerial: v.counterAfterLoad === before,
+        reissuedByNewRule:
+          String(v.reissuedNo).indexOf('WANCHI2-Q-') === 0 && Number(v.reissuedSerial) === Number(v.counterAfterFirstChange),
+        reissuedConsumedOne: v.counterAfterFirstChange === before + 1,
+        secondChangeReusedSerial:
+          String(v.secondNo).indexOf('WANCHI3-Q-') === 0 &&
+          String(v.secondSerial) === String(v.reissuedSerial) &&
+          v.counterAfterSecondChange === v.counterAfterFirstChange,
+      };
+      const ok = Object.keys(checks).every((k) => checks[k] === true) && reloadedOnce && reloadedTwice;
+      assertions.push({
+        name: NAME,
+        ok: ok,
+        value: {
+          ok: ok,
+          legacyNo: LEGACY_NO,
+          loadedDate: v.loadedDate,
+          loadedCustomer: v.loadedCustomer,
+          afterLoadNo: v.loadedNo,
+          afterLoadSig: v.loadedNoSig,
+          signatureNow: v.sigNow,
+          counterBefore: v.counterBefore,
+          counterAfterLoad: v.counterAfterLoad,
+          reissuedNo: v.reissuedNo,
+          reissuedSerial: v.reissuedSerial,
+          counterAfterFirstChange: v.counterAfterFirstChange,
+          secondNo: v.secondNo,
+          secondSerial: v.secondSerial,
+          counterAfterSecondChange: v.counterAfterSecondChange,
+          checks: checks,
+          restored: restored && restored.restored !== false,
+          reloaded: reloadedOnce && reloadedTwice,
+          seeded: seed && seed.seeded === true,
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify(assertions[assertions.length - 1]));
+    } catch (error) {
+      // 失败也要把草稿还原，别把真实用户的草稿留成测试件
+      try {
+        await win.webContents.executeJavaScript(restoreScript);
+        await win.webContents.executeJavaScript(guardScript);
+        await reloadRenderer();
+      } catch {}
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify(assertions[assertions.length - 1]));
+    }
+  }
+
+  /* ==== 外部数据层（任务 #60，重建原 #57）========================================
+   * 数据源：map.huodaitianyan.com（港口拥堵 / 特殊事件 / 航线折线）、hsbianma.com（HS 反查）。
+   * 冒烟态整体 offline，数据来自 app.whenReady 之前铺进缓存目录的 assets/extern-cache 实测快照。
+   * 所以这里判的是**解析、匹配、降级、口径**；网络与新鲜度由 audit/run60.js 的真机阶段覆盖。
+   * 快照缺失一律判红并写明原因 —— 断网不能等于通过。 */
+  const externFixture = (() => {
+    try {
+      return externLayer.createExtern({
+        offline: true,
+        cacheDir: path.join(app.getPath('userData'), 'extern-cache'),
+      });
+    } catch (error) {
+      return null;
+    }
+  })();
+
+  /* 1) 港口匹配：默认装运港青岛必须能查到（#58 之前它一直是灰灯）、同城多码头聚合、查不到必须 unknown */
+  {
+    const NAME = 'extern-ports-match';
+    try {
+      if (!externFixture) throw new Error('extern layer unavailable');
+      const want = [
+        ['Qingdao', 'yellow', 3],
+        ['Shanghai', 'red', 3],
+        ['Ningbo', 'yellow', 5],
+        ['Lagos (Apapa)', 'red', 1],
+      ];
+      const rows = {};
+      const checks = {};
+      for (const row of want) {
+        const key = row[0];
+        const st = await externFixture.ports.status(key);
+        rows[key] = {
+          ok: st.ok,
+          level: st.level,
+          terminals: st.terminals,
+          levelSource: st.levelSource,
+          matchedBy: st.matchedBy,
+          nameCn: st.nameCn,
+          reason: st.reason,
+        };
+        checks['match:' + key] = Boolean(st.ok) && st.level === row[1] && Number(st.terminals) === row[2];
+      }
+      checks['levelSource:congestion-points'] = want.every(
+        (row) => rows[row[0]].levelSource === 'congestion-points'
+      );
+      /* 故意不存在港名：任务口径是「必须 unknown」。等级 unknown 是硬要求。
+       * 另外单独锁一件事：垃圾输入不许被松散匹配解析成某个**真实港口**
+       * （实测 'Zzqq Not A Real Port 999' 会命中 太田/OTA —— 因为 "nOTArealport" 里含 "OTA"）。
+       * 灯虽然是灰的，但浮层会显示错误港口名，属于误导。 */
+      const miss = await externFixture.ports.status('Zzqq Not A Real Port 999');
+      rows.miss = {
+        ok: miss.ok,
+        level: miss.level,
+        reason: miss.reason,
+        matchedBy: miss.matchedBy || '',
+        nameCn: miss.nameCn || '',
+        nameEn: miss.nameEn || '',
+        code: miss.code || '',
+        candidates: (miss.candidates || []).length,
+      };
+      checks['unmatched:unknown'] = miss.level === 'unknown';
+      checks['unmatched:noFalseMatch'] = !(miss.ok === true && String(miss.nameCn || '').trim() !== '');
+      const ok = Object.keys(checks).every((key) => checks[key]);
+      assertions.push({ name: NAME, ok, value: { ok, checks, rows } });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 2) 红绿灯取值：状态→颜色映射；**拥堵源没有绿**，不在拥堵列表绝不等于畅通；两源都没有必须 unknown */
+  {
+    const NAME = 'extern-ports-levels';
+    try {
+      if (!externFixture) throw new Error('extern layer unavailable');
+      const portsModule = require('./extern/ports');
+      const map = {
+        s0green: portsModule.statusToLevel('0') === 'green',
+        s1yellow: portsModule.statusToLevel('1') === 'yellow',
+        s2red: portsModule.statusToLevel('2') === 'red',
+        blankUnknown: portsModule.statusToLevel('') === 'unknown',
+        nullUnknown: portsModule.statusToLevel(null) === 'unknown',
+        oddUnknown: portsModule.statusToLevel('9') === 'unknown',
+        worstRed: portsModule.worstLevel(['green', 'red', 'yellow']) === 'red',
+      };
+
+      const loaded = await externFixture.ports.load();
+      if (!loaded || !loaded.ok) throw new Error('ports dataset unavailable: ' + (loaded && loaded.reason));
+      const list = loaded.list || [];
+
+      // 2a 拥堵终端里一条绿都不该有（源站实测 148 黄 / 69 红 / 绿 0）。若出现绿，说明映射或源用法被改坏。
+      const greenTerminals = [];
+      for (const entry of list) {
+        for (const term of entry.terminals || []) if (term.level === 'green') greenTerminals.push(term.name);
+      }
+      // 2b 绿只能来自 /api/ports 自带的 congestion_status="0"，且条目不能挂着拥堵终端
+      const greenEntries = list.filter(
+        (entry) => !(entry.terminals && entry.terminals.length) && String(entry.portStatus == null ? '' : entry.portStatus) === '0'
+      );
+      const meta = await externFixture.ports.meta();
+      const greenViaPortsOnly = greenEntries.length === Number(meta.greenFromPorts) && greenEntries.length > 0;
+
+      // 2c 不在拥堵列表也没有 ports 状态的港：必须 unknown，且不许被就近匹配到别的港
+      const absent = ['Dalian', 'Lianyungang', 'Yantai', 'Rizhao'];
+      const absentRows = {};
+      for (const key of absent) {
+        const st = await externFixture.ports.status(key);
+        absentRows[key] = { ok: st.ok, level: st.level, nameCn: st.nameCn || '', reason: st.reason || '' };
+      }
+      const absentNeverGreen = absent.every((key) => absentRows[key].level !== 'green');
+      const absentNoCrossMatch = absent.every((key) => {
+        const row = absentRows[key];
+        if (row.ok !== true) return true; // 没查到就是没查到，这是允许的降级
+        return row.nameCn.indexOf(key === 'Lianyungang' ? '连云' : key === 'Dalian' ? '大连' : key) >= 0 ||
+          row.nameCn === (key === 'Dalian' ? '大连' : key === 'Lianyungang' ? '连云港' : key === 'Yantai' ? '烟台' : '日照');
+      });
+
+      const checks = Object.assign({}, map, {
+        noGreenTerminals: greenTerminals.length === 0,
+        greenOnlyFromPorts: greenViaPortsOnly,
+        absentNeverGreen,
+        absentNoCrossMatch,
+      });
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: {
+          ok,
+          checks,
+          entries: list.length,
+          greenTerminals: greenTerminals.slice(0, 5),
+          greenFromPorts: meta.greenFromPorts,
+          greenEntries: greenEntries.length,
+          entriesWithCongestion: meta.entriesWithCongestion,
+          absent: absentRows,
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, entries: list.length }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 3) 特殊事件口径：来源没有结束时间 → 不许出现「持续中 / 预计解除」，也不许造 endsAt 字段 */
+  {
+    const NAME = 'extern-incidents-shape';
+    try {
+      if (!externFixture) throw new Error('extern layer unavailable');
+      const res = await externFixture.incidents.list();
+      if (!res || !res.ok) throw new Error('incidents unavailable: ' + (res && res.reason));
+      const items = res.data || [];
+      const badShape = items.filter(
+        (it) => !String(it.title || '').trim() || !String(it.region || '').trim() || !String(it.effectiveFromRaw || '').trim()
+      );
+      const inventedEnd = items.filter(
+        (it) => Object.prototype.hasOwnProperty.call(it, 'effectiveTo') ||
+          Object.prototype.hasOwnProperty.call(it, 'endsAt') ||
+          Object.prototype.hasOwnProperty.call(it, 'durationDays')
+      );
+      const noDisclaimer = items.filter((it) => String(it.note || '').indexOf('未提供结束时间') < 0);
+      const badSeverity = items.filter((it) => ['high', 'normal'].indexOf(it.severity) < 0);
+
+      // 我们自己写的界面文案：来源没给的推断词一个都不许有
+      const banned = ['持续中', '预计解除', '预计结束', '结束时间待定'];
+      const uiFiles = ['port-ui.js', 'pi.js', 'quote.js', 'docs.js'];
+      const wordHits = [];
+      /* 只查**会进界面的字符串**：注释里正大光明写着「不许写持续中」是约束说明，不是文案。
+       * 第一版没剥注释，把自己写的禁令当成了违规（判据错，已修）。 */
+      const stripComments = (text) =>
+        String(text)
+          .replace(/\/\*[\s\S]*?\*\//g, ' ')
+          .replace(/(^|[^:"'])\/\/[^\n]*/g, '$1 ');
+      for (const file of uiFiles) {
+        let raw = '';
+        try {
+          raw = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8'));
+        } catch {
+          continue;
+        }
+        for (const word of banned) {
+          if (raw.indexOf(word) >= 0) wordHits.push(file + ':' + word);
+        }
+      }
+
+      const checks = {
+        hasItems: items.length > 0,
+        allHaveTitleRegionDate: badShape.length === 0,
+        noInventedEnd: inventedEnd.length === 0,
+        disclaimerOnEveryItem: noDisclaimer.length === 0,
+        severityEnum: badSeverity.length === 0,
+        noInferenceWordsInUi: wordHits.length === 0,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: {
+          ok,
+          checks,
+          count: items.length,
+          sample: items.slice(0, 3).map((it) => ({ title: it.title, region: it.region, from: it.effectiveFromRaw, severity: it.severity, pending: it.pending, dateSuspect: it.dateSuspect })),
+          badShape: badShape.map((it) => it.title),
+          inventedEnd: inventedEnd.map((it) => it.title),
+          wordHits,
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, count: items.length }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 4) 船期口径：必须带 basis，且写明「本机估算，非船公司班期」——来源根本没有班期数据 */
+  {
+    const NAME = 'extern-eta-basis';
+    try {
+      if (!externFixture) throw new Error('extern layer unavailable');
+      const eta = await externFixture.eta.estimate('Qingdao', 'Lagos (Apapa)');
+      if (!eta || !eta.ok) throw new Error('eta failed: ' + (eta && eta.reason));
+      const basis = String(eta.basis || '');
+      const checks = {
+        hasBasis: basis.length > 0,
+        nonCarrierDisclaimer: basis.indexOf('非船公司班期') >= 0,
+        distanceSane: Number(eta.nm) > 6000 && Number(eta.nm) < 8500,
+        totalDaysSane: Number(eta.totalDays) >= 22 && Number(eta.totalDays) <= 32,
+        confidenceCapped: eta.confidence === 'medium' || eta.confidence === 'low',
+      };
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: { ok, checks, nm: eta.nm, seaDays: eta.seaDays, totalDays: eta.totalDays, method: eta.method, confidence: eta.confidence, basis, etaDate: eta.etaDate, from: eta.from && eta.from.nameCn, to: eta.to && eta.to.nameCn, coordSource: [eta.from && eta.from.coordSource, eta.to && eta.to.coordSource] },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, nm: eta.nm, totalDays: eta.totalDays }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 5) HS 反查：excavator 必须是 2 个码（整机 8429521200[过期] + 配件 8431499900）、truck 8 个码；
+   *    人工已填的码点候选只弹「是否替换」，绝不自动覆盖。 */
+  {
+    const NAME = 'hs-lookup-multi';
+    try {
+      if (!externFixture) throw new Error('extern layer unavailable');
+      const hsHealth = await ensureRenderer();
+      if (!hsHealth.ok) throw new Error('renderer_unavailable');
+      const exc = await externFixture.hs.lookup('excavator');
+      const truck = await externFixture.hs.lookup('truck');
+      const excCodes = ((exc && exc.data) || []).map((it) => ({ code: it.code, expired: it.expired }));
+      const truckCodes = ((truck && truck.data) || []).map((it) => it.code);
+      const whole = excCodes.find((it) => it.code === '8429521200');
+      const parts = excCodes.find((it) => it.code === '8431499900');
+
+      const ui = await win.webContents.executeJavaScript(
+        `(async function () {
+          const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+          window.__YJ_TEST__.activate('quote');
+          const P = window.PIApp;
+          P.setTab('quote');
+          P.setData({
+            buyer: 'SMOKE BUYER LLC',
+            piNo: 'PI-SMOKE-HS',
+            date: '2026-12-02',
+            tradeTerm: 'FOB',
+            currency: 'USD',
+            portLoading: 'Qingdao, China',
+            portDestination: 'Lagos, Nigeria',
+            payment: '30% T/T deposit, balance before shipment',
+            delivery: 'Within 30 days after deposit',
+            items: [{ description: 'Excavator', spec: '-', hsCode: '7208.51', qty: 1, unit: 'set', unitPrice: 100 }],
+          });
+          await wait(350);
+          const host = document.getElementById('piItems');
+          const row = host ? host.querySelector('.quote-item') : null;
+          if (!row) return { ok: false, error: 'no item row' };
+          const hsInput = row.querySelector('input[data-item-field="hsCode"]');
+          const lookupBtn = row.querySelector('[data-hs-lookup]');
+          if (!hsInput || !lookupBtn) return { ok: false, error: 'hs ui missing' };
+          const manualBefore = hsInput.value;
+          lookupBtn.click();
+          await wait(250);
+          const q = row.querySelector('[data-hs-query]');
+          if (!q) return { ok: false, error: 'no query input' };
+          q.value = 'excavator';
+          q.dispatchEvent(new Event('input', { bubbles: true }));
+          const searchBtn = row.querySelector('[data-hs-search]');
+          if (!searchBtn) return { ok: false, error: 'no search button' };
+          searchBtn.click();
+          let picks = [];
+          for (let i = 0; i < 25; i++) {
+            await wait(200);
+            picks = Array.prototype.slice.call(row.querySelectorAll('[data-hs-pick]')).map(function (el) {
+              return el.getAttribute('data-hs-pick');
+            });
+            if (picks.length) break;
+          }
+          const manualAfterSearch = hsInput.value;
+          let pendingShown = false;
+          let confirmBtn = null;
+          const first = row.querySelector('[data-hs-pick]');
+          if (first) {
+            first.click();
+            await wait(200);
+            confirmBtn = row.querySelector('[data-hs-replace]');
+            pendingShown = Boolean(confirmBtn);
+          }
+          const afterPick = hsInput.value;
+          if (confirmBtn) {
+            confirmBtn.click();
+            await wait(200);
+          }
+          return {
+            ok: true,
+            picks: picks,
+            manualBefore: manualBefore,
+            manualAfterSearch: manualAfterSearch,
+            pendingShown: pendingShown,
+            afterPick: afterPick,
+            afterConfirm: hsInput.value,
+            panelText: (row.querySelector('[data-hs-panel]') || {}).innerText || '',
+          };
+        })()`
+      );
+
+      const checks = {
+        excavatorTwoCodes: excCodes.length === 2,
+        excavatorWholeExpired: Boolean(whole) && whole.expired === true,
+        excavatorPartsNotExpired: Boolean(parts) && parts.expired === false,
+        truckEightCodes: truckCodes.length === 8,
+        uiLoaded: Boolean(ui && ui.ok),
+        uiTwoCandidates: Boolean(ui && ui.picks && ui.picks.length === 2),
+        manualNotTouchedBySearch: Boolean(ui) && ui.manualAfterSearch === '7208.51',
+        manualNotOverwrittenByPick: Boolean(ui) && ui.afterPick === '7208.51',
+        replaceConfirmedExplicitly: Boolean(ui) && ui.afterConfirm !== '7208.51' && ui.afterConfirm !== '',
+        keepPromptShown: Boolean(ui) && ui.pendingShown === true,
+      };
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: { ok, checks, excavator: excCodes, truckCount: truckCodes.length, truckSample: truckCodes.slice(0, 3), query: exc && exc.query, uiError: (ui && ui.error) || '' , ui: ui && { manualBefore: ui.manualBefore, manualAfterSearch: ui.manualAfterSearch, afterPick: ui.afterPick, afterConfirm: ui.afterConfirm, picks: ui.picks } },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 6) 降级：外部数据整体不可用时，港口字段仍能填、能存、能导出；界面显「无数据」，绝不发绿 */
+  {
+    const NAME = 'extern-degrade';
+    try {
+      const degHealth = await ensureRenderer();
+      if (!degHealth.ok) throw new Error('renderer_unavailable');
+      const value = await win.webContents.executeJavaScript(
+        `(async function () {
+          const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+          window.__YJ_TEST__.activate('quote');
+          const P = window.PIApp;
+          P.setTab('quote');
+          const errors = [];
+          const onError = function (event) { errors.push(String((event && event.message) || 'error')); };
+          window.addEventListener('error', onError);
+          const onReject = function (event) { errors.push('unhandledrejection: ' + String((event && event.reason) || '')); };
+          window.addEventListener('unhandledrejection', onReject);
+
+          P.setData({
+            buyer: 'SMOKE BUYER LLC',
+            piNo: 'PI-SMOKE-DEGRADE',
+            date: '2026-12-02',
+            tradeTerm: 'FOB',
+            currency: 'USD',
+            portLoading: 'Qingdao, China',
+            portDestination: 'Dalian, China',
+            payment: '30% T/T deposit, balance before shipment',
+            delivery: 'Within 30 days after deposit',
+            items: [{ description: 'Steel Plate', spec: '3.0mm', hsCode: '', qty: 2, unit: 'ton', unitPrice: 100 }],
+          });
+          await wait(300);
+
+          // 硬失败：把取数通道打成 reject，界面不许因此崩，也不许把港口当成畅通
+          const api = window.Extern;
+          const backup = api && api.ports ? api.ports.status : null;
+          if (api && api.ports) api.ports.status = function () { return Promise.reject(new Error('FORCED_DOWN')); };
+          if (window.PortUI) await window.PortUI.refresh();
+          await wait(600);
+          const stateDown = window.PortUI ? window.PortUI.getState() : null;
+          if (api && api.ports && backup) api.ports.status = backup;
+          if (window.PortUI) await window.PortUI.refresh();
+          await wait(600);
+          const stateBack = window.PortUI ? window.PortUI.getState() : null;
+
+          const loadingValue = document.getElementById('piPortLoading').value;
+          const destValue = document.getElementById('piPortDestination').value;
+          const preview = P.getPreviewText();
+          const exported = await P.exportPdf();
+          window.removeEventListener('error', onError);
+          window.removeEventListener('unhandledrejection', onReject);
+          return {
+            ok: true,
+            errors: errors,
+            stateDown: stateDown,
+            stateBack: stateBack,
+            loadingValue: loadingValue,
+            destValue: destValue,
+            paperHasPorts: preview.indexOf('Dalian') >= 0 && preview.indexOf('Qingdao') >= 0,
+            /* exportPdf 的返回形状有两种：单份 {path,name}、多份 {files:[{path,name}]}。
+             * 第一版只认 {name}，把「真的导出了两份 PDF」判成失败（判据错，已修）。 */
+            exportResult: (function (r) {
+              if (!r) return { present: false };
+              const list = Array.isArray(r.files) ? r.files : [];
+              const files = list
+                .map(function (f) {
+                  if (typeof f === 'string') return { name: f, path: f };
+                  return { name: (f && f.name) || '', path: (f && f.path) || '' };
+                })
+                .filter(function (f) { return f.name || f.path; });
+              if (!files.length && (r.name || r.path)) files.push({ name: r.name || '', path: r.path || '' });
+              return {
+                present: true,
+                canceled: Boolean(r.canceled),
+                problems: r.problems || [],
+                files: files,
+              };
+            })(exported),
+          };
+        })()`
+      );
+
+      /* 「返回了」不等于「落盘了」：导出对象好看、文件不存在的情况必须能判出来。
+       * 所以逐份 stat 一遍，只有真实存在且 >4KB 的 PDF 才算导出成功。 */
+      const exportFiles = (((value && value.exportResult && value.exportResult.files) || []))
+        .map((f) => {
+          let size = 0;
+          try {
+            size = fs.statSync(f.path || f.name).size;
+          } catch (error) {
+            size = 0;
+          }
+          return { name: f.name, path: f.path, size };
+        });
+      const filesOnDisk = exportFiles.filter((f) => f.size > 4000).length;
+
+      const downLevel = (value && value.stateDown && value.stateDown.destination && value.stateDown.destination.level) || 'unknown';
+      const downChip = (value && value.stateDown && value.stateDown.destination && value.stateDown.destination.chipText) || '';
+      const downTip = (value && value.stateDown && value.stateDown.destination && value.stateDown.destination.tooltip) || '';
+      const checks = {
+        noRuntimeErrors: Boolean(value) && (value.errors || []).length === 0,
+        fieldKeepsValue: Boolean(value) && value.destValue === 'Dalian, China' && value.loadingValue === 'Qingdao, China',
+        notGreenWhenDown: downLevel === 'unknown',
+        chipSaysNoData: downChip.indexOf('数据') >= 0 || downChip.indexOf('未查询') >= 0 || downChip.indexOf('无') >= 0,
+        tipWarnsNotClear: downTip.indexOf('不能据此判断') >= 0 || downTip.indexOf('无数据') >= 0,
+        paperKeepsPorts: Boolean(value) && value.paperHasPorts === true,
+        exportStillWorks: Boolean(value) &&
+          Boolean(value.exportResult && value.exportResult.present) &&
+          value.exportResult.canceled !== true &&
+          filesOnDisk >= 1,
+        backAfterRecovery: Boolean(value && value.stateBack && value.stateBack.destination),
+      };
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: {
+          ok,
+          checks,
+          errors: (value && value.errors) || [],
+          down: { level: downLevel, chipText: downChip, tooltip: downTip },
+          back: value && value.stateBack && value.stateBack.destination ? { level: value.stateBack.destination.level, chipText: value.stateBack.destination.chipText } : null,
+          exportResult: value && value.exportResult,
+          exportFiles,
+          filesOnDisk,
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  /* 7) 第三方数据不上纸面：PI 中英 + 报价单全文检索，一个词都不许有 */
+  {
+    const NAME = 'extern-not-on-paper';
+    try {
+      const paperHealth = await ensureRenderer();
+      if (!paperHealth.ok) throw new Error('renderer_unavailable');
+      const value = await win.webContents.executeJavaScript(
+        `(async function () {
+          const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+          window.__YJ_TEST__.activate('quote');
+          const P = window.PIApp;
+          const Q = window.QuoteApp;
+          const data = {
+            buyer: 'SMOKE BUYER LLC',
+            piNo: 'PI-SMOKE-PAPER',
+            date: '2026-12-02',
+            tradeTerm: 'CIF',
+            currency: 'USD',
+            portLoading: 'Qingdao, China',
+            portDestination: 'Lagos, Nigeria',
+            payment: '30% T/T deposit, balance before shipment',
+            delivery: 'Within 30 days after deposit',
+            freight: 2500,
+            insurance: 110,
+            items: [{ description: 'Excavator', spec: '-', hsCode: '8429521200', qty: 1, unit: 'set', unitPrice: 100 }],
+          };
+          P.setTab('quote');
+          P.setData(data);
+          await wait(300);
+          if (window.PortUI) await window.PortUI.refresh();
+          await wait(600);
+          const zh = P.getPreviewText();
+          P.setPreviewLanguage && P.setPreviewLanguage('en');
+          await wait(400);
+          const en = P.getPreviewText();
+          P.setPreviewLanguage && P.setPreviewLanguage('zh');
+
+          /* 报价单没有 setData（那是 PI 的接口），只能像用户一样改输入框。
+           * 第一版直接调 Q.setData 报 'not a function'——断言写错，不是产品缺接口。 */
+          let quoteText = '';
+          const setVal = function (id, v) {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            el.value = String(v);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          };
+          if (Q) {
+            setVal('quoteCustomer', 'SMOKE BUYER LLC');
+            setVal('quoteDestination', 'Lagos, Nigeria');
+            await wait(600);
+            quoteText = Q.getPreviewText ? Q.getPreviewText() : '';
+          }
+          /* 灯能不能亮，要用**目录里真有的港名**去验（组合框选出来的就是这种写法）；
+           * 再单独验一件事：应用自己的默认装运港写法 'Qingdao, China'（pi.js:540）能不能解析。
+           * 两者分开判，红的时候能直接指到是「灯没渲染」还是「写法没归一化」。 */
+          const readChip = function () {
+            const st = window.PortUI ? window.PortUI.getState() : null;
+            return {
+              chip: st && st.destination ? st.destination.chipText : '',
+              level: st && st.destination ? st.destination.level : '',
+            };
+          };
+          setVal('piPortDestination', 'Lagos (Apapa)');
+          await wait(1200);
+          const canonical = readChip();
+          setVal('piPortDestination', 'Lagos, Nigeria');
+          await wait(1200);
+          const commaForm = readChip();
+
+          const exLevels = {};
+          try {
+            if (window.Extern && window.Extern.ports) {
+              const probes = ['Lagos (Apapa)', 'Qingdao', 'Qingdao, China'];
+              for (let i = 0; i < probes.length; i += 1) {
+                const st = await window.Extern.ports.status(probes[i]);
+                exLevels[probes[i]] = { ok: st.ok, level: st.level, reason: st.reason || '' };
+              }
+            }
+          } catch (error) {
+            exLevels.error = String(error && error.message);
+          }
+
+          return {
+            ok: true,
+            zhLen: zh.length,
+            enLen: en.length,
+            quoteLen: quoteText.length,
+            zh: zh,
+            en: en,
+            quote: quoteText,
+            canonical: canonical,
+            commaForm: commaForm,
+            exLevels: exLevels,
+          };
+        })()`
+      );
+
+      const banned = ['拥堵', '塞港', '压港', '红绿灯', '军事演习', '实弹射击', '船期', 'congestion', 'ETA'];
+      const hits = { zh: [], en: [], quote: [] };
+      for (const word of banned) {
+        if (String((value && value.zh) || '').indexOf(word) >= 0) hits.zh.push(word);
+        if (String((value && value.en) || '').indexOf(word) >= 0) hits.en.push(word);
+        if (String((value && value.quote) || '').indexOf(word) >= 0) hits.quote.push(word);
+      }
+      /* 三份都要出、都要扫过：PI 中文 / PI 英文 / 报价单。
+       * 光看「长度 > 200」不够——纸面若是空的或没带上刚填的数据，扫出来当然 0 命中。
+       * 所以再要求三份里都能看到这次填的买方名，确认扫的是真纸面。 */
+      const buyerToken = 'SMOKE BUYER LLC';
+      const checks = {
+        piZhRendered: Boolean(value) && value.zhLen > 200,
+        piEnRendered: Boolean(value) && value.enLen > 200,
+        quoteRendered: Boolean(value) && value.quoteLen > 100,
+        piZhHasData: Boolean(value) && String(value.zh || '').indexOf(buyerToken) >= 0,
+        piEnHasData: Boolean(value) && String(value.en || '').indexOf(buyerToken) >= 0,
+        quoteHasData: Boolean(value) && String(value.quote || '').indexOf(buyerToken) >= 0,
+        threeDocsScanned: Boolean(value) && value.zhLen > 200 && value.enLen > 200 && value.quoteLen > 100,
+        noThirdPartyWords: hits.zh.length === 0 && hits.en.length === 0 && hits.quote.length === 0,
+        // 界面上确实有红绿灯（用目录里真有的写法验，避免"没接功能"的假绿）
+        uiHasLevel: Boolean(value) && Boolean(value.canonical) && ['green', 'yellow', 'red'].indexOf(value.canonical.level) >= 0,
+        /* 应用自己的默认装运港写法（pi.js:540 'Qingdao, China'）必须能解析出灯。
+         * 实测 status('Qingdao, China') → NOT_FOUND，而 status('Qingdao') → yellow/3；
+         * 也就是默认新建的 PI 上，装运港会显示「无数据」。这是真缺陷，不放宽。 */
+        uiDefaultPortResolves: Boolean(value) &&
+          Boolean(value.exLevels) &&
+          Boolean(value.exLevels['Qingdao, China']) &&
+          value.exLevels['Qingdao, China'].level !== 'unknown',
+      };
+      const ok = Object.keys(checks).every((key) => checks[key] === true);
+      assertions.push({
+        name: NAME,
+        ok,
+        value: {
+          ok,
+          checks,
+          hits,
+          lengths: { zh: value && value.zhLen, en: value && value.enLen, quote: value && value.quoteLen },
+          ui: {
+            canonical: value && value.canonical,
+            commaForm: value && value.commaForm,
+            exLevels: value && value.exLevels,
+          },
+        },
+      });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok, checks, hits }));
+    } catch (error) {
+      assertions.push({ name: NAME, ok: false, error: String(error && error.message) });
+      console.log('[smoke] check ' + NAME + ': ' + JSON.stringify({ ok: false, error: String(error && error.message) }));
+    }
+  }
+
+  smokeCompleted = true;
+  clearInterval(flushTimer);
+  writeRunMeta();
   fs.writeFileSync(
     path.join(SMOKE_DIR, 'smoke-result.json'),
     JSON.stringify({ screenshots: results, assertions }, null, 2),
@@ -4413,6 +6789,34 @@ app.whenReady().then(async () => {
   migrateDeepseekSecret();
   registerIpc();
   registerDeepseekIpc();
+  /* 冒烟：把 assets/extern-cache 里的**实测快照**铺进缓存目录。
+   * 冒烟全程 offline（extern/index.js shouldBeOffline），没有这份快照就没有任何真数据可比对，
+   * 断言会退化成"断网也算通过"。快照只用于测试，界面读到的 stale 标记是真实行为，不改写 fetchedAt。 */
+  if (IS_SMOKE_TEST && USER_DATA_ISOLATED) {
+    try {
+      const fixtureDir = path.join(__dirname, '..', 'assets', 'extern-cache');
+      const cacheTarget = path.join(app.getPath('userData'), 'extern-cache');
+      fs.mkdirSync(cacheTarget, { recursive: true });
+      let copied = 0;
+      for (const name of fs.readdirSync(fixtureDir)) {
+        if (!name.endsWith('.json')) continue;
+        const dst = path.join(cacheTarget, name);
+        if (fs.existsSync(dst)) continue;
+        fs.copyFileSync(path.join(fixtureDir, name), dst);
+        copied += 1;
+      }
+      console.log('[extern] smoke cache seeded: ' + copied + ' file(s) -> ' + cacheTarget);
+    } catch (error) {
+      console.error('[extern] smoke cache seed failed: ' + (error && error.message));
+    }
+  }
+
+  // 外部数据层：必须在 app ready 之后注册（要 app.getPath('userData') 定缓存目录）
+  try {
+    externLayer.register(ipcMain);
+  } catch (error) {
+    safeError('[extern] register failed:', error);
+  }
   createWindow();
 
   // 本地通道：只绑 127.0.0.1，把 Accio 的 MCP 工具目录开放给本机的 MCP 客户端；失败不影响主流程
@@ -4437,11 +6841,15 @@ app.on('before-quit', () => {
 });
 
 process.on('uncaughtException', (error) => {
-  console.error('[main] uncaught exception:', error);
+  // 断管不是业务异常：直接吞掉，不弹框、不退出
+  if (isBrokenPipe(error)) return;
+  MAIN_UNCAUGHT.push({ at: new Date().toISOString(), name: error && error.name, message: error && error.message, stack: String((error && error.stack) || '').split('\n').slice(0, 4).join(' | ') });
+  safeError('[main] uncaught exception:', error);
 });
 
 process.on('unhandledRejection', (error) => {
-  console.error('[main] unhandled rejection:', error);
+  if (isBrokenPipe(error)) return;
+  safeError('[main] unhandled rejection:', error);
 });
 
 

@@ -720,7 +720,7 @@
         `货值 ${computed.subtotal} + 运费 ${computed.freight} + 保险 ${computed.insurance} = ${computed.total} ${currency}（保险费${
           data.insuranceMode === 'manual' ? '手填' : '按货值×110%×0.1%自动'
         }）`,
-        `定金 ${computed.depositPct}% = ${computed.deposit}，余款 ${computed.balance}`,
+        `定金 ${computed.depositPct}% = ${computed.deposit}，尾款 ${computed.balance}`,
         `付款 ${data.payment || '—'}；交货 ${data.delivery || '—'}`,
       ].join('\n');
     }

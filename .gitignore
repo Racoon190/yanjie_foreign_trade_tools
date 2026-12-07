@@ -53,3 +53,7 @@ doc-pane.png
 probe-tpl.png
 
 tools/_*
+
+# 测试留档与运行缓存（体积大，留在磁盘不进仓库）
+audit/
+assets/extern-cache/

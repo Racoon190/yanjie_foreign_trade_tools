@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="./docs.css" />
     <link rel="stylesheet" href="./seals.css" />
   </head>
-  <body data-tab="translate">
+  <body data-tab="quote">
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand drag-region">
@@ -30,7 +30,7 @@
         <div class="sidebar-label">工作台</div>
 
         <nav class="nav" aria-label="工作台导航">
-          <button class="nav-item is-active" type="button" data-tab="translate">
+          <button class="nav-item" type="button" data-tab="translate">
             <span class="nav-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none">
                 <path d="M4 5h9M8.5 3v2M6 9c1.2 2.4 3.1 4.2 5.5 5.3M11.8 8.8C10.5 11.3 8.6 13.4 6.2 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
@@ -88,7 +88,7 @@
             <span class="nav-active-dot" aria-hidden="true"></span>
           </button>
 
-          <button class="nav-item" type="button" data-tab="quote">
+          <button class="nav-item is-active" type="button" data-tab="quote">
             <span class="nav-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none">
                 <path d="M6.2 3.8h7.4l4.2 4.2v12.2H6.2V3.8z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
@@ -201,7 +201,7 @@
             <div class="load-progress" id="loadProgress" aria-hidden="true"><span></span></div>
 
             <div class="views">
-              <div class="view is-active" data-view="translate">
+              <div class="view" data-view="translate">
                 <webview
                   id="webview-translate"
                   class="webview"
@@ -417,7 +417,7 @@
                  </div>
                </div>
 
-              <div class="view" data-view="quote">
+              <div class="view is-active" data-view="quote">
                 <div class="quote-tabs" role="tablist" aria-label="报价与 PI">
                   <button class="quote-tab is-active" type="button" role="tab" data-quote-tab="quote" aria-selected="true">报价单</button>
                   <button class="quote-tab" type="button" role="tab" data-quote-tab="pi" aria-selected="false">PI 形式发票</button>
@@ -542,12 +542,67 @@
                             <h3>产品与成本</h3>
                             <p>成本按人民币录入，报价按汇率自动换算</p>
                           </div>
+                          <button class="quote-freight-toggle" id="quoteInsuranceToggle" type="button" aria-pressed="false" title="打开 / 关闭保险费计算器">
+                            <span class="quote-freight-switch" aria-hidden="true"></span>
+                            保险费计算器
+                          </button>
+                          <button class="quote-freight-toggle" id="quoteFreightToggle" type="button" aria-pressed="false" title="打开 / 关闭散杂船运费计算器">
+                            <span class="quote-freight-switch" aria-hidden="true"></span>
+                            运费计算器
+                          </button>
                           <button class="quote-add-btn" id="quoteAddItem" type="button">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
                             添加产品
                           </button>
                         </div>
                         <div class="quote-items" id="quoteItems"></div>
+
+                        <div class="quote-freight" id="quoteFreightCalc" hidden>
+                          <div class="quote-freight-head">
+                            <div class="quote-freight-title">
+                              <strong>散杂 / 滚装船运费</strong>
+                              <em>只做测算，不进任何单据</em>
+                            </div>
+                            <div class="quote-freight-modes" role="group" aria-label="计费方式">
+                              <button type="button" data-freight-mode="wm" class="is-active">W/M 取大</button>
+                              <button type="button" data-freight-mode="volume">仅按体积</button>
+                              <button type="button" data-freight-mode="weight">仅按重量</button>
+                            </div>
+                          </div>
+                          <table class="quote-freight-table">
+                            <colgroup>
+                              <col class="qf-col-name" />
+                              <col class="qf-col-vol" />
+                              <col class="qf-col-wt" />
+                              <col class="qf-col-billable" />
+                              <col class="qf-col-rate" />
+                              <col class="qf-col-amount" />
+                            </colgroup>
+                            <thead>
+                              <tr>
+                                <th>商品</th>
+                                <th>单件体积 <small>CBM/件</small></th>
+                                <th>单件重量 <small>MT/吨</small></th>
+                                <th>计费吨</th>
+                                <th>单位运价 <small class="qf-rate-unit">USD/计费吨</small></th>
+                                <th>小计 <small>USD</small></th>
+                              </tr>
+                            </thead>
+                            <tbody id="quoteFreightRows"></tbody>
+                            <tfoot>
+                              <tr>
+                                <td colspan="3" class="qf-total-label">
+                                  合计<small>逐行取大，合计已含各商品数量</small>
+                                </td>
+                                <td class="qf-num" id="quoteFreightSumBillable">0.000</td>
+                                <td class="qf-num" id="quoteFreightSumRate">× USD 0.00</td>
+                                <td class="qf-num qf-total-amount" id="quoteFreightSumAmount">USD 0.00</td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                          <p class="quote-freight-note" id="quoteFreightNote" hidden></p>
+                          <p class="quote-freight-tip">按台计费的滚装：把「单件体积」填 1.000、单位运价填每台价，即可按台计价。</p>
+                        </div>
 
                         <div class="quote-cost-band">
                           <label class="quote-field" id="quoteDomesticField">
@@ -557,10 +612,13 @@
                           <label class="quote-field" id="quoteFreightField">
                             <span>海运费 <small class="quote-currency-code">USD</small></span>
                             <input id="quoteFreight" type="number" min="0" step="100" inputmode="decimal" />
+                            <em class="quote-freight-auto" id="quoteFreightAuto" hidden>由运费计算器自动填写</em>
+                            <em class="quote-freight-fx" id="quoteFreightFx" hidden></em>
                           </label>
                           <label class="quote-field" id="quoteInsuranceField">
                             <span>保险费 <small class="quote-currency-code">USD</small></span>
                             <input id="quoteInsurance" type="number" min="0" step="100" inputmode="decimal" />
+                            <em class="quote-freight-auto" id="quoteInsuranceAuto" hidden>由保险费计算器自动填写</em>
                           </label>
                           <label class="quote-field" id="quoteDutyField">
                             <span>关税 / 目的港费用 <small class="quote-currency-code">USD</small></span>
@@ -578,6 +636,33 @@
                             <span>折扣 <small>%</small></span>
                             <input id="quoteDiscount" type="number" min="0" max="100" step="0.5" inputmode="decimal" />
                           </label>
+                        </div>
+
+                        <div class="quote-freight quote-insurance" id="quoteInsuranceCalc" hidden>
+                          <div class="quote-freight-head">
+                            <div class="quote-freight-title">
+                              <strong>保险费</strong>
+                              <em>只做测算，结果写入「保险费」一栏</em>
+                            </div>
+                            <button class="quote-freight-close" id="quoteInsuranceClose" type="button" title="关闭保险费计算器">×</button>
+                          </div>
+                          <div class="quote-insurance-inputs">
+                            <label class="quote-field">
+                              <span>保险加成率 <small>%</small></span>
+                              <!-- 允许填 <110（口径：低于 CIF 最低要求只标黄、不拦截、不改回） -->
+                              <input id="quoteInsuranceMarkup" type="number" min="0" max="300" step="1" inputmode="decimal" />
+                            </label>
+                            <label class="quote-field">
+                              <span>保险费率 <small>‰</small></span>
+                              <input id="quoteInsuranceRate" type="number" min="0" max="50" step="0.05" inputmode="decimal" />
+                            </label>
+                          </div>
+                          <div class="quote-insurance-readout">
+                            <span id="quoteInsuranceFormula">货值 × 110% × 1‰</span>
+                            <b id="quoteInsuranceResult">—</b>
+                          </div>
+                          <em class="quote-insurance-base" id="quoteInsuranceBase"></em>
+                          <em class="quote-insurance-hint" id="quoteInsuranceHint"></em>
                         </div>
                       </section>
 
@@ -640,11 +725,10 @@
                        <div class="quote-actions">
                          <div class="quote-export-scope">
                            <span>导出语言</span>
-                           <select id="quoteExportScope">
-                             <option value="both">中文 + English</option>
-                             <option value="zh">仅中文</option>
-                             <option value="en">仅 English</option>
-                           </select>
+                            <!-- 选项由 quote.js 按 I18N.LANGS 动态生成：缺词的语种照常列出并标「词表待补 N 项」（#76） -->
+                            <select id="quoteExportScope">
+                              <option value="both">中文 + English</option>
+                            </select>
                          </div>
                          <button class="quote-primary-btn" id="quoteExportPdf" type="button">
                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -671,10 +755,8 @@
                       <div class="quote-preview-actions">
                          <button class="quote-tpl-btn" id="quoteTplChange" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.open('quote')">更换模板</button>
                          <button class="quote-tpl-btn" id="quoteTplAdd" type="button" onclick="window.YanJieTplUI&&window.YanJieTplUI.add('quote')">添加模板</button>
-                         <div class="quote-lang-toggle" id="quoteLangToggle">
-                           <button type="button" data-quote-lang="zh" class="is-active">中文</button>
-                           <button type="button" data-quote-lang="en">English</button>
-                         </div>
+                          <!-- 六个语种由 quote.js 按 I18N.LANGS 生成；缺词的置灰并写明缺几项（#76） -->
+                          <div class="quote-lang-toggle" id="quoteLangToggle"></div>
                          <span class="quote-i18n-hint" id="quoteI18nHint" hidden></span>
                          <span>A4</span>
                       </div>
@@ -700,7 +782,7 @@
                          <div>
                            <span class="quote-kicker">PROFORMA INVOICE</span>
                            <h2>PI 制作</h2>
-                           <p>按成交价直接开立形式发票：买方资料、贸易条款、定金与余款、收款账户一次成文。</p>
+                           <p>按成交价直接开立形式发票：买方资料、贸易条款、定金与尾款、收款账户一次成文。</p>
                          </div>
                          <div class="quote-save-state" id="piSaveState">
                            <span></span>
@@ -715,12 +797,12 @@
                            <small id="piMetricCount">0 项产品</small>
                          </div>
                          <div class="quote-metric is-highlight">
-                           <span>定金</span>
+                           <span id="piMetricDepositLabel">定金</span>
                            <strong id="piMetricDeposit">$0.00</strong>
                            <small id="piMetricDepositPct">30%</small>
                          </div>
                          <div class="quote-metric">
-                           <span>余款</span>
+                           <span>尾款</span>
                            <strong id="piMetricBalance">$0.00</strong>
                            <small id="piMetricBalanceNote">发货前付清</small>
                          </div>
@@ -813,12 +895,16 @@
                            <label class="quote-field pi-freight-field">
                              <span>保险费 INSURANCE</span>
                             <div class="ins-toggle" id="piInsuranceMode" role="group" aria-label="保险费计算方式">
-                              <button type="button" data-ins-mode="auto" class="is-active" title="货值 × 110% × 0.1%">自动 0.11%</button>
+                              <button type="button" data-ins-mode="auto" class="is-active" title="(货值 + 运费) × 110% × 0.1%">自动 0.11%</button>
                               <button type="button" data-ins-mode="manual">手填</button>
                             </div>
                              <input id="piInsurance" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
-                            <em class="field-note" id="piInsuranceHint">货值 × 110% × 0.1%</em>
+                            <em class="field-note" id="piInsuranceHint">(货值 + 运费) × 110% × 0.1%</em>
                            </label>
+                          <div class="port-extra" id="piPortExtra">
+                            <div class="port-alert" id="piPortAlert" hidden></div>
+                            <div class="port-eta" id="piPortEta" hidden></div>
+                          </div>
                          </div>
                        </section>
 
@@ -887,14 +973,25 @@
                            <span class="quote-section-index">04</span>
                            <div>
                              <h3>付款与条款</h3>
-                             <p>定金到账后安排生产，余款见提单副本或发货前付清</p>
+                             <p>定金到账后安排生产，尾款见提单副本或发货前付清</p>
                            </div>
                          </div>
                          <div class="quote-form-grid">
-                           <label class="quote-field">
-                             <span>定金比例 <small>%</small></span>
-                             <input id="piDepositPct" type="number" min="0" max="100" step="5" inputmode="decimal" />
-                           </label>
+                            <div class="quote-field">
+                              <span>定金比例 <small>%</small></span>
+                              <input id="piDepositPct" type="number" min="0" max="100" step="5" inputmode="decimal" />
+                              <button class="quote-deposit-toggle" id="piDepositRefundable" type="button" aria-pressed="false">
+                                <span class="quote-deposit-switch" aria-hidden="true"></span>
+                                定金可退
+                              </button>
+                              <em class="quote-deposit-hint" id="piDepositHint">买方违约无权请求返还；卖方违约双倍返还；履约时抵作货款</em>
+                              <div class="quote-deposit-days" id="piDepositDaysWrap" hidden>
+                                <span>返还期限</span>
+                                <input id="piDepositDays" type="number" min="1" step="1" inputmode="numeric" aria-label="返还期限（工作日）" />
+                                <small>工作日</small>
+                              </div>
+                              <em class="quote-deposit-hint is-warn" id="piDepositDaysWarn" hidden>未填返还期限，导出会被拦住</em>
+                            </div>
                            <label class="quote-field">
                              <span>交货期</span>
                              <input id="piDelivery" type="text" autocomplete="off" />
@@ -1083,7 +1180,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.19</span>
+            <span id="appVersion">v1.12.22</span>
           </div>
         </footer>
       </main>
@@ -1398,6 +1495,10 @@
               </label>
             </div>
             <p class="settings-status" id="docNoPreview"></p>
+            <p class="settings-status">
+              改完立即生效：当前正在编辑的报价单 / PI 若单号是自动生成的，会按新规则重排；你手动改过的单号不会被覆盖。
+              <button class="quote-text-btn" id="settingsDocReset" type="button" style="margin-left: 8px">恢复默认 WANCHI</button>
+            </p>
           </section>
 
           <section class="settings-section">
@@ -1543,7 +1644,12 @@
 
     <!-- 脚本必须放在所有弹窗之后：app.js 在解析期就 getElementById 缓存节点，
          放在前面会让 #tplModal / #tplClose / #tplAddModal 等全部取到 null。 -->
-    <script src="./quote-i18n.js"></script>
+    <script src="./i18n.js"></script>
+  <script src="./terms.js"></script>
+  <!-- 词表接线必须排在 quote.js/pi.js 之前：语言下拉在渲染那一刻就用 gate() 定 disabled -->
+  <script src="./terms-wire.js"></script>
+  <script src="./quote-i18n.js"></script>
+    <script src="./tpl-fields.js"></script>
     <script src="./templates.js"></script>
     <script src="./image-tpl.js"></script>
     <script src="./paper-css.js"></script>
@@ -1553,7 +1659,11 @@
     <script src="./combo.js"></script>
     <script src="./doc-sections.js"></script>
     <script src="./quote.js"></script>
-    <script src="./pi.js"></script>
+  <script src="./freight-ui.js"></script>
+  <script src="./insurance-ui.js"></script>
+  <script src="./pi.js"></script>
+    <script src="./deposit-ui.js"></script>
+    <script src="./port-ui.js"></script>
     <script src="./chat.js"></script>
     <script src="./seal-builtin.js"></script>
     <script src="./bank-parse.js"></script>
@@ -1568,4 +1678,5 @@
     <script src="./settings-ext.js"></script>
 </body>
 </html>
+
 

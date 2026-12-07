@@ -1,6 +1,6 @@
 {
   "name": "yanjie-desktop",
-  "version": "1.12.19",
+  "version": "1.12.22",
   "description": "言界 · 翻译、DeepSeek、实时汇率、世界时间与报价单/PI 的一体化本地工具",
   "main": "electron/main.js",
   "author": "YanJie",
@@ -16,7 +16,7 @@
   "scripts": {
     "start": "electron .",
     "smoke": "electron . --smoke-test",
-    "build:win": "electron-builder --win portable --x64"
+    "build:win": "electron-builder --win portable nsis --x64 --publish never"
   },
   "build": {
     "appId": "com.yanjie.desk",
@@ -30,6 +30,7 @@
       "electron/**/*",
       "src/**/*",
       "assets/**/*",
+      "i18n/terms.json",
       "package.json"
     ],
     "asar": true,

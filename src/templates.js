@@ -72,14 +72,46 @@
     localStorage.setItem(KEY, JSON.stringify(list.slice(-40)));
   }
 
+  // 导出的单据（Quotation-… / PI-…）曾被当成模板混进来，这里排除掉
+  function isExportedDoc(tpl) {
+    return Boolean(tpl && typeof tpl.name === 'string' && /^(Quotation|PI|报价单|形式发票)[-_ ]/i.test(tpl.name));
+  }
+
+  /*
+   * 一个记录能不能当模板用。
+   * 三种载体并存：css（纯配色）、layout（原图+覆盖）、structure（结构生成，待做）。
+   * 早先这里只认 `tpl.css || tpl.layout`，于是**只带 structure 的模板会被静默过滤掉**——
+   * 用户在列表里看不到自己刚导入的模板，以为丢了，其实是被这条判据吃掉。
+   */
+  function isUsable(tpl) {
+    if (!tpl || !tpl.id) return false;
+    if (isExportedDoc(tpl)) return false;
+    return Boolean(tpl.css || tpl.layout || tpl.structure);
+  }
+
   function all() {
-    // 导出的单据（Quotation-… / PI-…）曾被当成模板混进来，这里排除掉
-    const isExportedDoc = (tpl) =>
-      tpl && typeof tpl.name === 'string' && /^(Quotation|PI|报价单|形式发票)[-_ ]/i.test(tpl.name);
-    const custom = readCustom().filter(
-      (tpl) => tpl && tpl.id && (tpl.css || tpl.layout) && !isExportedDoc(tpl)
-    );
+    const custom = readCustom().filter(isUsable);
     return [...BUILTINS, ...custom];
+  }
+
+  /*
+   * 这个模板允许往 <style> 里注入哪些 CSS。
+   * 结构模板只许用 paper-css 的既有 class，**即便记录里带了 css 也不注入**——
+   * 否则 AI 文本里的 CSS 会绕开「唯一 CSS 来源」这条线。
+   */
+  function cssOf(tpl) {
+    if (!tpl || tpl.structure) return '';
+    return typeof tpl.css === 'string' ? tpl.css : '';
+  }
+
+  /*
+   * 谁负责把这个模板画到纸面上。
+   *   structure → 结构渲染器   image → 原图覆盖   app → 单据模块自己的渲染器
+   */
+  function rendererOf(tpl) {
+    if (tpl && tpl.structure) return 'structure';
+    if (tpl && tpl.layout) return 'image';
+    return 'app';
   }
 
   function byId(id) {
@@ -115,7 +147,8 @@
       document.head.appendChild(style);
     }
     style.textContent = all()
-      .map((tpl) => tpl.css || '')
+      .map((tpl) => cssOf(tpl))
+      .filter(Boolean)
       .join('\n');
   }
 
@@ -130,9 +163,24 @@
     const id = activeFor(kind);
     if (!paper) return id;
     paper.setAttribute('data-tpl', id);
-    // 图片模板由 image-tpl.js 接管 paper 内容；普通模板交还原渲染器
+
     const tpl = byId(id);
-    if (tpl && tpl.layout) window.YanJieImageTpl?.paint?.(kind);
+    const mode = rendererOf(tpl);
+
+    // 切走结构模板时先把它的 DOM 收掉，否则会残留一张结构纸面
+    if (mode !== 'structure') window.YanJieTplStructure?.clear?.(kind);
+
+    if (mode === 'structure') {
+      window.YanJieTplStructure?.paint?.(kind);
+      return id;
+    }
+
+    /*
+     * image 与 app 两种都交给 image-tpl：它的 paint 自带「没有 layout 就清理并交还原渲染器」。
+     * 早先这里是 `if (tpl && tpl.layout) paint()`，于是从图片模板切回 classic 时 paint 不被调用，
+     * 图片纸面**留在屏幕上不消失**。现在无条件调用，切回普通模板才会真的清干净。
+     */
+    window.YanJieImageTpl?.paint?.(kind);
     return id;
   }
 
@@ -229,6 +277,9 @@
     setActive,
     apply,
     applyAll,
+    isUsable,
+    cssOf,
+    rendererOf,
     addTemplate,
     addImageTemplate,
     activeTemplate,

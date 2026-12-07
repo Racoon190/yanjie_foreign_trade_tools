@@ -5,7 +5,7 @@
  *
  * 与报价单的区别，也是这里的业务规则：
  *   1. 只用成交单价，不出现成本、费用、毛利 —— PI 是给买方付款 / 开证用的商业文件；
- *   2. 必须能算出定金与余款（按定金比例拆总额），并写清"定金到账后安排生产"；
+ *   2. 必须能算出定金与尾款（按定金比例拆总额），并写清"定金到账后安排生产"；
  *   3. 必须列出收款账户（受益人 / 开户行 / 账号 / SWIFT），否则买方无从付款；
  *   4. 必须有大写金额（SAY ... ONLY）、随货单据、装运港 + 目的港、唛头与包装数据；
  *   5. 贸易术语决定单据清单（CIF/DDP 自动带保险单）。
@@ -90,7 +90,9 @@
       inWords: '金额大写',
       payment: '付款方式',
       deposit: '定金',
-      balance: '余款',
+      balance: '尾款',
+      // 定金模式开关：true 时整套换成「订金」（预付款性质，按约返还），不许与罚则句混用
+      booking: '订金',
       delivery: '交货期',
       shipment: '装运',
       packing: '包装',
@@ -131,11 +133,24 @@
       paymentTermsLabel: '付款条款',
       declarationLabel: '声明',
       signatureLabel: '签字与日期',
+      invoiceTo: '买方 INVOICE TO',
+      contactLabel: '联系人',
+      numberLabel: '电话 / WhatsApp',
+      emailLabel: '邮箱',
+      placeOfShipmentLabel: '装运地',
+      destinationLabel: '目的地',
+      piCommentLabel: 'PI 备注',
+      depositRow: '定金',
+      balanceRow: '尾款',
+      bookingRow: '订金',
+      bookingNote: '{days} 个工作日内可全额返还；不适用定金罚则',
+      bookingNoteNoDays: '可全额返还；不适用定金罚则',
       declItems: [
         '兹证明本发票所列货物之价格与品名均真实无误，卖方对上述内容的正确性与真实性负责。',
         '本发票以英文填制，计价币种为 {currency}；货物描述以英文为准。',
         '兹证明上述货物已按第 {ref} 号订单要求供应。',
-        '兹证明上述货物原产于中国。',
+        // 原产国改为占位：留空则整条不打印（见 declItems 构建处）
+        '兹证明上述货物原产于{country}。',
       ],
       toBeAdvised: '待通知',
     },
@@ -166,7 +181,9 @@
       inWords: 'Amount in words',
       payment: 'Payment terms',
       deposit: 'Deposit',
-      balance: 'Balance',
+      balance: 'Final payment',
+      // 口径定稿：可退侧英文用 PREPAYMENT，不用 advance/booking money（与 deposit 太像，合计区扫不出差别）
+      booking: 'Prepayment',
       delivery: 'Delivery time',
       shipment: 'Shipment',
       packing: 'Packing',
@@ -207,15 +224,204 @@
       paymentTermsLabel: 'Payment Terms',
       declarationLabel: 'Declaration',
       signatureLabel: 'SIGNATURE & DATE',
+      invoiceTo: 'Invoice to',
+      contactLabel: 'Contact',
+      numberLabel: 'Number',
+      emailLabel: 'Email address',
+      placeOfShipmentLabel: 'Place of Shipment',
+      destinationLabel: 'Destination',
+      piCommentLabel: 'PI COMMENT',
+      depositRow: 'DEPOSIT',
+      balanceRow: 'FINAL PAYMENT',
+      bookingRow: 'PREPAYMENT',
+      // 可退侧必须「否定」罚则，只是不提等于没排除
+      bookingNote: 'Refundable within {days} working days; not subject to any deposit forfeiture rule',
+      bookingNoteNoDays: 'Refundable; not subject to any deposit forfeiture rule',
       declItems: [
         'We certify that this invoice is in all respects true and correct as regards to the price and description of the goods referred herein.',
         'The invoice is made out in English and priced in {currency}.',
         'We certify that the goods named above have been supplied in conformity with Order No. {ref}.',
-        'We hereby certify that the above mentioned goods are of China origin.',
+        'We hereby certify that the above mentioned goods are of {country} origin.',
       ],
       toBeAdvised: 'To be advised',
     },
   };
+
+  /* ---------------- 多语取词（渲染层统一走 i18n，不再用 language === 'en' 三元） ---------------- */
+  const I18N = window.YanJieI18n;
+  // 纸面里原先散落的二元短语，收成词表 key；zh/en 逐字保留原样
+  const PHRASES = {
+    zh: {
+      buyerNameFallback: '买方名称',
+      bySea: '海运',
+      partialAllowed: '允许分批',
+      partialNotAllowed: '不允许分批',
+      transshipmentAllowed: '允许转运',
+      transshipmentNotAllowed: '不允许转运',
+      sellerFallback: '你的公司名称',
+      sellerShort: '卖方',
+      buyerShort: '买方',
+      htmlLang: 'zh-CN',
+      fileSuffix: 'CN',
+    },
+    en: {
+      buyerNameFallback: 'Buyer Name',
+      bySea: 'By sea',
+      partialAllowed: 'partial shipment allowed',
+      partialNotAllowed: 'partial shipment not allowed',
+      transshipmentAllowed: 'transshipment allowed',
+      transshipmentNotAllowed: 'transshipment not allowed',
+      sellerFallback: 'Your Company Name',
+      sellerShort: 'SELLER',
+      buyerShort: 'Buyer',
+      htmlLang: 'en',
+      fileSuffix: 'EN',
+    },
+    /* 口径 #39 定稿：es/fr/ar 两模式必须长式——这三种语言里 ANTICIPO / ACOMPTE /
+     * دفعة مقدمة 在两种模式下同形，客户在合计区根本看不出性质变了。 */
+    ru: {
+      depositRow: 'ЗАДАТОК',
+      bookingRow: 'АВАНС',
+      deposit: 'Задаток',
+      booking: 'Аванс',
+      bookingNote: 'Возврат в течение {days} рабочих дней; правила о задатке не применяются',
+      bookingNoteNoDays: 'Возврат по соглашению; правила о задатке не применяются',
+      balanceRow: 'Окончательный платёж',
+    },
+    es: {
+      depositRow: 'ANTICIPO NO REEMBOLSABLE',
+      bookingRow: 'ANTICIPO REEMBOLSABLE',
+      deposit: 'Anticipo no reembolsable',
+      booking: 'Anticipo reembolsable',
+      bookingNote: 'Reembolsable en {days} días hábiles; no sujeto a la regla de pérdida del anticipo',
+      bookingNoteNoDays: 'Reembolsable; no sujeto a la regla de pérdida del anticipo',
+      balanceRow: 'PAGO FINAL',
+    },
+    fr: {
+      depositRow: 'ACOMPTE NON REMBOURSABLE',
+      bookingRow: 'ACOMPTE REMBOURSABLE',
+      deposit: 'Acompte non remboursable',
+      booking: 'Acompte remboursable',
+      bookingNote: 'Remboursable sous {days} jours ouvrés ; non soumis à la règle de perte de l’acompte',
+      bookingNoteNoDays: 'Remboursable ; non soumis à la règle de perte de l’acompte',
+      balanceRow: 'SOLDE',
+    },
+    ar: {
+      depositRow: 'الدفعة المقدمة غير قابلة للاسترداد',
+      bookingRow: 'دفعة مقدمة قابلة للاسترداد',
+      deposit: 'دفعة مقدمة غير قابلة للاسترداد',
+      booking: 'دفعة مقدمة قابلة للاسترداد',
+      bookingNote: 'قابلة للاسترداد خلال {days} أيام عمل؛ لا تنطبق عليها قواعد مصادرة الدفعة المقدمة',
+      bookingNoteNoDays: 'قابلة للاسترداد؛ لا تنطبق عليها قواعد مصادرة الدفعة المقدمة',
+      balanceRow: 'الدفعة النهائية',
+    },
+  };
+  if (I18N) {
+    I18N.register('pi', 'zh', LABELS.zh);
+    I18N.register('pi', 'en', LABELS.en);
+    for (const code of Object.keys(PHRASES)) I18N.register('pi', code, PHRASES[code]);
+  }
+
+  /* 口径词表接线已提前到 src/terms-wire.js，并在 index.html 里排在 quote.js 之前。
+     原因：语言下拉的 disabled 是「渲染那一刻」用 I18N.gate() 算的（quote.js:1233），
+     而 pi.js 在 quote.js 之后加载——接在这里时报价单下拉已经渲染完，
+     之后补注册不会重算，于是永远置灰。这里不再重复注册，避免两处各写一遍。 */
+
+  /* 导出语种下拉：按 I18N.LANGS 生成，不再写死三项（#76）。
+   * PI 侧词表六语齐全，所以四个小语种这里是可选的；缺词的语种会标明还缺几项并置灰，
+   * 与报价单那边同一套规则——藏起来用户就以为没做。 */
+  function renderExportScopeOptions() {
+    const select = (elementCache && elementCache.exportScope) || document.getElementById('piExportScope');
+    if (!select || !I18N) return;
+    const current = select.value || 'both';
+    const html = ['<option value="both">中文 + English</option>'];
+    for (const code of Object.keys(I18N.LANGS)) {
+      const meta = I18N.LANGS[code] || { label: code };
+      if (code === 'zh') {
+        html.push('<option value="zh">仅中文</option>');
+        continue;
+      }
+      if (code === 'en') {
+        html.push('<option value="en">仅 English</option>');
+        continue;
+      }
+      const gate = I18N.gate('pi', code);
+      const suffix = gate.ok ? '' : ` · 词表待补 ${gate.missing.length} 项`;
+      html.push(
+        `<option value="${code}"${gate.ok ? '' : ' disabled'}>${meta.label}（${code.toUpperCase()}）${suffix}</option>`
+      );
+    }
+    select.innerHTML = html.join('');
+    select.value = select.querySelector(`option[value="${current}"]`) ? current : 'both';
+  }
+
+  /** 未知/未翻译语言一律回退英文并记账，绝不让纸面出现空串 */
+  function piLang(code) {
+    return I18N ? I18N.resolveLang(code) : code === 'en' ? 'en' : 'zh';
+  }
+
+  function labelsFor(language) {
+    if (!I18N) return LABELS[language] || LABELS.en;
+    return I18N.labels('pi', piLang(language));
+  }
+
+  /** 定金/尾款行是否出现：100% 不打尾款行、0% 不打定金行 */
+  function depositRowFlags(pct) {
+    const value = Math.min(100, Math.max(0, numberOr(pct, 0)));
+    return { showDeposit: value > 0, showBalance: value < 100 };
+  }
+
+  /**
+   * 测试态自检：一张单上不许同时出现两种性质。
+   * 「定金」配罚则、「订金」配按约返还，混写会被客户法务直接挑出来。
+   */
+  /* 可退模式为了排除罚则，必须「提到」罚则（no sujeto a… / не подпадает… / is not subject to…）。
+   * 直接按「出现 задаток 即违规」判，会把完全正确的句子拦下来——先剥掉否定短语再查残余。 */
+  const NEGATION_PATTERNS = [
+    // 中文：「不适用定金罚则」是口径要求的否定式表述，本身含「定金」二字，先剥掉再查
+    /不适用[^。；\n]*/g,
+    /is not subject to[^.;\n]*/gi,
+    /not subject to[^.;\n]*/gi,
+    /no (?:est[aá]|queda) sujeto[^.;\n]*/gi,
+    /non soumis[^.;\n]*/gi,
+    /не подпадает[^.;\n]*/gi,
+    /لا تنطبق[^.;\n]*/g,
+  ];
+
+  function stripNegations(text) {
+    let out = String(text || '');
+    for (const pattern of NEGATION_PATTERNS) out = out.replace(pattern, ' ');
+    return out;
+  }
+
+  function depositModeAudit(rendered, refundable) {
+    const raw = String(rendered || '');
+    // 剥否定句后再查禁词；证据词仍从原文找（否定句里也可能带证据词）
+    const body = stripNegations(raw);
+    const issues = [];
+    if (refundable) {
+      // 证据词要含中文「预付款」：中文侧若从「订金」改成「预付款」，只认订金会误报
+      if (!/订金|预付款|prepayment|аванс|anticipo reembolsable|acompte remboursable|قابلة للاسترداد/i.test(raw)) {
+        issues.push('refundable_missing_booking_wording');
+      }
+      if (/双倍|twice the amount|double the deposit/i.test(body)) issues.push('refundable_with_penalty');
+      if (/定金|задаток|\bdeposits?\b/i.test(body)) issues.push('refundable_with_deposit_word');
+    } else {
+      if (/订金|预付款/.test(body)) issues.push('deposit_with_booking_word');
+      if (/prepayment|booking money/i.test(body)) issues.push('deposit_with_booking_phrase');
+      // 阿语陷阱：「غير قابلة للاسترداد」里包含「قابلة للاسترداد」，
+      // 不能直接查后者（会把正确文案判红），要反向判：有可退标记但没有「غير」才算违规
+      if (/قابلة للاسترداد/.test(body) && !/غير\s+قابلة\s+للاسترداد/.test(raw)) {
+        issues.push('deposit_with_refundable_arabic');
+      }
+    }
+    return issues;
+  }
+
+  function tt(key, language) {
+    if (!I18N) return (LABELS[piLang(language)] || LABELS.en)[key];
+    return I18N.t('pi', key, piLang(language));
+  }
 
   let piState = null;
   let elementCache = null;
@@ -330,14 +536,22 @@
 
   function defaultState() {
     return {
+      // 纸面语言：六语受控集合之一；老草稿没有这个字段时按 zh 处理，不报错
+      language: 'zh',
       piNo: '',
+      // 单号规则指纹与流水号：设置里改前缀/位数/连字符后，未定稿的单号按新规则重排
+      docNoSig: '',
+      docNoSerial: 0,
+      docNoManual: false,
       date: today(),
       validityDays: 15,
       currency: 'USD',
       tradeTerm: 'FOB',
       portLoading: 'Qingdao, China',
       portDestination: '',
-      countryOrigin: 'China (CN)',
+      // 原产国默认留空：出口车有日本原产的，纸面写死 China 就是虚假申报。
+      // 留空则抬头不打印该行、声明第 4 条整条不打印。
+      countryOrigin: '',
       countryDestination: '',
       buyer: '',
       buyerAddress: '',
@@ -353,13 +567,21 @@
       partialAllowed: false,
       transshipment: false,
       depositPct: 30,
-      payment: '30% T/T 定金，余款发货前付清',
+      // false = 定金（担保性质，违约罚则生效）；true = 订金（预付款，按约返还）
+      depositRefundable: false,
+      // 订金模式的返还期限（工作日）；0 表示未填，导出会被拦
+      depositReturnDays: 0,
+      payment: '30% T/T 定金，尾款发货前付清',
+      paymentManual: false,
       delivery: '收到定金后 30 天内',
       bankCharge: 'All bank charges outside the seller’s bank are for the buyer’s account.',
       freight: 0,
       insurance: 0,
-      // 保险费默认按「货值 × 110% × 0.1%」自动算，也可以切成手工填写
+      // 保险费默认按「(货值 + 运费) × 110% × 0.1%」自动算（CIF 合同价款含运费），也可以切成手工填写
       insuranceMode: 'auto',
+      // 保险基数口径版本：2 = 含运费（Incoterms 2020 CIF 第 A5 条要求保额 ≥ 合同价款 110%，
+      // 而 CIF 价款含运费，运费少算会按比例少赔）；1 = 历史单据，只算货值，打开时不改数字。
+      insuranceBaseVersion: 2,
       showPacking: true,
       showMarks: true,
       showPayment: true,
@@ -378,6 +600,10 @@
       const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null');
       if (!raw || typeof raw !== 'object') return base;
       const merged = { ...base, ...raw };
+      /* 老草稿没写 insuranceBaseVersion，{...base} 会把它悄悄补成 2（新口径），
+         于是打开历史单保险费当场跳数。这里必须按「raw 里有没有这个键」判：
+         没有就是 v1（历史），保持原值不动。 */
+      merged.insuranceBaseVersion = raw.insuranceBaseVersion == null ? 1 : Number(raw.insuranceBaseVersion) >= 2 ? 2 : 1;
       merged.items = Array.isArray(raw.items) && raw.items.length
         ? raw.items.map((item) => newItem(item))
         : base.items;
@@ -420,8 +646,29 @@
     return ['WANCHI', 'PI', stamp, String(seq).padStart(3, '0')].join(dash);
   }
 
-  function ensurePiNo() {
-    if (!piState.piNo) piState.piNo = createPiNo();
+  /* 单号按「设置 → 单据编号」的规则排。
+   * 老草稿里存的是按旧规则生成的号（docNoSig 为空），规则一改就重排；
+   * 用户手动改过号（docNoManual）则一律不动。 */
+  function ensurePiNo(force) {
+    const D = window.YanJieDocNo;
+    if (!D) {
+      if (!piState.piNo) piState.piNo = createPiNo();
+      return piState.piNo;
+    }
+    if (piState.docNoManual && piState.piNo) return piState.piNo;
+    const sig = D.signature();
+    // 升级上来的老草稿只有号、没有指纹：先把当前规则认下来，打开时不能悄悄改名
+    if (!force && piState.piNo && !piState.docNoSig) {
+      piState.docNoSig = sig;
+      return piState.piNo;
+    }
+    if (!force && piState.piNo && piState.docNoSig === sig) return piState.piNo;
+    if (!piState.docNoSerial) {
+      const day = D.dateKey(piState.date);
+      piState.docNoSerial = D.nextSerial('PI', day);
+    }
+    piState.piNo = D.build('PI', piState.date, piState.docNoSerial);
+    piState.docNoSig = sig;
     return piState.piNo;
   }
 
@@ -436,7 +683,15 @@
     const subtotal = round2(items.reduce((sum, item) => sum + item.amount, 0));
     const includes = termIncludes(piState.tradeTerm);
     const freight = includes.freight ? round2(Math.max(0, numberOr(piState.freight, 0))) : 0;
-    const insuranceAuto = () => round2((subtotal * 1.1) / 1000);
+    /* 保险基数：v2 起把运费并入（PI 的 subtotal 不含运费、运费单列）。
+       只按货值投保的后果不是「少收一点保费」，而是出险时按比例赔付赔不满：
+       货值 2,000 + 运费 2,500，旧算法按 2,200 投保，应为 4,950，保额少 55%。
+       用近似式 (C+F)×110%×0.1%；精确解 (C+F)×u×r÷(1−u×r) 只差约 0.11%，
+       不做第二套公式，避免两处口径分叉。
+       注意：报价单的 subtotal 已含运费（摊进单价），那边不要再加，否则算两遍。 */
+    const insuranceBase =
+      Number(piState.insuranceBaseVersion) >= 2 ? round2(subtotal + freight) : subtotal;
+    const insuranceAuto = () => round2((insuranceBase * 1.1) / 1000);
     const insurance =
       includes.insurance && piState.insuranceMode === 'auto'
         ? insuranceAuto()
@@ -456,6 +711,7 @@
       insuranceMode: piState.insuranceMode === 'manual' ? 'manual' : 'auto',
       total,
       depositPct,
+      depositRefundable: piState.depositRefundable === true,
       deposit,
       balance,
       validityUntil: addDays(piState.date, piState.validityDays),
@@ -593,10 +849,13 @@
         </div>
         <textarea class="quote-item-spec" data-item-field="spec" rows="2" placeholder="规格 / 材质 / 尺寸：如 Q235B、6000×1500×3mm；厢房 6×3m 彩钢板含门窗……">${escapeHtml(item.spec)}</textarea>
         <div class="quote-item-bottom">
-          <label class="quote-mini-field quote-hs-field">
-            <span>HS 编码</span>
-            <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="如 7208.51 / 9406.00，可留空" />
-          </label>
+          <div class="quote-hs-wrap">
+            <label class="quote-mini-field quote-hs-field">
+              <span>HS 编码<button class="hs-lookup-btn" type="button" data-hs-lookup title="按商品名反查 HS 编码" aria-label="按商品名反查 HS 编码">查码</button></span>
+              <input data-item-field="hsCode" value="${escapeHtml(item.hsCode)}" placeholder="如 7208.51 / 9406.00，可留空" autocomplete="off" />
+            </label>
+            <div data-hs-slot>${hsPanelMarkup(item)}</div>
+          </div>
           <label class="quote-field quote-item-price">
             <span>单价 <small>${escapeHtml(piState.currency)}</small></span>
             <input data-item-field="unitPrice" type="number" min="0" step="10" inputmode="decimal" value="${escapeHtml(item.unitPrice)}" />
@@ -613,6 +872,355 @@
   function renderItems() {
     if (!elementCache) return;
     elementCache.items.innerHTML = piState.items.map(itemMarkup).join('');
+  }
+
+  /* ---------------- HS 编码反查（任务 #55，数据层走 window.Extern.hs.lookup） ----------------
+     三条硬规则，改之前先想清楚为什么：
+
+     1) 不自动选第一条。搜 excavator 会同时出「挖掘机整机」和「挖掘机配件」两个码，
+        自动选一个等于替客户决定了品名。纸面发出去就收不回来，所以只出候选、必须人点。
+     2) 人工已填的码永不自动覆盖。字段非空时不直接写，只弹「是否替换」让人确认。
+        HS 是报关要素，人工填的通常比反查结果更权威（比如客户指定了某个税号）。
+     3) 取数失败静默降级。灰色提示，不拦导出、不动字段、不弹红——HS 本来就不是必显项，
+        反查失败不该演变成「这张单开不出来」。
+
+     请求本身由 #54 的 Extern 层负责，这里只消费契约，不写 fetch。 */
+
+  const hsPanels = new Map(); // itemId -> { open, query, loading, result, pending }
+
+  /* Extern.hs.lookup 的返回形状由 #54 定义（data / control / inspection），
+     本文件自己的视图模型用 candidates / reg / ciq。中间必须有一层归一化：
+     形状一变就直接读字段，界面会对任何查询都显示「无匹配」——静默空屏比报错更难查。 */
+  const HS_REASON_TEXT = {
+    EMPTY_NAME: '请先填写商品名称',
+    NAME_TOO_LONG: '品名太长，请缩短后再查',
+    NO_DATA: '取不到数据',
+    OFFLINE_MODE: '已切到离线模式',
+    NO_FETCH: '反查通道未就绪',
+    BAD_URL: '查询地址异常',
+    TOO_LARGE: '返回内容过大',
+    TIMEOUT: '取数超时',
+    BAD_JSON: '返回内容无法解析',
+    bridge_missing: '反查不可用',
+  };
+
+  function hsReasonText(reason) {
+    const key = String(reason || '');
+    if (HS_REASON_TEXT[key]) return HS_REASON_TEXT[key];
+    const http = key.match(/^HTTP_(\d+)$/i);
+    if (http) return `取数失败（HTTP ${http[1]}）`;
+    return key || '未知原因';
+  }
+
+  function normalizeHsResult(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, count: 0, candidates: [], reasonText: '反查不可用' };
+    }
+    const list = Array.isArray(raw.candidates) ? raw.candidates : Array.isArray(raw.data) ? raw.data : [];
+    const candidates = list
+      .map((row) => ({
+        code: String((row && row.code) || ''),
+        name: (row && row.name) || '',
+        samples: Array.isArray(row && row.samples) ? row.samples : [],
+        unit: (row && row.unit) || '',
+        rebate: (row && row.rebate) || '',
+        reg: (row && (row.reg || row.control)) || '',
+        ciq: (row && (row.ciq || row.inspection)) || '',
+        expired: Boolean(row && row.expired),
+        hits: Number(row && row.hits) || 0,
+      }))
+      .filter((row) => row.code);
+    // 排序是显示策略，不是数据口径：过期码排到最后，同组内保持源站原序。
+    // provider 返回顺序一律不动（将来换付费归类 API 也不会被打乱）。
+    // 理由：候选面板是给人点的，首项是过期码只会抬高误点概率。
+    // Array.prototype.sort 在现代 V8 是稳定排序，所以等值项的相对次序不会变。
+    candidates.sort((a, b) => (a.expired === b.expired ? 0 : a.expired ? 1 : -1));
+    return {
+      ok: raw.ok !== false,
+      cached: Boolean(raw.cached),
+      stale: Boolean(raw.stale),
+      count: candidates.length,
+      candidates,
+      reasonText: raw.ok === false ? hsReasonText(raw.reason || raw.message) : '',
+    };
+  }
+
+  function hsState(itemId) {
+    let state = hsPanels.get(itemId);
+    if (!state) {
+      state = { open: false, query: '', loading: false, result: null, pending: '' };
+      hsPanels.set(itemId, state);
+    }
+    return state;
+  }
+
+  function hsRowEl(itemId) {
+    const host = elementCache?.items;
+    if (!host) return null;
+    for (const row of host.querySelectorAll('.quote-item')) {
+      if (row.dataset.itemId === String(itemId)) return row;
+    }
+    return null;
+  }
+
+  function hsRowMarkup(candidate, state) {
+    const meta = [
+      candidate.unit ? `单位 ${candidate.unit}` : '',
+      candidate.rebate ? `退税 ${candidate.rebate}` : '',
+      candidate.reg ? `监管 ${candidate.reg}` : '',
+      candidate.ciq ? `检疫 ${candidate.ciq}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const extra = (candidate.samples || []).slice(1, 3).join(' / ');
+    return `
+      <button type="button" class="hs-row${candidate.expired ? ' is-expired' : ''}${
+        state.pending === candidate.code ? ' is-pending' : ''
+      }" data-hs-pick="${escapeHtml(candidate.code)}">
+        <span class="hs-row-top">
+          <b class="hs-row-code">${escapeHtml(candidate.code)}</b>
+          ${candidate.expired ? '<i class="hs-row-badge">过期</i>' : ''}
+          ${candidate.hits > 0 ? `<i class="hs-row-hits">${candidate.hits} 条匹配</i>` : ''}
+        </span>
+        <span class="hs-row-name">${escapeHtml(candidate.name || '（无品名）')}</span>
+        ${extra ? `<span class="hs-row-sub">${escapeHtml(extra)}</span>` : ''}
+        ${meta ? `<span class="hs-row-meta">${escapeHtml(meta)}</span>` : ''}
+      </button>
+    `;
+  }
+
+  function hsPanelBodyMarkup(item, state) {
+    if (state.loading) return '<p class="hs-hint">查询中…</p>';
+    const result = state.result;
+    if (!result) {
+      return '<p class="hs-hint hs-hint-soft">输入商品名后点「查询」。查不到也不影响开单，HS 可以留空或手填。</p>';
+    }
+    if (!result.ok) {
+      // 静默降级：只说事实，不提「错误」，不给红色，不要求用户处理
+      return `<p class="hs-hint hs-hint-soft">取不到数据（${escapeHtml(result.reasonText || '未知原因')}）· 可直接手填</p>`;
+    }
+    if (!result.count) {
+      return '<p class="hs-hint hs-hint-soft">无匹配结果 · 可直接手填</p>';
+    }
+
+    const current = String(item.hsCode || '').trim();
+    const confirm =
+      state.pending && current
+        ? `<div class="hs-confirm">
+             <p>当前已填 <b>${escapeHtml(current)}</b>，替换为 <b>${escapeHtml(state.pending)}</b>？</p>
+             <div class="hs-confirm-actions">
+               <button type="button" class="hs-btn hs-btn-primary" data-hs-replace>替换</button>
+               <button type="button" class="hs-btn" data-hs-keep>保留原值</button>
+             </div>
+           </div>`
+        : '';
+
+    return `
+      ${confirm}
+      <div class="hs-rows">${result.candidates.map((candidate) => hsRowMarkup(candidate, state)).join('')}</div>
+      <p class="hs-foot">来源 hsbianma.com · 仅作参考，报关前请与报关行核对税号</p>
+    `;
+  }
+
+  function hsPanelMarkup(item) {
+    const state = hsState(item.id);
+    if (!state.open) return '';
+    return `
+      <div class="hs-panel" data-hs-panel>
+        <div class="hs-panel-head">
+          <input class="hs-query" data-hs-query value="${escapeHtml(state.query)}" placeholder="商品名，如 excavator / 挖掘机 / dump truck" autocomplete="off" spellcheck="false" />
+          <button type="button" class="hs-btn hs-btn-go" data-hs-search>查询</button>
+          <button type="button" class="hs-btn hs-btn-x" data-hs-close aria-label="关闭">×</button>
+        </div>
+        <div class="hs-panel-body">${hsPanelBodyMarkup(item, state)}</div>
+      </div>
+    `;
+  }
+
+  function renderHsPanel(itemId) {
+    const row = hsRowEl(itemId);
+    if (!row) return;
+    const slot = row.querySelector('[data-hs-slot]');
+    const item = piState.items.find((entry) => entry.id === String(itemId));
+    if (!slot || !item) return;
+    slot.innerHTML = hsPanelMarkup(item);
+  }
+
+  function closeHsPanel(itemId) {
+    const state = hsPanels.get(itemId);
+    if (!state) return;
+    state.open = false;
+    state.pending = '';
+    renderHsPanel(itemId);
+  }
+
+  async function runHsLookup(itemId) {
+    const state = hsState(itemId);
+    const row = hsRowEl(itemId);
+    const input = row ? row.querySelector('[data-hs-query]') : null;
+    const query = String(input ? input.value : state.query || '')
+      .trim()
+      .slice(0, 60);
+    state.query = query;
+
+    if (!query) {
+      state.loading = false;
+      state.result = { ok: false, reason: 'empty_query', message: '请先填写商品名称' };
+      renderHsPanel(itemId);
+      return;
+    }
+
+    state.loading = true;
+    state.result = null;
+    state.pending = '';
+    renderHsPanel(itemId);
+
+    let raw;
+    try {
+      // 唯一的数据入口：#54 的 window.Extern.hs.lookup。渲染层不发请求。
+      const api = window.Extern && window.Extern.hs;
+      raw =
+        api && typeof api.lookup === 'function'
+          ? await api.lookup(query)
+          : { ok: false, reason: 'bridge_missing' };
+    } catch (error) {
+      raw = { ok: false, reason: 'internal', message: (error && error.message) || '取数失败' };
+    }
+
+    const latest = hsPanels.get(itemId);
+    if (!latest || !latest.open) return; // 查询期间面板被关掉了
+    latest.loading = false;
+    latest.result = normalizeHsResult(raw);
+    renderHsPanel(itemId);
+  }
+
+  function hsApply(itemId, code) {
+    const item = piState.items.find((entry) => entry.id === String(itemId));
+    if (!item) return;
+    item.hsCode = code;
+    const row = hsRowEl(itemId);
+    const input = row ? row.querySelector('input[data-item-field="hsCode"]') : null;
+    if (input) input.value = code;
+    const state = hsState(itemId);
+    state.open = false;
+    state.pending = '';
+    state.result = null;
+    renderHsPanel(itemId);
+    renderComputed();
+    scheduleSave();
+  }
+
+  function openHsPanel(itemId) {
+    const item = piState.items.find((entry) => entry.id === String(itemId));
+    if (!item) return;
+    const state = hsState(itemId);
+    const wasOpen = state.open;
+    state.open = true;
+    if (!state.query) state.query = String(item.description || '').trim();
+    renderHsPanel(itemId);
+
+    const row = hsRowEl(itemId);
+    const input = row ? row.querySelector('[data-hs-query]') : null;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    // 首次打开且品名已填：直接查一次，省一次点击（仍然只出候选，不替人做决定）
+    if (!wasOpen && state.query && !state.result && !state.loading) runHsLookup(itemId);
+  }
+
+  /** 点某个候选：空着就直接填；已有值只挂「是否替换」，绝不自动覆盖 */
+  function pickHsCandidate(itemId, code) {
+    if (!code) return;
+    const item = piState.items.find((entry) => entry.id === String(itemId));
+    if (!item) return;
+    const current = String(item.hsCode || '').trim();
+    const same = current && current.replace(/[\s.]/g, '') === code.replace(/[\s.]/g, '');
+    if (!current || same) {
+      hsApply(itemId, code);
+      return;
+    }
+    hsState(itemId).pending = code;
+    renderHsPanel(itemId);
+  }
+
+  function itemIdFromEvent(event) {
+    const row = event.target.closest ? event.target.closest('.quote-item') : null;
+    return row ? row.dataset.itemId : '';
+  }
+
+  function bindHsLookup() {
+    if (!elementCache?.items) return;
+
+    elementCache.items.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!target || !target.closest) return;
+
+      if (target.closest('[data-hs-lookup]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openHsPanel(itemIdFromEvent(event));
+        return;
+      }
+      if (target.closest('[data-hs-close]')) {
+        event.preventDefault();
+        closeHsPanel(itemIdFromEvent(event));
+        return;
+      }
+      if (target.closest('[data-hs-search]')) {
+        event.preventDefault();
+        runHsLookup(itemIdFromEvent(event));
+        return;
+      }
+      const pick = target.closest('[data-hs-pick]');
+      if (pick) {
+        event.preventDefault();
+        pickHsCandidate(itemIdFromEvent(event), pick.dataset.hsPick);
+        return;
+      }
+      if (target.closest('[data-hs-replace]')) {
+        event.preventDefault();
+        const itemId = itemIdFromEvent(event);
+        const pending = hsState(itemId).pending;
+        if (pending) hsApply(itemId, pending);
+        return;
+      }
+      if (target.closest('[data-hs-keep]')) {
+        event.preventDefault();
+        const itemId = itemIdFromEvent(event);
+        const state = hsState(itemId);
+        state.pending = '';
+        renderHsPanel(itemId);
+        return;
+      }
+
+      // 点面板外面收起，但点面板内部不收起
+      const panel = target.closest('[data-hs-panel]');
+      if (!panel) {
+        const row = target.closest('.quote-item');
+        if (!row) return;
+        for (const [itemId, state] of hsPanels) {
+          if (!state.open) continue;
+          if (row.dataset.itemId === itemId) continue;
+          state.open = false;
+          state.pending = '';
+          renderHsPanel(itemId);
+        }
+      }
+    });
+
+    elementCache.items.addEventListener('keydown', (event) => {
+      const target = event.target;
+      if (!target || !target.closest) return;
+      if (!target.closest('[data-hs-query]')) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        runHsLookup(itemIdFromEvent(event));
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeHsPanel(itemIdFromEvent(event));
+      }
+    });
   }
 
   function updateBankSummary() {
@@ -640,14 +1248,17 @@
 
   function sellerDisplay(language) {
     const seller = readSellerProfile();
-    const company = language === 'en'
+    const lang = piLang(language);
+    // 英西法俄阿都优先用英文公司名/地址（拉丁字母可读），中文档用中文档案
+    const latin = lang !== 'zh';
+    const company = latin
       ? (seller.companyEn || tr(seller.company, 'en'))
       : seller.company;
-    const address = language === 'en'
+    const address = latin
       ? (seller.addressEn || tr(seller.address, 'en'))
       : seller.address;
     return {
-      company: company || (language === 'en' ? 'Your Company Name' : '你的公司名称'),
+      company: company || tt('sellerFallback', lang),
       address: address || '',
       contact: seller.contact || '',
       phone: seller.phone || '',
@@ -689,12 +1300,12 @@
   }
 
   function buildPaperHtml(language) {
-    const L = LABELS[language] || LABELS.en;
+    const L = labelsFor(language);
     const model = computePi();
     const seller = sellerDisplay(language);
     const bank = seller.bank || {};
     const currency = piState.currency;
-    const buyerName = tr(piState.buyer, language) || (language === 'en' ? 'Buyer Name' : '买方名称');
+    const buyerName = tr(piState.buyer, language) || L.buyerNameFallback;
     const buyerLine = [tr(piState.buyerAddress, language), piState.buyerPhone, piState.buyerEmail]
       .filter(Boolean)
       .join('  ·  ');
@@ -703,13 +1314,9 @@
       .map((line) => line.trim())
       .filter(Boolean);
     const shipping = [
-      piState.shipmentMode === 'Sea' ? (language === 'en' ? 'By sea' : '海运') : piState.shipmentMode,
-      piState.partialAllowed
-        ? (language === 'en' ? 'partial shipment allowed' : '允许分批')
-        : (language === 'en' ? 'partial shipment not allowed' : '不允许分批'),
-      piState.transshipment
-        ? (language === 'en' ? 'transshipment allowed' : '允许转运')
-        : (language === 'en' ? 'transshipment not allowed' : '不允许转运'),
+      piState.shipmentMode === 'Sea' ? L.bySea : piState.shipmentMode,
+      piState.partialAllowed ? L.partialAllowed : L.partialNotAllowed,
+      piState.transshipment ? L.transshipmentAllowed : L.transshipmentNotAllowed,
     ].join(' · ');
 
     const rows = model.items
@@ -759,15 +1366,16 @@
       piState.showWarranty && piState.warranty
         ? `<p><b>${escapeHtml(L.warranty)}</b>${escapeHtml(tr(piState.warranty, language))}</p>`
         : '',
-      piState.showRemarks && piState.remarks
-        ? `<p><b>${escapeHtml(L.remarks)}</b>${escapeHtml(tr(piState.remarks, language))}</p>`
-        : '',
     ]
       .filter(Boolean)
       .join('');
 
     const geo = window.YanJieGeo;
-    const originText = piState.countryOrigin || 'China (CN)';
+    // 不再兜底成 China：没有值就是没有值，宁可这行不出现
+    const originText = String(piState.countryOrigin || '').trim();
+    // 声明句里只放纯国名：口径要求不带 ISO 代码、不带括号，
+    // 否则会印出「原产于日本（JP）」这种半模板味的句子。抬头行仍显示下拉原值。
+    const originNameOnly = originText.replace(/\s*[（(][A-Za-z]{2,3}[）)]\s*$/, '').trim();
     const destHit = geo && piState.countryDestination ? geo.findCountry(piState.countryDestination) : null;
     const destText =
       (destHit && geo.countryLabel(destHit, language === 'zh' ? 'zh' : 'en')) ||
@@ -788,46 +1396,98 @@
     const shipmentPacking = [
       piState.showPacking ? shipping : '',
       piState.showPacking ? packing : '',
-      piState.showMarks !== false && piState.marks ? `${L.marks}: ${tr(piState.marks, language)}` : '',
+      // 唛头在下方备注区单独一行，这里不再重复
     ]
       .filter(Boolean)
       .join('  ·  ');
 
+    /* 定金模式：false = 定金（担保性质，买方违约不退、卖方违约双倍返还）；
+     * true = 订金（预付款性质，按约返还）。整套换词，两种性质不许出现在同一张单上。 */
+    const depositMode = piState.depositRefundable === true;
+    const depositLabel = depositMode ? L.bookingRow : L.depositRow;
+    const paymentText = depositMode
+      // 用户手填的付款说明里若写着「定金」，可退模式下要跟着换，否则同单两种性质
+      ? String(tr(piState.payment, language) || '').replace(/定金/g, L.booking).replace(/\bdeposits?\b/gi, L.bookingRow)
+      : tr(piState.payment, language);
+    /* 交期文案默认是「收到定金后 30 天内」，可退模式下要跟着换，
+     * 否则同一张单付款块写「订金」、交期写「定金」，正是要治的混用。 */
+    const deliveryText = depositMode
+      ? String(tr(piState.delivery, language) || '').replace(/定金/g, L.booking).replace(/\bdeposits?\b/gi, L.bookingRow)
+      : tr(piState.delivery, language);
+    /* 订金模式的返还期限必须落到纸面上：导出闸只保证「填了」，条款得让客户真看到。
+     * days <= 0 时整句渲染成不含期限的版本，纸面绝不出现 {days} 或「0 个工作日」。 */
+    const depositDays = Math.max(0, numberOr(piState.depositReturnDays, 0));
+    const bookingClause = depositMode
+      ? depositDays > 0
+        ? String(L.bookingNote || '').replace(/\{days\}/g, String(depositDays))
+        : String(L.bookingNoteNoDays || '')
+      : '';
+
     const paymentBlock = [
-      escapeHtml(tr(piState.payment, language) || '—'),
-      escapeHtml(`${L.deposit}: ${L.depositLine(model.depositPct, formatMoney(model.deposit, currency))}`),
-      escapeHtml(`${L.balance}: ${L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency))}`),
+      escapeHtml(paymentText || '—'),
+      depositRowFlags(model.depositPct).showDeposit
+        ? escapeHtml(`${depositLabel}: ${L.depositLine(model.depositPct, formatMoney(model.deposit, currency))}`)
+        : '',
+      bookingClause && depositRowFlags(model.depositPct).showDeposit
+        ? `<i class="paper-sub">${escapeHtml(bookingClause)}</i>`
+        : '',
+      depositRowFlags(model.depositPct).showBalance
+        ? escapeHtml(`${L.balanceRow}: ${L.balanceLine(round2(100 - model.depositPct), formatMoney(model.balance, currency))}`)
+        : '',
     ]
       .filter(Boolean)
       .join('<br>');
 
+    /* 抬头的买方区按客户给的标准 PI 模板排：
+     * 左边一列「Invoice to」，中间 Contact / Number / Email / Place of Shipment / Destination，
+     * 右边 PI NO. / DATE / VALIDITY / TERMS / COUNTRY OF ORIGIN / COUNTRY OF DESTINATION。
+     * 之前用的是「标签在上、值在下」的自由网格，标签会被挤成两行，看着不规范。
+     * 原产国与目的国原先挤在右列同一格里用「→」串（审单读不出目的国）。
+     * 现改为：右列只放原产国，目的国在左列 Destination 下方单独一行带标签，各自可读。 */
+    const idCell = (label, value, tag = 'b') =>
+      `<${tag}>${escapeHtml(label)}:</${tag}> ${value ? escapeHtml(value) : escapeHtml(L.notFilled)}`;
+
+    const buyerIdentity = `
+      <table class="paper-idbox">
+        <colgroup><col class="paper-idbox-tag-col" /><col /><col class="paper-idbox-side" /></colgroup>
+        <tbody>
+          <tr>
+            <td class="paper-idbox-tag" rowspan="6">${escapeHtml(L.invoiceTo)}</td>
+            <td class="paper-idbox-name" colspan="2">${escapeHtml(buyerName || L.notFilled)}${piState.buyerAddress ? `<span>${escapeHtml(piState.buyerAddress)}</span>` : ''}</td>
+          </tr>
+          <tr>
+            <td class="paper-idbox-line">${idCell(L.contactLabel, piState.buyerContact)}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.piNoLabel)}</span><strong>${piNoHtml}</strong></td>
+          </tr>
+          <tr>
+            <td class="paper-idbox-line">${idCell(L.numberLabel, piState.buyerPhone)}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.piDateLabel)}</span><strong>${escapeHtml(piState.date || '—')}</strong></td>
+          </tr>
+          <tr>
+            <td class="paper-idbox-line">${idCell(L.emailLabel, piState.buyerEmail)}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.validityLabel)}</span><strong>${escapeHtml(model.validityUntil || '—')}</strong></td>
+          </tr>
+          <tr>
+            <td class="paper-idbox-line">${idCell(L.placeOfShipmentLabel, tr(piState.portLoading, language))}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.termsOfDeliveryLabel)}</span><strong>${escapeHtml(model.tradeTerm)}${piState.portDestination ? ' ' + escapeHtml(tr(piState.portDestination, language)) : ''}</strong></td>
+          </tr>
+           ${originText
+             ? `<tr>
+             <td class="paper-idbox-line">${idCell(L.destinationLabel, tr(piState.portDestination, language))}<br>${idCell(L.countryDestLabel, destText)}</td>
+             <td class="paper-idbox-key"><span>${escapeHtml(L.countryOriginLabel)}</span><strong>${escapeHtml(originText)}</strong></td>
+           </tr>`
+             : `<tr>
+             <td class="paper-idbox-line" colspan="2">${idCell(L.destinationLabel, tr(piState.portDestination, language))}<br>${idCell(L.countryDestLabel, destText)}</td>
+           </tr>`}
+         </tbody>
+      </table>`;
+
     const sections =
       window.YanJieSections && window.YanJieSections.grid
         ? window.YanJieSections.grid([
-            { left: { label: L.theSeller, html: sellerBlock }, right: { label: L.piNoLabel, html: piNoHtml } },
-            {
-              left: { label: L.theBuyer, html: buyerBlock },
-              right: {
-                label: L.piDateLabel,
-                html: `${escapeHtml(piState.date || '—')}<br><small>${escapeHtml(L.validityLabel)}: ${escapeHtml(model.validityUntil || '—')}</small>`,
-              },
-            },
-            {
-              left: { label: L.portLoading, html: escapeHtml(tr(piState.portLoading, language) || '—') },
-              right: { label: L.countryOriginLabel, html: escapeHtml(originText) },
-            },
-            {
-              left: { label: L.portDestination, html: escapeHtml(tr(piState.portDestination, language) || '—') },
-              right: { label: L.countryDestLabel, html: escapeHtml(destText || '—') },
-            },
             {
               left: { label: L.shipmentPackingLabel, html: escapeHtml(shipmentPacking || '—') },
-              right: {
-                label: L.deliveryTimeLabel,
-                html:
-                  escapeHtml(tr(piState.delivery, language) || '—') +
-                  `<br><small>${escapeHtml(L.termsOfDeliveryLabel)}: ${escapeHtml(model.tradeTerm)}${piState.portDestination ? ' ' + escapeHtml(tr(piState.portDestination, language)) : ''}</small>`,
-              },
+              right: { label: L.deliveryTimeLabel, html: escapeHtml(deliveryText || '—') },
             },
             {
               left: { label: L.bankDetailsLabel, html: bank.show === false ? '—' : bankRows || escapeHtml(L.toBeAdvised) },
@@ -836,8 +1496,13 @@
           ])
         : '';
 
-    const declItems = (L.declItems || []).map((line) =>
-      line.replace('{currency}', currency).replace('{ref}', piState.piNo || 'N/A')
+    const declItems = (L.declItems || [])
+      // 原产国为空时，含 {country} 的声明条目整条不打印（不留空占位、不占行）
+      .filter((line) => originText || !String(line).includes('{country}'))
+      .map((line) =>
+      line
+        .replace(/\{country\}/g, originNameOnly)
+        .replace('{currency}', currency).replace('{ref}', piState.piNo || 'N/A')
     );
     const declaration =
       window.YanJieSections && window.YanJieSections.declaration
@@ -846,7 +1511,7 @@
             items: declItems,
             signTitle: L.signatureLabel,
             company: seller.company,
-            sealerLabel: language === 'en' ? 'SELLER' : '卖方',
+            sealerLabel: L.sellerShort,
             sealHtml: window.YanJieSeals ? window.YanJieSeals.html() : '',
           })
         : '';
@@ -865,6 +1530,17 @@
           ${L.subtitle && L.subtitle !== L.title ? `<span>${escapeHtml(L.subtitle)}</span>` : ''}
         </div>
       </header>
+
+      <p class="paper-seller-strip">
+        <b>${escapeHtml(L.theSeller)}</b>
+        <span>${escapeHtml(seller.company || '')}${seller.address ? ' · ' + escapeHtml(seller.address) : ''}${seller.phone ? ' · TEL ' + escapeHtml(seller.phone) : ''}${seller.email ? ' · ' + escapeHtml(seller.email) : ''}</span>
+      </p>
+
+      ${buyerIdentity}
+
+      ${piState.showRemarks !== false && piState.remarks
+        ? `<p class="paper-band">${escapeHtml(L.piCommentLabel)}</p><p class="paper-band-body">${escapeHtml(tr(piState.remarks, language))}</p>`
+        : ''}
 
       ${sections}
 
@@ -886,6 +1562,8 @@
         ${model.freight > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.freight)}</span><strong>${formatMoney(model.freight, currency)}</strong></div>` : ''}
         ${model.insurance > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.insurance)}</span><strong>${formatMoney(model.insurance, currency)}</strong></div>` : ''}
         <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total, currency)}</strong></div>
+        ${model.depositPct > 0 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(model.depositPct))}% ${escapeHtml(depositLabel)}</span><strong>${formatMoney(model.deposit, currency)}</strong></div>` : ''}
+        ${model.depositPct < 100 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(100 - model.depositPct))}% ${escapeHtml(L.balanceRow)}</span><strong>${formatMoney(model.balance, currency)}</strong></div>` : ''}
         <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
       </div>
 
@@ -992,7 +1670,7 @@
         els.insuranceHint.textContent = !inc.insurance
           ? '该术语由买方投保'
           : auto
-            ? '货值 × 110% × 0.1% = ' + formatMoney(model.insurance, piState.currency)
+            ? '(货值 + 运费) × 110% × 0.1% = ' + formatMoney(model.insurance, piState.currency)
             : '按保单实际金额填写';
         els.insuranceHint.classList.toggle('is-auto', auto && inc.insurance);
       }
@@ -1125,8 +1803,13 @@
   function loadLibraryEntry(id) {
     const entry = readLibrary().find((item) => item.id === id);
     if (!entry?.snapshot) return;
-    piState = { ...defaultState(), ...JSON.parse(JSON.stringify(entry.snapshot)) };
+    const snapshot = JSON.parse(JSON.stringify(entry.snapshot));
+    piState = { ...defaultState(), ...snapshot };
+    // 库里的是已经开出去的 PI，保险基数按它当时的算法（无版本号 = v1），不跟着新口径跳数
+    piState.insuranceBaseVersion = snapshot.insuranceBaseVersion == null ? 1 : Number(snapshot.insuranceBaseVersion) >= 2 ? 2 : 1;
     piState.items = (entry.snapshot.items || []).map((item) => newItem(item));
+    // 库里存的是已经开出去的 PI，单号原样保留，别被当前规则改名
+    piState.docNoManual = true;
     fillForm();
     renderItems();
     renderComputed();
@@ -1156,7 +1839,7 @@
       lines.push(`· ${item.description || '未命名产品'}${item.spec ? `（${item.spec}）` : ''} ${item.qty}${item.unit} × ${formatMoney(item.unitPrice, piState.currency)} = ${formatMoney(item.amount, piState.currency)}`);
     }
     lines.push(`合计：${formatMoney(model.total, piState.currency)}（${model.inWords}）`);
-    lines.push(`定金 ${model.depositPct}%：${formatMoney(model.deposit, piState.currency)}；余款 ${round2(100 - model.depositPct)}%：${formatMoney(model.balance, piState.currency)}`);
+    lines.push(`定金 ${model.depositPct}%：${formatMoney(model.deposit, piState.currency)}；尾款 ${round2(100 - model.depositPct)}%：${formatMoney(model.balance, piState.currency)}`);
     lines.push(`付款：${piState.payment}`);
     lines.push(`交期：${piState.delivery}`);
     return lines.join('\n');
@@ -1220,9 +1903,9 @@
   }
 
   function buildPdfHtml(language) {
-    const L = LABELS[language] || LABELS.en;
+    const L = labelsFor(language);
     return `<!DOCTYPE html>
-<html lang="${language === 'en' ? 'en' : 'zh-CN'}">
+  <html lang="${L.htmlLang}" dir="${I18N ? I18N.dirOf(language) : 'ltr'}">
 <head>
 <meta charset="utf-8" />
 <title>${escapeHtml(piState.piNo || 'PI')} · ${escapeHtml(L.title)}</title>
@@ -1236,11 +1919,14 @@ ${buildPaperHtml(language)}
   }
 
   function exportBaseName(language) {
-    const buyer = (tr(piState.buyer, language) || (language === 'en' ? 'Buyer' : '买方'))
+    const buyer = (tr(piState.buyer, language) || L.buyerShort)
       .replace(/[\\/:*?"<>|]/g, ' ')
       .trim();
-    const suffix = language === 'en' ? 'EN' : 'CN';
-    return `${piState.piNo || 'PI'}-${buyer}-${suffix}.pdf`;
+    const suffix = labelsFor(language).fileSuffix;
+    // 定金/订金两种性质的 PI 必须能区分文件名：否则先后导出会互相覆盖，
+    // 客户拿到的可能是另一套法律条款的那一版。
+    const modeTag = piState.depositRefundable === true ? 'PRE' : 'DEP';
+    return `${piState.piNo || 'PI'}-${buyer}-${suffix}-${modeTag}.pdf`;
   }
 
   function validateForExport() {
@@ -1268,8 +1954,23 @@ ${buildPaperHtml(language)}
       notify(`导出前请补全：${problems.join('、')}`);
       return { canceled: true, problems };
     }
+    // 可退模式必须写清返还期限：纸面留一个「{days} 个工作日」的占位，
+    // 客户可以主张期限未约定、义务无到期日。宁可拦住导出，也不留空占位。
+    if (piState.depositRefundable === true && Math.max(0, numberOr(piState.depositReturnDays, 0)) <= 0) {
+      notify('订金模式必须填写返还期限（工作日），否则不导出');
+      return { ok: false, reason: 'DEPOSIT_DAYS_REQUIRED' };
+    }
     const scope = elementCache.exportScope.value;
     const languages = scope === 'both' ? ['zh', 'en'] : [scope];
+    // 词表不全的语种一律不许出单：半中半西的 PI 比导不出来更糟（宁可拦住，不静默混排）
+    const blocked = languages
+      .map((lang) => ({ lang, check: I18N ? I18N.gate('pi', lang) : { ok: true, missing: [] } }))
+      .filter((entry) => !entry.check.ok);
+    if (blocked.length) {
+      const detail = blocked.map((entry) => `${entry.lang} 缺 ${entry.check.missing.length} 项`).join('、');
+      notify(`该语言词表未完成（${detail}），已阻止导出以免中英混排`);
+      return { ok: false, reason: 'I18N_INCOMPLETE', blocked };
+    }
     const documents = languages.map((language) => ({
       html: buildPdfHtml(language),
       fileName: exportBaseName(language),
@@ -1308,7 +2009,10 @@ ${buildPaperHtml(language)}
   function attachGeoCombos() {
     const geo = window.YanJieGeo;
     const Combo = window.YanJieCombo;
-    if (!geo || !Combo) return;
+    // 之前这里直接用了 els，但 els 只是 bindEvents 里的局部变量，
+    // 于是整个 bindEvents 在这里抛 ReferenceError，后面的 PI 库、保险切换、定金同步全都没绑上。
+    const els = elementCache;
+    if (!geo || !Combo || !els) return;
 
     const countryItems = () =>
       geo.countries.map((item) => ({
@@ -1346,6 +2050,21 @@ ${buildPaperHtml(language)}
     });
   }
 
+  /* 定金比例 → 付款方式文字。
+   * 只改开头的那个百分比，保留客户惯用的措辞；用户手写过付款方式就不再自动覆盖。 */
+  function syncPaymentPct() {
+    if (piState.paymentManual) return;
+    const pct = round2(Math.min(100, Math.max(0, numberOr(piState.depositPct, 0))));
+    const text = String(piState.payment || '');
+    if (!/^\s*\d+(?:\.\d+)?\s*%/.test(text)) return;
+    const next = text.replace(/^\s*\d+(?:\.\d+)?\s*%/, `${pct}%`);
+    if (next === text) return;
+    piState.payment = next;
+    if (elementCache?.payment && document.activeElement !== elementCache.payment) {
+      elementCache.payment.value = next;
+    }
+  }
+
   function bindEvents() {
     const els = elementCache;
     const textBindings = [
@@ -1372,10 +2091,27 @@ ${buildPaperHtml(language)}
       if (!node) continue;
       node.addEventListener('input', () => {
         piState[key] = node.value;
+        // 手动改过单号就别再自动重排；改付款方式说明也不再跟着定金比例走
+        if (key === 'piNo') piState.docNoManual = true;
+        if (key === 'payment') piState.paymentManual = true;
+        // 改了开立日期，单号里的日期段跟着换
+        if (key === 'date' && !piState.docNoManual) {
+          piState.docNoSerial = 0;
+          const next = ensurePiNo(true);
+          if (els.piNo) els.piNo.value = next;
+        }
         renderComputed();
         scheduleSave();
       });
     }
+
+    // 设置里改了单号规则 → 未定稿的单号立刻按新规则重排
+    document.addEventListener('yanjie:docno-changed', () => {
+      const next = ensurePiNo(true);
+      if (els.piNo) els.piNo.value = next;
+      renderComputed();
+      scheduleSave();
+    });
 
     // 直接改保险费数字就当作手填，避免和自动公式互相覆盖
     els.insurance?.addEventListener('input', () => {
@@ -1396,6 +2132,8 @@ ${buildPaperHtml(language)}
       node.addEventListener('input', () => {
         const value = Math.min(max, Math.max(min, numberOr(node.value, min)));
         piState[key] = value;
+        // 定金比例一改，付款方式里的百分比同步跟着改（手写过的付款方式不动）
+        if (key === 'depositPct') syncPaymentPct();
         renderComputed();
         scheduleSave();
       });
@@ -1427,8 +2165,6 @@ ${buildPaperHtml(language)}
         scheduleSave();
       });
     }
-
-    attachGeoCombos();
 
     for (const [node, key] of [[els.partial, 'partialAllowed'], [els.transship, 'transshipment']]) {
       if (!node) continue;
@@ -1491,7 +2227,9 @@ ${buildPaperHtml(language)}
 
     for (const button of els.langButtons) {
       button.addEventListener('click', () => {
-        previewLanguage = button.dataset.piLang === 'en' ? 'en' : 'zh';
+        previewLanguage = piLang(button.dataset.piLang);
+        piState.language = previewLanguage;
+        scheduleSave();
         renderPreview();
       });
     }
@@ -1500,8 +2238,18 @@ ${buildPaperHtml(language)}
       const scope = els.exportScope.value;
       const note = document.getElementById('piExportNote');
       if (note) {
+        const label =
+          scope === 'both'
+            ? '中英'
+            : scope === 'zh'
+              ? '中文'
+              : scope === 'en'
+                ? 'English'
+                : I18N && I18N.LANGS[scope]
+                  ? I18N.LANGS[scope].label
+                  : scope;
         note.textContent =
-          scope === 'both' ? '一次生成中文版 + English 版' : scope === 'en' ? '只导出 English 版' : '只导出中文版';
+          scope === 'both' ? '一次生成中文版 + English 版' : `只导出${label}版`;
       }
     });
 
@@ -1525,7 +2273,7 @@ ${buildPaperHtml(language)}
     els.clearDraft?.addEventListener('click', () => {
       const keepNo = piState.piNo;
       piState = defaultState();
-      piState.piNo = createPiNo();
+      ensurePiNo(true);
       previewLanguage = 'en';
       fillForm();
       renderItems();
@@ -1534,6 +2282,20 @@ ${buildPaperHtml(language)}
       renderLibraryList();
       notify(`已清空，新单号 ${piState.piNo}${keepNo ? '' : ''}`);
     });
+
+    // HS 反查是可选便利功能，接线失败不能影响开单
+    try {
+      bindHsLookup();
+    } catch (error) {
+      console.warn('HS 反查接线失败', error);
+    }
+
+    // 可搜索下拉放到最后：即使下拉初始化失败，也不该把上面这些监听一起带走
+    try {
+      attachGeoCombos();
+    } catch (error) {
+      console.warn('PI 国家/港口下拉初始化失败', error);
+    }
   }
 
   /* ---------------- 外观与激活 ---------------- */
@@ -1582,11 +2344,14 @@ ${buildPaperHtml(language)}
 
   function init() {
     piState = loadState();
+    // 语种跟随单据状态；老草稿无该字段时 defaultState 已给 zh
+    previewLanguage = piLang(piState.language);
     elementCache = getElements();
     ensurePiNo();
     fillForm();
     renderItems();
     renderComputed();
+    renderExportScopeOptions();
     bindEvents();
     startPiSweep();
     renderLibraryList();
@@ -1629,11 +2394,48 @@ ${buildPaperHtml(language)}
     buildSummaryText,
     getPreviewLanguage: () => previewLanguage,
     setPreviewLanguage: (language) => {
-      previewLanguage = language === 'en' ? 'en' : 'zh';
+      previewLanguage = piLang(language);
+      if (piState) {
+        piState.language = previewLanguage;
+        scheduleSave();
+      }
       renderPreview();
       return previewLanguage;
     },
     getPreviewText: () => elementCache?.paper?.innerText || '',
+    /** #41 开关调用：false=定金（罚则）、true=订金（按约返还） */
+    setDepositRefundable: (flag) => {
+      piState.depositRefundable = flag === true;
+      renderComputed();
+      renderPreview();
+      scheduleSave();
+      return piState.depositRefundable;
+    },
+    getDepositRefundable: () => piState.depositRefundable === true,
+    /** 返还期限（工作日），可退模式导出前必填 */
+    getDepositReturnDays: () => Math.max(0, numberOr(piState.depositReturnDays, 0)),
+    setDepositReturnDays: (days) => {
+      piState.depositReturnDays = Math.max(0, numberOr(days, 0));
+      // 内部自己刷一次纸面，调用方不必再借 setDepositRefundable 触发重绘
+      renderComputed();
+      renderPreview();
+      scheduleSave();
+      return piState.depositReturnDays;
+    },
+    /**
+     * 《民法典》586 条的 20% 上限只约束「定金」；订金是预付款，不受该条约束。
+     * 可退模式下必须返回空串，否则会让人误以为客户只能付 20%。
+     */
+    getDepositCapWarn: () => {
+      if (piState.depositRefundable === true) return '';
+      const pct = numberOr(piState.depositPct, 0);
+      if (pct <= 20) return '';
+      const over = round2(pct - 20);
+      return `定金比例 ${pct}% 超过 20% 上限，超出 ${over}% 不产生定金效力（可作预付款）`;
+    },
+    /** 测试态自检入口：返回空数组表示这张单的定金性质一致 */
+    auditDepositMode: () =>
+      depositModeAudit(elementCache?.paper?.innerText || '', piState.depositRefundable === true),
     amountInWords,
   };
 
@@ -1643,3 +2445,5 @@ ${buildPaperHtml(language)}
     init();
   }
 })();
+
+

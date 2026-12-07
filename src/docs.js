@@ -183,7 +183,8 @@
       case 'draftTenor':
         return 'AT SIGHT';
       case 'originCountry':
-        return 'CHINA';
+        // 不再默认中国：出口车有日本原产的，写死就是虚假申报
+        return '';
       case 'insuranceRate':
         return '110';
       default:
@@ -317,7 +318,7 @@
       insuranceRate: x.insuranceRate != null && x.insuranceRate !== '' ? num(x.insuranceRate) : 110,
       coNo: x.coNo || '',
       coIssuer: x.coIssuer || '',
-      originCountry: x.originCountry || 'CHINA',
+      originCountry: x.originCountry || '',
       draftNo: x.draftNo || '',
       draftTenor: x.draftTenor || (String(pi.lcNo || '').trim() ? 'AT SIGHT' : 'AT SIGHT'),
       draftPayee: x.draftPayee || '',
@@ -803,8 +804,9 @@ body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,"PingFang SC","
       d.term === 'CIF' || d.term === 'CIP'
         ? 'INSURANCE: ' + (d.coverage || 'ICC(A) + WAR RISK') + ', ' + d.insuranceRate + '% of invoice value, insured by seller'
         : 'INSURANCE: to be covered by the buyer',
-      'ORIGIN: ' + d.originCountry,
-    ].join('\n');
+      // 原产国为空时不留「ORIGIN: 」这种半截行
+      d.originCountry ? 'ORIGIN: ' + d.originCountry : '',
+    ].filter(Boolean).join('\n');
   }
 
   async function copyBrief() {

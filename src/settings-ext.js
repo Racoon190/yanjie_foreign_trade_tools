@@ -136,6 +136,23 @@
   }
 
   // ---------- 单据编号 ----------
+  // 表单里的值才是现场值：示例行必须跟着输入实时变，不能读旧存档
+  function docNoForm() {
+    return {
+      prefix: (($('settingsDocPrefix') || {}).value || '').trim(),
+      dash: Boolean(($('settingsDocDash') || {}).checked),
+      padding: Number(($('settingsDocPadding') || {}).value || 3),
+    };
+  }
+
+  function docNoExample(conf) {
+    const day = window.YanJieDocNo ? window.YanJieDocNo.dateKey() : '';
+    const sep = conf.dash ? '-' : '';
+    const serial = String(1).padStart(Number(conf.padding) || 3, '0');
+    const one = (kind) => [conf.prefix, kind, day, serial].filter(Boolean).join(sep);
+    return `示例：${one('Q')} / ${one('PI')}${conf.prefix ? '' : '（前缀为空，单号只剩类型+日期+序号）'}`;
+  }
+
   function renderDocNo() {
     if (!window.YanJieDocNo) return;
     const conf = window.YanJieDocNo.read();
@@ -146,27 +163,26 @@
     if (dash) dash.checked = conf.dash;
     if (padding) padding.value = String(conf.padding);
     const preview = $('docNoPreview');
-    if (preview) {
-      const day = window.YanJieDocNo.dateKey();
-      const sep = conf.dash ? '-' : '';
-      const serial = String(1).padStart(Number(conf.padding) || 3, '0');
-      preview.textContent = `示例：${[conf.prefix, 'Q', day, serial].filter(Boolean).join(sep)} / ${[conf.prefix, 'PI', day, serial].filter(Boolean).join(sep)}`;
-    }
+    if (preview) preview.textContent = docNoExample(docNoForm());
   }
 
   function bindDocNo() {
     if (!window.YanJieDocNo) return;
     const update = () => {
-      window.YanJieDocNo.save({
-        prefix: ($('settingsDocPrefix') || {}).value || '',
-        dash: Boolean(($('settingsDocDash') || {}).checked),
-        padding: Number(($('settingsDocPadding') || {}).value || 3),
-      });
-      renderDocNo();
+      const conf = window.YanJieDocNo.save(docNoForm());
+      const preview = $('docNoPreview');
+      if (preview) preview.textContent = docNoExample({ ...conf, ...docNoForm() });
+      // 通知报价单 / PI 把当前单号按新规则重排
+      window.YanJieDocNo.announce();
     };
     $('settingsDocPrefix')?.addEventListener('input', update);
     $('settingsDocDash')?.addEventListener('change', update);
     $('settingsDocPadding')?.addEventListener('change', update);
+    $('settingsDocReset')?.addEventListener('click', () => {
+      window.YanJieDocNo.save({ prefix: 'WANCHI', dash: true, padding: 3 });
+      renderDocNo();
+      window.YanJieDocNo.announce();
+    });
   }
 
   // ---------- 排版与样式 ----------

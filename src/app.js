@@ -58,7 +58,8 @@ const ZOOM_MIN = -3;
 const ZOOM_MAX = 4;
 
 const state = {
-  activeTab: 'translate',
+  // 打开就进报价单：翻译、汇率、世界时间是辅助工具，不该占着首页
+  activeTab: 'quote',
   modules: {},
   online: navigator.onLine,
   toastTimer: null,
@@ -1874,24 +1875,19 @@ let pendingImageTpl = null;
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|bmp|gif)$/i;
 
-/* 图片模板的字段下拉项：跟 image-tpl.js 的 FIELD_LABELS 一一对应 */
+/* 图片模板的字段下拉项：键只列一次，标签来自 src/tpl-fields.js */
+/*
+ * 手工映射下拉框的可选字段。
+ * 标签统一取自 src/tpl-fields.js，这里只保留「键」——不再抄一遍中文，
+ * 否则又会出现「表里改了名、下拉里还是旧名」的分叉（这轮修的就是这个）。
+ *
+ * 为什么不是把表里所有 doc 级字段都列出来：只有 collect() 真的取得到值的字段才配出现在这里。
+ * seller / bank 表里有槽位，但 collect() 目前给空串，列出来就是「绑了也永远空着」。
+ */
+const TPL_FIELD_KEYS = ['docNo', 'date', 'validity', 'buyer', 'destination', 'portLoading', 'tradeTerm', 'payment', 'delivery', 'currency', 'total', 'deposit', 'balance', 'items', 'remarks'];
 const TPL_FIELDS = [
   ['', '不绑定（保留原图文字）'],
-  ['docNo', '单号'],
-  ['date', '日期'],
-  ['validity', '有效期'],
-  ['buyer', '买方 / 客户'],
-  ['destination', '目的港'],
-  ['portLoading', '启运港'],
-  ['tradeTerm', '贸易术语'],
-  ['payment', '付款方式'],
-  ['delivery', '交货期'],
-  ['currency', '币种'],
-  ['total', '合计金额'],
-  ['deposit', '定金'],
-  ['balance', '余款'],
-  ['items', '商品明细（多行）'],
-  ['remarks', '备注'],
+  ...TPL_FIELD_KEYS.map((key) => [key, window.YanJieTplFields ? window.YanJieTplFields.label(key) : key]),
 ];
 
 /* 画布缩图：模板要存进 localStorage，不能把原图直接塞进去 */
@@ -2684,11 +2680,14 @@ async function bootstrap() {
   updateNetworkUi();
   updateClock();
   window.setInterval(updateClock, 15000);
-  activateTab('translate');
+  // 首页 = 报价单；翻译/汇率/时间在后台按需加载，不抢首屏
+  activateTab('quote');
+  localStorage.setItem('yanjie:tab:last', 'quote');
 
-  startModule('translate', 0);
-  startModule('currency', 450);
-  startModule('time', 900);
+  startModule('quote', 0);
+  startModule('translate', 450);
+  startModule('currency', 900);
+  startModule('time', 1350);
   // DeepSeek starts lazily: API mode needs no page load, web mode loads on demand.
   if (window.ChatApp?.getMode?.() === 'web') startModule('chat', 1200);
 

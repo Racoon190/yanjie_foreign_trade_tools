@@ -8,27 +8,19 @@
  * 版式 100% 保真，而且用户点一下就能改字段，导出的 PDF 也是同一张 DOM。
  */
 (function () {
-  const FIELD_LABELS = {
-    docNo: '单号',
-    date: '日期',
-    validity: '有效期',
-    seller: '卖方',
-    buyer: '买方',
-    destination: '目的港',
-    portLoading: '启运港',
-    tradeTerm: '贸易术语',
-    payment: '付款方式',
-    delivery: '交货期',
-    bank: '银行信息',
-    total: '合计金额',
-    deposit: '定金',
-    balance: '余款',
-    qty: '数量',
-    unitPrice: '单价',
-    items: '商品明细（多行）',
-    remarks: '备注',
-    currency: '币种',
-  };
+  /*
+   * 标签与字段名都来自统一字段表 src/tpl-fields.js——这里不再自己抄一份。
+   * 之前这 20 条和 electron/template-ai.js 的字段名对不上（piNo/docNo、
+   * portDestination/destination、paymentTerms/payment），结果是 AI 认得的字段纸面接不住。
+   */
+  const F = (typeof window !== 'undefined' && window.YanJieTplFields) || null;
+  const FIELD_LABELS = F ? F.labels() : {};
+
+  /** 字段 → 中文标签。表在就用表，表没加载（脚本顺序错了）就退回键名，不崩。 */
+  function labelOf(key) {
+    if (F && typeof F.label === 'function') return F.label(key);
+    return FIELD_LABELS[key] || String(key || '');
+  }
 
   function text(id) {
     return document.getElementById(id)?.textContent?.trim() || '';
@@ -112,6 +104,12 @@
   }
 
   function blockHtml(block, data) {
+    /*
+     * 老模板里 block.field 存的是旧写法（piNo / portDestination / paymentTerms），
+     * 而 collect() 返回的是规范名（docNo / destination / payment）。
+     * 不归一就会「标签显示对了、值永远空着」——比报错更难发现。
+     */
+    const fieldKey = (F && typeof F.canonical === 'function' && F.canonical(block.field)) || block.field;
     const currency = data.currency || 'USD';
     const style = [
       `left:${block.x}%`,
@@ -122,12 +120,10 @@
     ].join(';');
     const align = block.align === 'right' ? 'right' : block.align === 'center' ? 'center' : 'left';
 
-    if (block.field === 'items') {
+    if (fieldKey === 'items') {
       const lines = itemLines(data.items || []);
       if (!lines.length) {
-        return `<div class="imgtpl-block is-empty" style="${style};text-align:${align}" data-block="${block.id}">${escapeHtml(
-          FIELD_LABELS.items
-        )}</div>`;
+        return `<div class="imgtpl-block is-empty" style="${style};text-align:${align}" data-block="${block.id}">${escapeHtml(labelOf('items'))}</div>`;
       }
       const rows = lines
         .map(
@@ -140,9 +136,9 @@
       return `<div class="imgtpl-block imgtpl-items" style="${style}" data-block="${block.id}">${rows}</div>`;
     }
 
-    const raw = data[block.field];
+    const raw = data[fieldKey];
     const shown = Array.isArray(raw) ? '' : String(raw || '');
-    const label = FIELD_LABELS[block.field] || block.field;
+    const label = labelOf(fieldKey);
     if (!shown) {
       return `<div class="imgtpl-block is-empty" style="${style};text-align:${align}" data-block="${block.id}">${escapeHtml(
         label
@@ -239,6 +235,6 @@
     paint,
     applyAll,
     collect,
-    label: (key) => FIELD_LABELS[key] || key,
+    label: labelOf,
   };
 })();

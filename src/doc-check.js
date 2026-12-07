@@ -296,7 +296,7 @@
       );
     }
     if (Math.abs(round2(deposit + balance) - total) > 0.02) {
-      out.push(issue('error', '定金与余款加起来不等于总额', `${money(deposit, model.currency)} + ${money(balance, model.currency)} ≠ ${money(total, model.currency)}`, ''));
+      out.push(issue('error', '定金与尾款加起来不等于总额', `${money(deposit, model.currency)} + ${money(balance, model.currency)} ≠ ${money(total, model.currency)}`, ''));
     }
     const bank = model.bank || {};
     if (blank(bank.accountNo)) out.push(issue('warn', '收款账号未填', 'PI 上没有账号，客户无法安排付款', '#settingsBankPaste'));
@@ -388,7 +388,7 @@
       交货期: model.delivery,
       定金比例: model.depositPct,
       定金: model.deposit,
-      余款: model.balance,
+      尾款: model.balance,
       货物: (model.items || []).slice(0, 12).map((item) => ({
         名称: item.description || item.name || '',
         规格: item.spec || '',

@@ -2469,3 +2469,932 @@ textarea.is-flash {
   font-weight: 400;
   white-space: nowrap;
 }
+
+/* ---- 散杂 / 滚装船运费计算器（工具，不进纸面） ---- */
+.quote-freight-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 1px solid #d8ded7;
+  border-radius: 7px;
+  background: #fff;
+  color: #5c6b63;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.quote-freight-toggle:hover { border-color: rgba(var(--accent-rgb), 0.35); color: var(--accent-deep); }
+
+.quote-freight-toggle[aria-pressed='true'] {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.07);
+  color: var(--accent-deep);
+}
+
+.quote-freight-switch {
+  position: relative;
+  width: 20px;
+  height: 11px;
+  border-radius: 999px;
+  background: #cfd6cf;
+  transition: background 150ms ease;
+}
+
+.quote-freight-switch::after {
+  content: '';
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 150ms ease;
+}
+
+.quote-freight-toggle[aria-pressed='true'] .quote-freight-switch { background: var(--accent); }
+.quote-freight-toggle[aria-pressed='true'] .quote-freight-switch::after { transform: translateX(9px); }
+
+.quote-freight {
+  margin: 12px 0 14px;
+  border: 1px solid #e2e7e1;
+  border-radius: 8px;
+  background: #fbfcfa;
+}
+
+.quote-freight[hidden] { display: none; }
+
+.quote-freight-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #e8ece7;
+}
+
+.quote-freight-title { display: flex; min-width: 0; flex-direction: column; }
+.quote-freight-title strong { color: #2a3a32; font-size: 10.5px; font-weight: 700; }
+.quote-freight-title em { color: #98a19b; font-size: 8.5px; font-style: normal; }
+
+.quote-freight-modes {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 6px;
+  background: #eef2ee;
+}
+
+.quote-freight-modes button {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #5c6b63;
+  font-size: 8.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quote-freight-modes button.is-active {
+  background: #fff;
+  color: #21402f;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(18, 53, 44, 0.08);
+}
+
+.quote-freight-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.qf-col-name { width: 33%; }
+.qf-col-vol { width: 13%; }
+.qf-col-wt { width: 13%; }
+.qf-col-billable { width: 12%; }
+.qf-col-rate { width: 16%; }
+.qf-col-amount { width: 13%; }
+
+.quote-freight-table th {
+  padding: 5px 5px;
+  border-bottom: 1px solid #e8ece7;
+  color: #7b8a82;
+  font-size: 8.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quote-freight-table th small {
+  display: block;
+  margin-top: 1px;
+  color: #a3aea7;
+  font-size: 7.5px;
+  font-weight: 400;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 表头是「名称 + 单位」两层，单位独占一行；名称本身不换行，避免被挤成断字 */
+.quote-freight-table th { line-height: 1.25; }
+
+.quote-freight-table td {
+  padding: 3px 5px;
+  border-bottom: 1px solid #f0f3ef;
+  font-size: 9px;
+  color: #33443b;
+  vertical-align: middle;
+}
+
+.quote-freight-table td.qf-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.qf-name { display: flex; min-width: 0; align-items: baseline; gap: 3px; }
+.qf-name b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.qf-name span { flex: none; color: #8a968f; font-size: 8px; }
+
+.quote-freight-table input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px 4px;
+  border: 1px solid #e0e5df;
+  border-radius: 4px;
+  background: #fff;
+  color: #22352c;
+  font-size: 9px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-freight-table input:focus { border-color: rgba(var(--accent-rgb), 0.5); outline: none; }
+
+.quote-freight-table tfoot td {
+  padding: 5px;
+  border-top: 1px solid #e2e7e1;
+  border-bottom: 0;
+  background: #f4f7f3;
+  font-size: 9px;
+  font-weight: 600;
+  color: #21402f;
+  white-space: nowrap;
+}
+
+.qf-total-label small { display: block; color: #93a09a; font-size: 8px; font-weight: 400; }
+.qf-total-amount { color: var(--accent-deep); }
+
+.quote-freight-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid #e8ece7;
+  background: #fdf4ef;
+  color: #9c5330;
+  font-size: 8.5px;
+}
+
+.quote-freight-note[hidden] { display: none; }
+
+.quote-freight-tip {
+  margin: 0;
+  padding: 6px 10px 7px;
+  color: #98a19b;
+  font-size: 8px;
+}
+
+.quote-freight-auto {
+  margin-top: 2px;
+  color: var(--accent-deep);
+  font-size: 8px;
+  font-style: normal;
+}
+
+.quote-freight-auto[hidden] { display: none; }
+
+#quoteFreight[readonly] { background: #f6f7f4; color: #6e7c75; cursor: default; }
+
+
+
+/* 表尾折合段：整行跨 6 列，USD 报价不出现 */
+.qf-fx-row td {
+  padding: 5px;
+  border-top: 1px dashed #dfe6df;
+  border-bottom: 0;
+  background: #f8faf6;
+  color: #3c5a4a;
+  font-size: 8.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.qf-fx-row .qf-fx-main { margin-right: 6px; font-weight: 600; }
+.qf-fx-row small { color: #93a09a; font-size: 8px; }
+
+.qf-fx-row.is-warn td {
+  background: #fdf4ef;
+  color: #9c5330;
+  font-weight: 600;
+}
+
+.qf-total-amount.is-muted { color: #a8b2ac; }
+
+.quote-freight-fx {
+  margin-top: 2px;
+  color: #7d8b84;
+  font-size: 8px;
+  font-style: normal;
+  line-height: 1.35;
+}
+
+.quote-freight-fx span { display: block; white-space: nowrap; }
+
+.quote-freight-fx[hidden] { display: none; }
+
+
+/* ---- 定金可退 / 不可退 开关（PI 付款与条款区，紧跟定金比例） ---- */
+.quote-deposit-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid #dce2db;
+  border-radius: 999px;
+  background: #fff;
+  color: #5c6b63;
+  font-size: 8.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.quote-deposit-toggle:hover { border-color: rgba(var(--accent-rgb), 0.4); color: var(--accent-deep); }
+
+.quote-deposit-toggle.is-on {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.07);
+  color: var(--accent-deep);
+}
+
+.quote-deposit-switch {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 12px;
+  border-radius: 999px;
+  background: #cfd6cf;
+  transition: background 150ms ease;
+}
+
+.quote-deposit-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 150ms ease;
+}
+
+.quote-deposit-toggle.is-on .quote-deposit-switch { background: var(--accent); }
+.quote-deposit-toggle.is-on .quote-deposit-switch::after { transform: translateX(10px); }
+
+.quote-deposit-hint {
+  color: #8a968f;
+  font-size: 8px;
+  font-style: normal;
+  line-height: 1.35;
+}
+
+/* 返还期限（工作日）：仅可退模式出现，不可退模式 hidden 不占位 */
+.quote-deposit-days {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  color: #5c6b63;
+  font-size: 8.5px;
+  white-space: nowrap;
+}
+
+.quote-deposit-days[hidden] { display: none; }
+.quote-deposit-days span { flex: none; }
+.quote-deposit-days small { flex: none; color: #93a09a; font-size: 8px; }
+
+.quote-deposit-days input {
+  width: 58px;
+  padding: 3px 6px;
+  border: 1px solid #dce2db;
+  border-radius: 5px;
+  background: #fff;
+  color: #22352c;
+  font-size: 9px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-deposit-days input:focus { border-color: rgba(var(--accent-rgb), 0.5); outline: none; }
+.quote-deposit-days input::placeholder { color: #b3bdb7; text-align: left; }
+
+.quote-deposit-hint.is-warn { color: #9c5330; }
+.quote-deposit-hint[hidden] { display: none; }
+
+/* ---------- HS 编码反查面板（任务 #55；配色与间距待 #56 统一定稿） ---------- */
+
+.quote-hs-wrap {
+  position: relative;
+  flex: 0 0 104px;
+}
+
+.hs-lookup-btn {
+  margin-left: 5px;
+  padding: 1px 5px;
+  border: 1px solid #cfd9d2;
+  border-radius: 5px;
+  background: #f4f8f5;
+  color: #2f6551;
+  font-family: var(--font);
+  font-size: 8px;
+  line-height: 1.5;
+  cursor: pointer;
+  vertical-align: 1px;
+}
+
+.hs-lookup-btn:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: #eaf3ed;
+}
+
+.hs-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  width: 430px;
+  max-width: calc(100vw - 80px);
+  padding: 9px 10px 7px;
+  border: 1px solid #d8e0da;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 26px rgba(31, 77, 61, 0.16);
+}
+
+.hs-panel-head {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.hs-query {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid #e3e6df;
+  border-radius: 6px;
+  outline: 0;
+  color: #28372f;
+  font-family: var(--font);
+  font-size: 11px;
+}
+
+.hs-query:focus {
+  border-color: rgba(var(--accent-rgb), 0.55);
+}
+
+.hs-btn {
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid #d8e0da;
+  border-radius: 6px;
+  background: #f7faf8;
+  color: #33544a;
+  font-family: var(--font);
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hs-btn:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+}
+
+.hs-btn-go {
+  background: #1f4d3d;
+  border-color: #1f4d3d;
+  color: #fff;
+}
+
+.hs-btn-go:hover {
+  background: #26604c;
+}
+
+.hs-btn-x {
+  padding: 0 7px;
+  color: #8b988f;
+}
+
+.hs-btn-primary {
+  background: #1f4d3d;
+  border-color: #1f4d3d;
+  color: #fff;
+}
+
+.hs-panel-body {
+  margin-top: 7px;
+}
+
+.hs-rows {
+  max-height: 250px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.hs-row {
+  display: block;
+  width: 100%;
+  padding: 6px 7px;
+  border: 0;
+  border-bottom: 1px solid #f0f3ef;
+  border-radius: 6px;
+  background: transparent;
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hs-row:hover {
+  background: #f4f8f5;
+}
+
+.hs-row.is-pending {
+  background: #eaf3ed;
+}
+
+.hs-row-top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.hs-row-code {
+  color: #1f4d3d;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.hs-row.is-expired .hs-row-code {
+  color: #8a7a4a;
+}
+
+.hs-row-badge {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #fbf3dc;
+  color: #8a6d1f;
+  font-size: 8px;
+  font-style: normal;
+}
+
+.hs-row-hits {
+  margin-left: auto;
+  color: #a7b2ab;
+  font-size: 8px;
+  font-style: normal;
+}
+
+.hs-row-name {
+  display: block;
+  margin-top: 2px;
+  color: #28372f;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.hs-row-sub,
+.hs-row-meta {
+  display: block;
+  margin-top: 1px;
+  color: #939e97;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.hs-confirm {
+  margin-bottom: 6px;
+  padding: 7px 8px;
+  border: 1px solid #f0d9a8;
+  border-radius: 8px;
+  background: #fdf8ec;
+}
+
+.hs-confirm p {
+  margin: 0;
+  color: #7a5f22;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.hs-confirm b {
+  color: #4c3d12;
+}
+
+.hs-confirm-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hs-hint {
+  margin: 0;
+  padding: 5px 2px;
+  color: #5c6b64;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 取数失败/无匹配一律用弱化灰，不用红色：这不是错误，只是没有数据 */
+.hs-hint-soft {
+  color: #a0aba4;
+}
+
+.hs-foot {
+  margin: 6px 0 0;
+  padding-top: 5px;
+  border-top: 1px solid #f0f3ef;
+  color: #a7b2ab;
+  font-size: 8px;
+  line-height: 1.4;
+}
+
+/* ==========================================================================
+   港口红绿灯 / 特殊情况告警 / 预估船期（任务 #56）
+   数据只来自 window.Extern，只进面板、不进纸面。
+   灰灯 = 无数据，绝不当绿灯用（EXTERN-CONTRACT 2.1 硬约束）
+   ========================================================================== */
+
+.port-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: #8b988f;
+  font-size: 10.5px;
+  font-style: normal;
+  line-height: 1.3;
+  cursor: default;
+  user-select: none;
+}
+
+.port-st b {
+  font-weight: 500;
+}
+
+.port-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #c3cbc5;
+}
+
+.port-dot[data-level="green"] { background: #2f8a5f; box-shadow: 0 0 0 2px rgba(47, 138, 95, 0.14); }
+.port-dot[data-level="yellow"] { background: #c99320; box-shadow: 0 0 0 2px rgba(201, 147, 32, 0.16); }
+.port-dot[data-level="red"] { background: #c04a34; box-shadow: 0 0 0 2px rgba(192, 74, 52, 0.16); }
+.port-dot[data-level="unknown"] { background: #c3cbc5; }
+
+.port-st[data-level="green"] b { color: #2c7a5c; }
+.port-st[data-level="yellow"] b { color: #96700f; }
+.port-st[data-level="red"] b { color: #b0402c; }
+.port-st[data-level="unknown"] b { color: #98a29c; }
+
+.port-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.port-extra > [hidden] {
+  display: none;
+}
+
+.port-alert {
+  display: block;
+  padding: 9px 11px;
+  border: 1px solid #ecd9b8;
+  border-radius: 8px;
+  background: #fffaf0;
+  color: #7a5a1e;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.port-alert > b {
+  display: block;
+  margin-bottom: 3px;
+  color: #8a5d0e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.port-alert ul {
+  margin: 0;
+  padding-left: 15px;
+}
+
+.port-alert li {
+  margin: 0 0 2px;
+}
+
+.port-alert .port-alert-note {
+  display: block;
+  margin-top: 4px;
+  color: #9a7c47;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.port-eta {
+  display: block;
+  padding: 9px 11px;
+  border: 1px solid #e2e8e1;
+  border-radius: 8px;
+  background: #f5f8f5;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #3b4d43;
+}
+
+.port-eta-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.port-eta-head > b {
+  color: #22503f;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.port-eta-head > span {
+  color: #52655a;
+}
+
+.port-eta-badge {
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: #e8efea;
+  color: #55705f;
+  font-size: 9.5px;
+  font-style: normal;
+}
+
+.port-eta-badge[data-confidence="low"] {
+  background: #fbf0e4;
+  color: #97633a;
+}
+
+.port-eta-basis {
+  display: block;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed #dde5de;
+  color: #85948b;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+.port-eta.is-fail .port-eta-head > b {
+  color: #97633a;
+}
+
+/* 悬停浮层：pointer-events 关掉，永不吃鼠标事件，避免「一移进去就消失/闪跳」 */
+.port-tip {
+  position: fixed;
+  z-index: 9999;
+  width: max-content;
+  max-width: 360px;
+  padding: 10px 12px;
+  border: 1px solid #e2e7e1;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(22, 42, 34, 0.14);
+  color: #33453c;
+  font-size: 11px;
+  line-height: 1.55;
+  pointer-events: none;
+}
+
+.port-tip[hidden] {
+  display: none;
+}
+
+.port-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.port-tip-head > b {
+  color: #1f3b2f;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.port-tip-head > span {
+  color: #98a29c;
+  font-size: 9.5px;
+}
+
+.port-tip-level {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.port-tip-level[data-level="green"] { color: #2c7a5c; }
+.port-tip-level[data-level="yellow"] { color: #96700f; }
+.port-tip-level[data-level="red"] { color: #b0402c; }
+.port-tip-level[data-level="unknown"] { color: #8b988f; }
+
+.port-tip-detail {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #f6f8f6;
+  color: #40544a;
+  font-size: 10.5px;
+}
+
+.port-tip-meta {
+  margin-top: 3px;
+  color: #8b988f;
+  font-size: 10px;
+}
+
+.port-tip-meta.is-warn {
+  color: #96700f;
+}
+
+.port-tip-sec {
+  margin: 8px 0 4px;
+  padding-top: 6px;
+  border-top: 1px dashed #e4e9e3;
+  color: #8a978f;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+}
+
+.port-tip-ev {
+  margin-top: 5px;
+}
+
+.port-tip-ev > b {
+  display: block;
+  color: #40544a;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.port-tip-ev > b.is-danger {
+  color: #b0402c;
+}
+
+.port-tip-ev > b.is-pending {
+  color: #96700f;
+  font-weight: 500;
+}
+
+.port-tip-ev > span {
+  display: block;
+  color: #7d8b83;
+  font-size: 10px;
+}
+
+.port-tip-ev > span.port-tip-desc {
+  margin: 2px 0;
+  color: #55685d;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.port-tip-ev > span.is-note {
+  color: #9aa6a0;
+  font-size: 9.5px;
+}
+
+.port-tip-cand {
+  margin-top: 4px;
+  color: #7d8b83;
+  font-size: 10px;
+}
+
+/* ==========================================================================
+   保险费计算器（任务 #78）：与运费计算器同构，开关在 02 区标题行
+   开关默认关；关掉不清零已填保险费；EXW/FOB 下置灰并说明由买方投保
+   ========================================================================== */
+
+.quote-freight-toggle[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+  border-color: rgba(51, 70, 60, 0.1);
+  color: #98a19b;
+}
+
+.quote-insurance-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+
+.quote-insurance-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 10px 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #f4f8f4;
+  border: 1px solid #e4eae2;
+}
+
+.quote-insurance-readout > span {
+  color: #7d8b83;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quote-insurance-readout > b {
+  flex: none;
+  color: #22402f;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.quote-insurance-hint {
+  display: block;
+  margin: 0 10px 10px;
+  color: #98a19b;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.45;
+}
+
+.quote-insurance-hint[hidden] { display: none; }
+
+.quote-insurance-hint.is-warn { color: #b0603a; }
+
+.quote-freight-close {
+  margin-left: auto;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(51, 70, 60, 0.14);
+  border-radius: 6px;
+  background: #fff;
+  color: #7d8b83;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.quote-freight-close:hover { color: #b0402c; border-color: rgba(176, 64, 44, 0.4); }
+
+/* 缺词的语种：列表里照常出现，但点不动，且写明还缺几项（#76） */
+.quote-lang-toggle > button[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.quote-insurance-base {
+  display: block;
+  margin: 0 10px 6px;
+  color: #8a978f;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.45;
+}
+
+.quote-insurance-base[hidden] { display: none; }

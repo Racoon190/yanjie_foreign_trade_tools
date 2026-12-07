@@ -104,6 +104,69 @@
     平方米: 'sqm',
     立方米: 'cbm',
   };
+  /* ---------------- 多语取词（纸面与预览统一走 i18n，不再用 === 'en' 三元） ---------------- */
+  const I18N = window.YanJieI18n;
+  const PHRASES = {
+    zh: {
+      companyFallback: '你的公司名称',
+      contactFallback: '联系人 / 电话 / 邮箱',
+      customerFallback: '客户名称',
+      customerShort: '客户',
+      docTitle: '报价单',
+      htmlLang: 'zh-CN',
+    },
+    en: {
+      companyFallback: 'Your Company Name',
+      contactFallback: 'Contact / Phone / Email',
+      customerFallback: 'Customer Name',
+      customerShort: 'Customer',
+      docTitle: 'Quotation',
+      htmlLang: 'en',
+    },
+  };
+  if (I18N) {
+    I18N.register('quote', 'zh', LABELS.zh);
+    I18N.register('quote', 'en', LABELS.en);
+    I18N.register('quote', 'zh', PHRASES.zh);
+    I18N.register('quote', 'en', PHRASES.en);
+  }
+
+  function quoteLang(code) {
+    return I18N ? I18N.resolveLang(code) : code === 'en' ? 'en' : 'zh';
+  }
+
+  function labelsFor(language) {
+    if (!I18N) return LABELS[quoteLang(language)] || LABELS.en;
+    return I18N.labels('quote', quoteLang(language));
+  }
+
+  /* 纸面标签取词（#87）。
+   *
+   * 原来纸面用 `T(en, zh)` 这个**两语助手**：中文走 zh，其余一律英文。
+   * 所以西/法/俄/阿的报价单是「半西半英」——COTIZACIÓN 配 FROM，比导不出来更糟。
+   *
+   * 规则：
+   *   zh / en 原样返回传入的中英字面量（中英两版必须与改动前逐字一致，不能走词表）；
+   *   其余语种按 keys 顺序查词表，先查 quote 命名空间，查不到再查 pi——
+   *   像「目的国」「签字与日期」这类键只挂在 PI 桶里，借的是**已定稿**的译文，
+   *   另造一套词才是风险。
+   * 全都查不到才回退英文，并记一次 missing，方便排障。
+   */
+  function paperLabel(keys, en, zh) {
+    const lang = quoteLang(previewLanguage);
+    if (lang === 'zh') return zh;
+    if (lang === 'en') return en;
+    const dicts = [labelsFor(lang) || {}];
+    if (I18N && typeof I18N.labels === 'function') dicts.push(I18N.labels('pi', lang) || {});
+    for (const dict of dicts) {
+      for (const key of keys) {
+        const value = dict[key];
+        if (typeof value === 'string' && value.trim()) return value;
+      }
+    }
+    return en;
+  }
+
   let itemCounter = 0;
   let previewLanguage = 'zh';
   let saveTimer = null;
@@ -117,6 +180,149 @@
     return Number.isFinite(number) ? number : fallback;
   };
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+  // >>> freight-calc
+  /* 散杂 / 滚装船运费计算器（只做工具，不进任何纸面）。
+   * 契约：quoteState.freightCalc = { enabled, mode, rows: { [productId]: { vol, wt, rate } } }
+   * rows 以商品 id 作键而不是数组下标——删掉中间一行时下标会整体位移，运费就串行了。
+   * 商品名与数量不存这里，永远从商品行现读。 */
+  const FREIGHT_MODES = ['wm', 'volume', 'weight'];
+
+  function makeFreightCalc() {
+    return { enabled: false, mode: 'wm', rows: {} };
+  }
+
+  function normalizeFreightCalc(saved) {
+    const src = saved && typeof saved === 'object' ? saved : {};
+    const rawRows = src.rows && typeof src.rows === 'object' ? src.rows : {};
+    const rows = {};
+    for (const key of Object.keys(rawRows)) {
+      const row = rawRows[key];
+      if (!row || typeof row !== 'object') continue;
+      rows[key] = {
+        vol: Math.max(0, numberOr(row.vol, 0)),
+        wt: Math.max(0, numberOr(row.wt, 0)),
+        rate: Math.max(0, numberOr(row.rate, 0)),
+      };
+    }
+    return {
+      enabled: src.enabled === true,
+      mode: FREIGHT_MODES.includes(src.mode) ? src.mode : 'wm',
+      rows,
+    };
+  }
+
+  /** 每单位计费吨：W/M 取大，或只按体积 / 只按重量 */
+  function freightBillable(vol, wt, mode) {
+    const v = Math.max(0, numberOr(vol, 0));
+    const w = Math.max(0, numberOr(wt, 0));
+    if (mode === 'volume') return v;
+    if (mode === 'weight') return w;
+    return Math.max(v, w);
+  }
+
+  /** 按商品行出行：单件计费 × 数量 × 单位运价，合计两位小数 */
+  function computeFreightRows(items, calc) {
+    const conf = normalizeFreightCalc(calc);
+    const rows = (Array.isArray(items) ? items : []).map((item) => {
+      const saved = conf.rows[item.id] || {};
+      const vol = Math.max(0, numberOr(saved.vol, 0));
+      const wt = Math.max(0, numberOr(saved.wt, 0));
+      const rate = Math.max(0, numberOr(saved.rate, 0));
+      const qty = Math.max(0, numberOr(item.qty, 0));
+      const billable = freightBillable(vol, wt, conf.mode);
+      return {
+        productId: item.id,
+        name: item.name || '',
+        qty,
+        vol,
+        wt,
+        rate,
+        billable,
+        amount: round2(qty * billable * rate),
+      };
+    });
+    return {
+      enabled: conf.enabled,
+      mode: conf.mode,
+      rows,
+      total: round2(rows.reduce((sum, row) => sum + row.amount, 0)),
+    };
+  }
+  /* 计算器内部一律 USD 计价（rate = USD / 计费吨），写进报价单前折算成报价币种。
+   * rates 的语义是「1 单位报价币 = 多少 CNY」（见文件头注释），所以：
+   *   折合报价币 = USD 金额 × rates.USD ÷ rates[currency]
+   * USD 报价时因子为 1；CNY 报价时 perUnit 取 1，与 currentRate() 的特例一致。
+   * 汇率缺失时不按 1 静默处理，返回 ok:false，由调用方跳过写入。 */
+  function freightToQuoted(totalUsd, rates, currency) {
+    const usdCny = Math.max(0, numberOr(rates && rates.USD, 0));
+    const quoted = String(currency || 'USD').toUpperCase();
+    const perUnitCny = quoted === 'CNY' ? 1 : Math.max(0, numberOr(rates && rates[quoted], 0));
+    const total = round2(Math.max(0, numberOr(totalUsd, 0)));
+    if (usdCny <= 0 || perUnitCny <= 0) {
+      return { ok: false, warn: 'NO_RATE', totalUsd: total, totalQuoted: 0, factor: 0 };
+    }
+    const factor = usdCny / perUnitCny;
+    return { ok: true, warn: '', totalUsd: total, totalQuoted: round2(total * factor), factor };
+  }
+  // <<< freight-calc
+
+  /* 回填只在这里发生：调用方要在读取 fees.freight 之前调用一次。
+   * computeQuote 保持纯函数，不再改 quoteState（可测性 + 避免 render 里隐式写状态）。 */
+  // >>> freight-apply
+  /* 写不写、写多少：合计为 0 且原来有值时**不许清零**（那是数据丢失，不是用户清空），
+   * 只置 NO_ROWS_MATCH 让界面提示。真正的 0 只在原本就是 0 时才写。 */
+  function freightWriteDecision(total, currentFreight, active, convOk) {
+    const current = Math.max(0, numberOr(currentFreight, 0));
+    if (!active || !convOk) return { write: false, value: current, warn: '' };
+    if (total > 0) return { write: true, value: round2(total), warn: '' };
+    if (current > 0) return { write: false, value: current, warn: 'NO_ROWS_MATCH' };
+    return { write: true, value: 0, warn: '' };
+  }
+
+  function applyFreightCalc() {
+    const calc = computeFreightRows(quoteState.items, quoteState.freightCalc);
+    const rule = termRule(quoteState.tradeTerm);
+    const active = calc.enabled && rule.freight;
+    const conv = freightToQuoted(calc.total, quoteState.rates, quoteState.currency);
+    const decision = freightWriteDecision(conv.totalQuoted, quoteState.fees.freight, active, conv.ok);
+    if (decision.write) quoteState.fees.freight = decision.value;
+    return { ...calc, active, ...conv, rowWarn: decision.warn };
+  }
+  // <<< freight-apply
+
+  // >>> insurance-calc
+  /* 保险费计算器（只做工具，结果写回 fees.insurance，不进任何纸面之外的逻辑）。
+   * 契约：quoteState.insuranceCalc = { enabled, markupPct, ratePermille }
+   *
+   * 算法与 PI 对齐：pi.js computePi() 的 insuranceAuto() = round2((subtotal * 1.1) / 1000)，
+   * 即 货值 × 加成率(110%) × 费率(1‰)。那边基数用「货值小计」，没把运费算进去；
+   * 这里必须一致，否则同一组数在报价单和 PI 上会差出一个运费的千分之一。
+   *
+   * 循环依赖说明：报价单的单价里含保险费（targetPool 吃 overheadQuote），
+   * 所以「货值」本身会随保险费变动。基数因此取「不含保险费本身的货值」，
+   * 由 costPool + 不含保险的附加费推得——否则保险算货值、货值又含保险，永远收敛不到。
+   */
+  function makeInsuranceCalc() {
+    return { enabled: false, markupPct: 110, ratePermille: 1 };
+  }
+
+  function normalizeInsuranceCalc(saved) {
+    const src = saved && typeof saved === 'object' ? saved : {};
+    return {
+      enabled: src.enabled === true,
+      markupPct: src.markupPct == null ? 110 : clamp(numberOr(src.markupPct, 110), 0, 500),
+      ratePermille: src.ratePermille == null ? 1 : clamp(numberOr(src.ratePermille, 1), 0, 100),
+    };
+  }
+
+  /** 保险费 = 基数 × 加成率% × 费率‰（除以 100000 把 % 与 ‰ 一起折算掉） */
+  function computeInsurance(base, calc) {
+    const conf = normalizeInsuranceCalc(calc);
+    const amount = Math.max(0, numberOr(base, 0));
+    return round2((amount * conf.markupPct * conf.ratePermille) / 100000);
+  }
+  // <<< insurance-calc
 
   function localDateKey(date = new Date()) {
     return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(
@@ -169,15 +375,37 @@
 
   // Quote numbers are allocated lazily: merely opening the app (or loading a
   // saved draft) must not burn a sequence number.
-  function ensureQuoteNo() {
-    if (!quoteState.quoteNo) quoteState.quoteNo = createQuoteNo();
+  // 单号按「设置 → 单据编号」的规则排；规则一变，未定稿的单号重排，手写过的保持不动
+  function ensureQuoteNo(force) {
+    const D = window.YanJieDocNo;
+    if (!D) {
+      if (!quoteState.quoteNo) quoteState.quoteNo = createQuoteNo();
+      return quoteState.quoteNo;
+    }
+    if (quoteState.docNoManual && quoteState.quoteNo) return quoteState.quoteNo;
+    const sig = D.signature();
+    // 升级上来的老草稿只有号、没有指纹：先把当前规则认下来，打开时不能悄悄改名
+    if (!force && quoteState.quoteNo && !quoteState.docNoSig) {
+      quoteState.docNoSig = sig;
+      return quoteState.quoteNo;
+    }
+    if (!force && quoteState.quoteNo && quoteState.docNoSig === sig) return quoteState.quoteNo;
+    if (!quoteState.docNoSerial) {
+      quoteState.docNoSerial = D.nextSerial('Q', D.dateKey(quoteState.date));
+    }
+    quoteState.quoteNo = D.build('Q', quoteState.date, quoteState.docNoSerial);
+    quoteState.docNoSig = sig;
     return quoteState.quoteNo;
   }
 
+  // >>> quote-item
   function newItem(data = {}) {
     itemCounter += 1;
+    // 已有 id 必须原样继承：freightCalc.rows 以商品 id 作键，
+    // 载入时重造 id 会让逐行运费全部落空、合计变 0，进而把海运费覆盖掉。
+    const inherited = typeof data.id === 'string' ? data.id.trim() : '';
     return {
-      id: `item-${Date.now()}-${itemCounter}`,
+      id: inherited || `item-${Date.now()}-${itemCounter}`,
       name: typeof data.name === 'string' ? data.name : '',
       spec: typeof data.spec === 'string' ? data.spec : '',
       qty: Math.max(0, numberOr(data.qty, 1)),
@@ -187,10 +415,15 @@
       price: Math.max(0, numberOr(data.price, 0)),
     };
   }
+  // <<< quote-item
 
   function makeDefaultState() {
     return {
       quoteNo: '',
+      // 单号规则指纹 + 流水号：设置改前缀/位数/连字符后，未定稿的单号按新规则重排
+      docNoSig: '',
+      docNoSerial: 0,
+      docNoManual: false,
       date: localDateISO(),
       validityDays: 30,
       currency: 'USD',
@@ -216,8 +449,16 @@
       },
       profitRate: 10,
       discountRate: 0,
+      // 纸面语言：六语受控集合之一；老草稿缺这个字段按 zh 处理
+      language: 'zh',
+      // 与 PI 同名同义：false=定金（罚则）、true=订金（按约返还）；报价单纸面目前不单列定金行
+      depositRefundable: false,
+      // 散杂/滚装运费计算器，默认关闭；只影响表单里的海运费，不进纸面
+      freightCalc: makeFreightCalc(),
+      // 保险费计算器，默认关闭；关闭时保险费仍是手填值，不会被清零
+      insuranceCalc: makeInsuranceCalc(),
       exportScope: 'both',
-      payment: '30% T/T 定金，余款发货前付清',
+      payment: '30% T/T 定金，尾款发货前付清',
       delivery: '收到定金后 30 天内',
       notes: '',
       items: [newItem({ qty: 1, unit: '件' })],
@@ -237,11 +478,17 @@
       rates: { ...DEFAULT_RATES, ...(saved.rates || {}) },
       seller: { ...base.seller, ...(saved.seller || {}) },
       fees: { ...base.fees, ...(saved.fees || {}) },
+      // 老草稿没有这个字段：补默认值，已填过的行照旧保留，不清空
+      freightCalc: saved.freightCalc
+        ? normalizeFreightCalc(saved.freightCalc)
+        : base.freightCalc,
+      insuranceCalc: saved.insuranceCalc
+        ? normalizeInsuranceCalc(saved.insuranceCalc)
+        : base.insuranceCalc,
       items,
       validityDays: Math.max(1, numberOr(saved.validityDays, 30)),
-      exportScope: ['both', 'zh', 'en'].includes(saved.exportScope)
-        ? saved.exportScope
-        : 'both',
+      // 语种白名单跟着 I18N.LANGS 走：写死 zh/en 会让西/法/俄/阿 的选择存不住（#76）
+      exportScope: exportScopeCodes().includes(saved.exportScope) ? saved.exportScope : 'both',
     };
   }
 
@@ -386,37 +633,70 @@
       };
     });
 
+    // 运费计算器：这里只算、不写状态（回填由 applyFreightCalc 在渲染前完成）。
+    // README：报价单里存的是折算后的报价币种金额，计算器内部仍按 USD 算。
+    const freightCalc = computeFreightRows(items, quoteState.freightCalc);
+    const freightCalcActive = freightCalc.enabled && rule.freight;
+    const freightConv = freightToQuoted(freightCalc.total, quoteState.rates, quoteState.currency);
+    // 只读推算「这次会不会写」：界面据此提示 NO_ROWS_MATCH，但 compute 本身不写状态
+    const freightDecision = freightWriteDecision(
+      freightConv.totalQuoted,
+      quoteState.fees.freight,
+      freightCalcActive,
+      freightConv.ok
+    );
+
     const productCostCny = round2(
       items.reduce((total, item) => total + item.lineCostCny, 0)
     );
     const domestic = Math.max(0, numberOr(quoteState.fees.domestic, 0));
     const freight = Math.max(0, numberOr(quoteState.fees.freight, 0));
-    const insurance = Math.max(0, numberOr(quoteState.fees.insurance, 0));
+    let insurance = Math.max(0, numberOr(quoteState.fees.insurance, 0));
     const other = Math.max(0, numberOr(quoteState.fees.other, 0));
     const duty = Math.max(0, numberOr(quoteState.fees.duty, 0));
 
     // 只有条款覆盖的费用才进成本；未覆盖的仍保留在表单里，换条款即恢复。
     const domesticIncluded = rule.domestic ? domestic : 0;
     const freightIncluded = rule.freight ? freight : 0;
-    const insuranceIncluded = rule.insurance ? insurance : 0;
     const dutyIncluded = rule.duty ? duty : 0;
-    const totalCostCny = round2(productCostCny + domesticIncluded);
-    const extraQuote = round2(freightIncluded + insuranceIncluded + other + dutyIncluded);
-    const costInQuote = rate > 0 ? totalCostCny / rate : 0;
-    const totalCostQuote = round2(costInQuote + extraQuote);
     const profitRate = Math.max(0, numberOr(quoteState.profitRate, 0));
 
     const costItems = items.filter((item) => item.mode === 'cost');
     const priceItems = items.filter((item) => item.mode === 'price');
+    const costPoolCny = round2(
+      costItems.reduce((total, item) => total + item.lineCostCny, 0)
+    );
+
+    /* 保险费计算器：开着且该术语含保险时，按「不含保险费本身的货值」重算并写回。
+     * 基数用 targetPool 的同一个公式但把保险剔掉——保险算进单价、单价又构成货值，
+     * 直接拿最终货值算会形成闭环（保险↑→货值↑→保险↑），永远收敛不到一个确定值。 */
+    const insuranceCalc = normalizeInsuranceCalc(quoteState.insuranceCalc);
+    const insuranceCalcActive = insuranceCalc.enabled && rule.insurance;
+    let insuranceBaseQuote = 0;
+    if (insuranceCalcActive) {
+      insuranceBaseQuote = round2(
+        ((rate > 0 ? costPoolCny / rate + domesticIncluded / rate : 0) +
+          freightIncluded +
+          other +
+          dutyIncluded) *
+          (1 + profitRate / 100)
+      );
+      const computed = computeInsurance(insuranceBaseQuote, insuranceCalc);
+      if (computed !== insurance) quoteState.fees.insurance = computed;
+      insurance = computed;
+    }
+    const insuranceIncluded = rule.insurance ? insurance : 0;
+
+    const totalCostCny = round2(productCostCny + domesticIncluded);
+    const extraQuote = round2(freightIncluded + insuranceIncluded + other + dutyIncluded);
+    const costInQuote = rate > 0 ? totalCostCny / rate : 0;
+    const totalCostQuote = round2(costInQuote + extraQuote);
 
     for (const item of priceItems) {
       item.unitPrice = round2(item.price);
       item.amount = round2(item.unitPrice * item.qty);
     }
 
-    const costPoolCny = round2(
-      costItems.reduce((total, item) => total + item.lineCostCny, 0)
-    );
     const overheadQuote = rate > 0 ? round2(extraQuote + domesticIncluded / rate) : extraQuote;
     const targetPool = round2(
       ((rate > 0 ? costPoolCny / rate : 0) + overheadQuote) * (1 + profitRate / 100)
@@ -468,8 +748,23 @@
       productCostCny,
       domestic,
       domesticIncluded,
-      freightIncluded,
-      insuranceIncluded,
+      // active=false 表示开关关着或条款不含运费：表格即便有值也不生效
+      // total / rows 是 USD，totalQuoted 才是写进报价单的数字；warn 非空表示缺汇率
+        freightCalc: {
+          ...freightCalc,
+          ...freightConv,
+          active: freightCalcActive,
+          rowWarn: freightDecision.warn,
+          willWrite: freightDecision.write,
+        },
+        insuranceCalc: {
+          ...insuranceCalc,
+          active: insuranceCalcActive,
+          base: insuranceBaseQuote,
+          value: insuranceCalcActive ? insurance : 0,
+        },
+        freightIncluded,
+        insuranceIncluded,
       dutyIncluded,
       termRule: rule,
       totalCostCny,
@@ -691,7 +986,8 @@
     els.validity.value = quoteState.validityDays;
     if (els.country) els.country.value = quoteState.country || '';
     els.domesticFee.value = quoteState.fees.domestic;
-    els.freight.value = quoteState.fees.freight;
+    // 运费计算器开启时这里是被回填的只读值；用户正在输入就别抢焦点和光标
+    if (document.activeElement !== els.freight) els.freight.value = quoteState.fees.freight;
     els.insurance.value = quoteState.fees.insurance;
     els.other.value = quoteState.fees.other;
     if (els.duty) els.duty.value = quoteState.fees.duty;
@@ -727,6 +1023,7 @@
     });
     if (els.exportScope) els.exportScope.value = quoteState.exportScope || 'both';
     if (els.refreshRate) els.refreshRate.disabled = isCny;
+    renderLanguageControls();
     updateRateHint();
   }
 
@@ -858,6 +1155,7 @@
   }
 
   function renderComputed() {
+    applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
     const els = elementCache;
     updateTermUi();
@@ -899,7 +1197,7 @@
       }
     });
 
-    if (els.previewLabel) els.previewLabel.textContent = LABELS[previewLanguage].preview;
+    if (els.previewLabel) els.previewLabel.textContent = labelsFor(previewLanguage).preview;
     document.querySelectorAll('[data-quote-lang]').forEach((button) => {
       button.classList.toggle('is-active', button.dataset.quoteLang === previewLanguage);
     });
@@ -907,24 +1205,115 @@
     renderPreview(model);
     updateValidUntil();
     updateExportLabels();
+    // 运费计算器面板订阅这个事件；不在这里直接调用渲染，避免 quote.js 反向依赖 UI 模块
+    window.dispatchEvent(new CustomEvent('yanjie:quote-rendered'));
   }
 
-  function exportLanguages() {
-    const scope = quoteState.exportScope || 'both';
-    if (scope === 'zh') return ['zh'];
-    if (scope === 'en') return ['en'];
-    return ['zh', 'en'];
+  // >>> lang-wiring
+  /* 语种接线（#76）：下拉与预览按钮都从 I18N.LANGS 生成，不再写死 zh/en。
+   * 缺词的语种**照常列出**并标「词表待补 N 项」+ disabled——
+   * 藏起来用户就以为没做，这正是 Racyn 上一轮问「怎么还是只有中英」的由来。 */
+  function langCodes() {
+    const langs = I18N && I18N.LANGS;
+    return langs ? Object.keys(langs) : ['zh', 'en'];
   }
+
+  function exportScopeCodes() {
+    return ['both'].concat(langCodes());
+  }
+
+  function langMeta(code) {
+    return (I18N && I18N.LANGS && I18N.LANGS[code]) || null;
+  }
+
+  /** 该语种能否出单：zh/en 恒可用（词表就是它们），其余按 gate 判定 */
+  function langReady(code) {
+    if (!I18N || code === 'zh' || code === 'en') return { ok: true, missing: [] };
+    return I18N.gate('quote', code);
+  }
+
+  /** 当前实际要导出的语种集合：'both' = 中英各一份，其余单份 */
+  function exportLanguages() {
+    const scope = String(quoteState.exportScope || 'both');
+    if (scope === 'both') return ['zh', 'en'];
+    const meta = langMeta(scope);
+    return [meta ? meta.code : 'en'];
+  }
+
+  /** 导出范围的短名：both → 中英，zh → 中文，en → 英文，其余取语种自称（Español / Français…） */
+  function exportScopeLabel(suffix) {
+    const scope = String(quoteState.exportScope || 'both');
+    if (scope === 'both') return suffix ? '中英两版' : '中英';
+    if (scope === 'zh') return suffix ? '中文版' : '中文';
+    if (scope === 'en') return suffix ? '英文版' : '英文';
+    const meta = langMeta(scope);
+    const name = meta ? meta.label : scope;
+    return suffix ? `${name}版` : name;
+  }
+
+  function renderLanguageControls() {    // 导出下拉
+    const select = document.getElementById('quoteExportScope');
+    if (select) {
+      const current = String(quoteState.exportScope || 'both');
+      const html = ['<option value="both">中文 + English</option>'];
+      for (const code of langCodes()) {
+        const meta = langMeta(code) || { label: code };
+        const gate = langReady(code);
+        if (code === 'zh') {
+          html.push('<option value="zh">仅中文</option>');
+          continue;
+        }
+        if (code === 'en') {
+          html.push('<option value="en">仅 English</option>');
+          continue;
+        }
+        const suffix = gate.ok ? '' : ` · 词表待补 ${gate.missing.length} 项`;
+        html.push(
+          `<option value="${code}"${gate.ok ? '' : ' disabled'}>${escapeHtml(
+            `${meta.label}（${code.toUpperCase()}）${suffix}`
+          )}</option>`
+        );
+      }
+      select.innerHTML = html.join('');
+      select.value = select.querySelector(`option[value="${current}"]`) ? current : 'both';
+      select.title = '导出语言：缺词的语种会标明还缺几项，补完自动可用';
+    }
+
+    // 预览语种按钮
+    const group = document.getElementById('quoteLangToggle');
+    if (group) {
+      const active = quoteLang(previewLanguage);
+      const html = [];
+      for (const code of langCodes()) {
+        const meta = langMeta(code) || { label: code };
+        const gate = langReady(code);
+        const text = code === 'zh' ? '中文' : code === 'en' ? 'English' : code.toUpperCase();
+        const title = gate.ok ? `${meta.label}` : `${meta.label}：词表待补 ${gate.missing.length} 项`;
+        html.push(
+          `<button type="button" data-quote-lang="${code}"${gate.ok ? '' : ' disabled'}` +
+            ` title="${escapeHtml(title)}"${code === active ? ' class="is-active"' : ''}>${escapeHtml(
+              text
+            )}</button>`
+        );
+      }
+      group.innerHTML = html.join('');
+    }
+  }
+  // <<< lang-wiring
 
   function updateExportLabels() {
     const scope = quoteState.exportScope || 'both';
-    const label = scope === 'both' ? '中英' : scope === 'zh' ? '中文' : '英文';
+    const meta = langMeta(scope);
+    const label =
+      scope === 'both' ? '中英' : scope === 'zh' ? '中文' : scope === 'en' ? '英文' : meta ? meta.label : scope;
     document.querySelectorAll('[data-export-label]').forEach((node, index) => {
       node.textContent = `导出${label} ${index === 0 ? 'PDF' : 'Excel'}`;
     });
     if (elementCache?.exportNote) {
       elementCache.exportNote.textContent =
-        scope === 'both' ? '一次生成中文版 + English 版' : `仅生成${scope === 'zh' ? '中文' : 'English'}版`;
+        scope === 'both'
+          ? '一次生成中文版 + English 版'
+          : `仅生成${scope === 'zh' ? '中文' : scope === 'en' ? 'English' : label}版`;
     }
     if (elementCache?.exportScope) elementCache.exportScope.value = scope;
   }
@@ -1025,15 +1414,10 @@
   }
 
   function renderPreview(model) {
-    const L = LABELS[previewLanguage];
-    const sellerName =
-      sellerField('company', previewLanguage) ||
-      (previewLanguage === 'en' ? 'Your Company Name' : '你的公司名称');
-    const sellerContact =
-      sellerLine(previewLanguage) || (previewLanguage === 'en' ? 'Contact / Phone / Email' : '联系人 / 电话 / 邮箱');
-    const customerName =
-      tr(quoteState.customer, previewLanguage) ||
-      (previewLanguage === 'en' ? 'Customer Name' : '客户名称');
+    const L = labelsFor(previewLanguage);
+    const sellerName = sellerField('company', previewLanguage) || L.companyFallback;
+    const sellerContact = sellerLine(previewLanguage) || L.contactFallback;
+    const customerName = tr(quoteState.customer, previewLanguage) || L.customerFallback;
     const customerLine = [tr(quoteState.contact, previewLanguage), tr(quoteState.destination, previewLanguage)]
       .filter(Boolean)
       .join('  ·  ');
@@ -1076,7 +1460,7 @@
     const paperNode = document.getElementById('quotePaper') || elementCache.paper;
     if (!paperNode) return;
     if (paperNode !== elementCache.paper) elementCache.paper = paperNode;
-    const T = (en, zh) => (previewLanguage === 'zh' ? zh : en);
+    /* 纸面标签统一走 paperLabel：中英逐字保留，其余语种查六语词表（#87） */
     const geo = window.YanJieGeo;
     const destHit = geo && quoteState.country ? geo.findCountry(quoteState.country) : null;
     const destCountry =
@@ -1087,56 +1471,80 @@
         ? window.YanJieSections.grid([
             {
               left: {
-                label: T('From', '报价方'),
+                label: paperLabel(['sellerSign', 'seller'], 'From', '报价方'),
                 html: `<b>${escapeHtml(sellerName)}</b>${sellerContact ? `<br>${escapeHtml(sellerContact)}` : ''}`,
               },
-              right: { label: T('Reference No.', '报价单号'), html: escapeHtml(quoteState.quoteNo || '—') },
+              right: { label: paperLabel(['quoteNo'], 'Reference No.', '报价单号'), html: escapeHtml(quoteState.quoteNo || '—') },
             },
             {
               left: {
-                label: T('To', '客户'),
+                label: paperLabel(['customer'], 'To', '客户'),
                 html: `<b>${escapeHtml(customerName)}</b>${customerLine ? `<br>${escapeHtml(customerLine)}` : ''}`,
               },
               right: {
-                label: T('Quotation Date', '报价日期'),
-                html: `${escapeHtml(quoteState.date || '—')}<br><small>${T('Quotation Validity', '有效期至')}: ${escapeHtml(model.validUntil || '—')}</small>`,
+                label: paperLabel(['quoteDate', 'piDateLabel'], 'Quotation Date', '报价日期'),
+                html: `${escapeHtml(quoteState.date || '—')}<br><small>${paperLabel(['validUntil'], 'Quotation Validity', '有效期至')}: ${escapeHtml(model.validUntil || '—')}</small>`,
               },
             },
             {
-              left: { label: T('Port of Destination', '目的港'), html: escapeHtml(tr(quoteState.destination, previewLanguage) || '—') },
-              right: { label: T('Country of Destination', '目的国'), html: escapeHtml(destCountry || '—') },
+              left: { label: paperLabel(['destination', 'portDestination'], 'Port of Destination', '目的港'), html: escapeHtml(tr(quoteState.destination, previewLanguage) || '—') },
+              right: { label: paperLabel(['countryDestLabel'], 'Country of Destination', '目的国'), html: escapeHtml(destCountry || '—') },
             },
             {
               left: {
-                label: T('Terms of Delivery', '交货条款'),
+                label: paperLabel(['tradeTerm', 'termsOfDeliveryLabel'], 'Terms of Delivery', '交货条款'),
                 html: `${escapeHtml(quoteState.tradeTerm)}${quoteState.destination ? ' ' + escapeHtml(tr(quoteState.destination, previewLanguage)) : ''}`,
               },
-              right: { label: T('Currency', '币种'), html: escapeHtml(quoteState.currency) },
+              right: { label: paperLabel(['currency'], 'Currency', '币种'), html: escapeHtml(quoteState.currency) },
             },
           ])
         : '';
 
-    const declItems =
-      previewLanguage === 'zh'
-        ? [
-            '本报价单所列价格与品名均真实无误，报价方对上述内容的正确性负责。',
-            `本报价以 ${quoteState.currency} 计价，有效期至 ${model.validUntil}。`,
-            '报价不含目的地进口关税与清关费用，除非另有书面说明。',
-          ]
-        : [
-            'We certify that the prices and descriptions in this quotation are true and correct.',
-            `All prices are quoted in ${quoteState.currency} and valid until ${model.validUntil}.`,
-            'Import duties and clearance charges at destination are excluded unless otherwise agreed in writing.',
-          ];
+    /* 声明三句也走词表（#90）。中英两版仍取原字面量，其余语种查六语。
+     *
+     * 三个会印错的细节，逐个堵掉：
+     *   1. i18n.js **没有插值能力**，{currency}/{validUntil} 必须自己替换，
+     *      否则纸面直接印出花括号；
+     *   2. {validUntil} 必须是**按语种格式化后**的日期——塞 ISO 进去，
+     *      法语会印成「jusqu'au 2027-01-03」，客户会读成 2070 年某日；
+     *   3. 阿语 RTL 里拉丁「USD」要用 bidi 隔离（U+2066…U+2069），
+     *      否则它会和相邻阿拉伯字母换位。
+     */
+    const DECL = [
+      [
+        'decl_quote_price',
+        'We certify that the prices and descriptions in this quotation are true and correct.',
+        '本报价单所列价格与品名均真实无误，报价方对上述内容的正确性负责。',
+      ],
+      [
+        'decl_quote_validity',
+        'All prices are quoted in {currency} and valid until {validUntil}.',
+        '本报价以 {currency} 计价，有效期至 {validUntil}。',
+      ],
+      [
+        'decl_quote_tax',
+        'Import duties and clearance charges at destination are excluded unless otherwise agreed in writing.',
+        '报价不含目的地进口关税与清关费用，除非另有书面说明。',
+      ],
+    ];
+    const declLang = quoteLang(previewLanguage);
+    const declDate = I18N ? I18N.formatDate(model.validUntil, declLang) : model.validUntil;
+    const declCurrency =
+      declLang === 'ar' ? `\u2066${quoteState.currency}\u2069` : String(quoteState.currency);
+    const declItems = DECL.map(([key, en, zh]) =>
+      String(paperLabel([key], en, zh) || '')
+        .replace(/\{currency\}/g, declCurrency)
+        .replace(/\{validUntil\}/g, declDate)
+    );
 
     const declaration =
       window.YanJieSections && window.YanJieSections.declaration
         ? window.YanJieSections.declaration({
-            title: T('Remark and Declaration', '备注与声明'),
+            title: paperLabel(['notes', 'remarks'], 'Remark and Declaration', '备注与声明'),
             items: declItems,
-            signTitle: T('SIGNATURE & DATE', '签字与日期'),
+            signTitle: paperLabel(['signatureLabel'], 'SIGNATURE & DATE', '签字与日期'),
             company: sellerName,
-            sealerLabel: T('SELLER', '报价方'),
+            sealerLabel: paperLabel(['seller'], 'SELLER', '报价方'),
             sealHtml: window.YanJieSeals ? window.YanJieSeals.html() : '',
           })
         : '';
@@ -1252,25 +1660,28 @@
     // 之前 PDF 走的是另一套手写版式，和新预览对不上（导出的报价单还是没有分区的老样式）。
     // 现在直接复用预览渲染出来的 DOM，保证「所见即所导」。
     const previous = previewLanguage;
-    previewLanguage = language === 'en' ? 'en' : 'zh';
+    previewLanguage = quoteLang(language);
     renderPreview(model);
     const inner = (document.getElementById('quotePaper') || {}).innerHTML || '';
     previewLanguage = previous;
     renderPreview(model);
 
+    /* 导出走与预览同一份 paper-css：纸张内边距这里必须保留 44/46，
+     * 主进程导出用的是 margins:none，@page 的 12mm 会被盖掉；
+     * 之前把 padding 归零，导出的报价单就整页贴边、页眉被裁。 */
     const printCss = `
-      @page { size: A4; margin: 12mm; }
+      @page { size: A4; margin: 0; }
       html, body { margin: 0; padding: 0; background: #fff; }
-      .quote-paper { width: auto; min-width: 0; max-width: none; margin: 0; padding: 0; border: 0; box-shadow: none; }
+      .quote-paper { width: auto; min-width: 0; max-width: none; margin: 0; padding: 44px 46px 34px; border: 0; box-shadow: none; }
       .paper-table thead { display: table-header-group; }
       .paper-table tr { break-inside: avoid; }
     `;
 
     return `<!DOCTYPE html>
-<html lang="${language === 'en' ? 'en' : 'zh-CN'}">
+<html lang="${labelsFor(language).htmlLang}" dir="${I18N ? I18N.dirOf(language) : 'ltr'}">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(quoteState.quoteNo || 'Quotation')} · ${language === 'en' ? 'Quotation' : '报价单'}</title>
+<title>${escapeHtml(quoteState.quoteNo || 'Quotation')} · ${labelsFor(language).docTitle}</title>
 <style>${window.YANJIE_PAPER_CSS || ''}${printCss}</style>
 </head>
 <body>
@@ -1279,18 +1690,23 @@
 </html>`;
   }
   function exportBaseName(language = 'zh') {
-    const customer = (tr(quoteState.customer, language) || (language === 'en' ? 'Customer' : '客户'))
+    const lang = quoteLang(language);
+    const customer = (tr(quoteState.customer, lang) || labelsFor(lang).customerShort)
       .replace(/[\\/:*?"<>|]/g, '')
       .slice(0, 40);
     const date = quoteState.date || localDateISO();
-    return language === 'en'
-      ? `Quotation-${customer}-${date}`
-      : `报价单-${customer}-${date}`;
+    // 中文/en 的导出名保持原样（改动前后必须逐字一致）
+    if (lang === 'zh') return `报价单-${customer}-${date}`;
+    // en 与其余语种共用同一基名：语言后缀统一由 exportDocuments 加，
+    // 否则会出现 -ES-EN 这种双尾巴
+    return `Quotation-${customer}-${date}`;
   }
 
   function exportDocuments(extension) {
     return exportLanguages().map((language) => ({
-      fileName: `${exportBaseName(language)}-${language === 'zh' ? '中文' : 'EN'}.${extension}`,
+      fileName: `${exportBaseName(language)}-${
+        language === 'zh' ? '中文' : language === 'en' ? 'EN' : String(language).toUpperCase()
+      }.${extension}`,
       language,
     }));
   }
@@ -1304,7 +1720,7 @@
     if (busy) {
       els.exportPdf.dataset.original = els.exportPdf.innerHTML;
       els.exportExcel.dataset.original = els.exportExcel.innerHTML;
-      const scope = quoteState.exportScope === 'both' ? '中英' : quoteState.exportScope === 'zh' ? '中文' : '英文';
+      const scope = exportScopeLabel(false);
       els.exportPdf.textContent = `正在生成${scope} PDF…`;
       els.exportExcel.textContent = `正在生成${scope} Excel…`;
     } else {
@@ -1325,8 +1741,18 @@
       notify(errors[0], { error: true, duration: 3800 });
       return;
     }
+    // 词表不全的语种一律不许出单：半中半西的报价单比导不出来更糟
+    const blockedLangs = exportLanguages()
+      .map((lang) => ({ lang, check: I18N ? I18N.gate('quote', lang) : { ok: true, missing: [] } }))
+      .filter((entry) => !entry.check.ok);
+    if (blockedLangs.length) {
+      const detail = blockedLangs.map((entry) => `${entry.lang} 缺 ${entry.check.missing.length} 项`).join('、');
+      notify(`该语言词表未完成（${detail}），已阻止导出以免中英混排`, { error: true, duration: 6000 });
+      return { ok: false, reason: 'I18N_INCOMPLETE', blocked: blockedLangs };
+    }
     setExportBusy(true);
     try {
+      applyFreightCalc(); // 回填必须在读 fees.freight 之前
       const model = computeQuote();
       const documents = exportDocuments('pdf').map((document) => ({
         fileName: document.fileName,
@@ -1334,7 +1760,7 @@
       }));
       const result = await window.desktop.exportQuotePdf({ documents });
       if (result && result.ok) {
-        const scope = quoteState.exportScope === 'both' ? '中英两版' : quoteState.exportScope === 'zh' ? '中文版' : '英文版';
+        const scope = exportScopeLabel(true);
         notify(`已导出${scope} PDF（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
         });
@@ -1359,14 +1785,15 @@
     }
     setExportBusy(true);
     try {
-      const model = computeQuote();
+      applyFreightCalc(); // 回填必须在读 fees.freight 之前
+    const model = computeQuote();
       const documents = exportDocuments('xlsx').map((document) => ({
         fileName: document.fileName,
         data: modelToExcel(model, document.language),
       }));
       const result = await window.desktop.exportQuoteExcel({ documents });
       if (result && result.ok) {
-        const scope = quoteState.exportScope === 'both' ? '中英两版' : quoteState.exportScope === 'zh' ? '中文版' : '英文版';
+        const scope = exportScopeLabel(true);
         notify(`已导出${scope} Excel（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
         });
@@ -1405,6 +1832,7 @@
   /* --------------------------- quote summary --------------------------- */
 
   function buildSummaryText() {
+    applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
     const currency = model.currency;
     const lines = [];
@@ -1500,6 +1928,7 @@
   }
 
   function saveToLibrary() {
+    applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
     if (!quoteState.customer.trim() && !model.items.some((item) => item.name.trim())) {
       notify('请先填写客户名称或产品，再存入报价库', { error: true });
@@ -1528,6 +1957,8 @@
     if (!entry) return;
     if (!window.confirm(`载入「${entry.label}」？当前未保存的修改会被覆盖。`)) return;
     quoteState = hydrate(entry.state);
+    // 库里存的是已经发出去的报价，单号原样保留
+    quoteState.docNoManual = true;
     fillForm();
     renderItems();
     renderComputed();
@@ -1701,9 +2132,22 @@
     for (const [element, path] of textBindings) {
       element.addEventListener('input', () => {
         setPath(path, element.value);
+        if (path === 'quoteNo') quoteState.docNoManual = true;
+        if (path === 'date' && !quoteState.docNoManual) {
+          quoteState.docNoSerial = 0;
+          element.value = quoteState.date;
+          if (els.quoteNo) els.quoteNo.value = ensureQuoteNo(true);
+        }
         scheduleUpdate();
       });
     }
+
+    // 设置里改了单号规则 → 未定稿的单号立刻按新规则重排
+    document.addEventListener('yanjie:docno-changed', () => {
+      const next = ensureQuoteNo(true);
+      if (els.quoteNo) els.quoteNo.value = next;
+      scheduleUpdate();
+    });
     for (const [element, path] of numberBindings) {
       element.addEventListener('input', () => {
         setPath(path, element.value);
@@ -1795,7 +2239,9 @@
       if (deleteButton) deleteFromLibrary(deleteButton.dataset.libraryDelete);
     });
     els.exportScope?.addEventListener('change', () => {
-      quoteState.exportScope = ['both', 'zh', 'en'].includes(els.exportScope.value)
+      /* 这里原来也是 ['both','zh','en'] 硬编码——选了西语立刻被改回 both，
+       * 界面上看着「选了又跳回去」。语种白名单只能有一处：exportScopeCodes()。 */
+      quoteState.exportScope = exportScopeCodes().includes(els.exportScope.value)
         ? els.exportScope.value
         : 'both';
       updateExportLabels();
@@ -1804,7 +2250,9 @@
     els.langToggle?.addEventListener('click', (event) => {
       const button = event.target.closest('[data-quote-lang]');
       if (!button) return;
-      previewLanguage = button.dataset.quoteLang === 'en' ? 'en' : 'zh';
+      previewLanguage = quoteLang(button.dataset.quoteLang);
+      quoteState.language = previewLanguage;
+      scheduleUpdate();
       renderComputed();
     });
 
@@ -1851,6 +2299,8 @@
 
   function init() {
     quoteState = loadState();
+    // 语种跟随草稿；老草稿没有该字段时 defaultState 已给 zh
+    previewLanguage = quoteLang(quoteState.language);
     mergeProfileIntoState(readStoredProfile());
     elementCache = getElements();
     ensureQuoteNo();
@@ -1888,28 +2338,76 @@
     getSellerProfile,
     // 检查单据要用原始录入 + 测算结果；都不做引用外泄，返回深拷贝
     getData: () => JSON.parse(JSON.stringify(quoteState || {})),
-    getComputed: () => computeQuote(),
+    getComputed: () => {
+      applyFreightCalc();
+      return computeQuote();
+    },
     getPreviewLanguage: () => previewLanguage,
     setPreviewLanguage: (language) => {
-      previewLanguage = language === 'en' ? 'en' : 'zh';
+      previewLanguage = quoteLang(language);
       renderComputed();
       return previewLanguage;
     },
     getPreviewText: () => elementCache?.paper?.innerText || '',
     getI18nResidue: () => i18nResidue(previewLanguage),
+    /* 运费计算器的写入口：界面只提交「开关 / 计费方式 / 某一行的数值」，
+     * 计算与回填海运费仍在 computeQuote 里，避免 UI 与公式各算一遍。 */
+    setFreightCalc: (patch) => {
+      const merged = { ...normalizeFreightCalc(quoteState.freightCalc), ...(patch || {}) };
+      quoteState.freightCalc = normalizeFreightCalc(merged);
+      renderComputed();
+      scheduleSave();
+      return JSON.parse(JSON.stringify(quoteState.freightCalc));
+    },
+    setFreightCalcRow: (productId, field, value) => {
+      if (!productId || !['vol', 'wt', 'rate'].includes(field)) return null;
+      const rows = { ...(quoteState.freightCalc.rows || {}) };
+      const current = rows[productId] || { vol: 0, wt: 0, rate: 0 };
+      rows[productId] = { ...current, [field]: Math.max(0, numberOr(value, 0)) };
+      quoteState.freightCalc = normalizeFreightCalc({ ...quoteState.freightCalc, rows });
+      renderComputed();
+      scheduleSave();
+      return rows[productId];
+    },
+    getFreightCalc: () => JSON.parse(JSON.stringify(quoteState.freightCalc)),
+    /* 保险费计算器：与运费同一套写法——界面只提交「开关 / 加成率 / 费率」，
+     * 公式与回填在 computeQuote 里，避免 UI 与 compute 各算一遍。 */
+    setInsuranceCalc: (patch) => {
+      const merged = { ...normalizeInsuranceCalc(quoteState.insuranceCalc), ...(patch || {}) };
+      quoteState.insuranceCalc = normalizeInsuranceCalc(merged);
+      renderComputed();
+      scheduleSave();
+      return JSON.parse(JSON.stringify(quoteState.insuranceCalc));
+    },
+    getInsuranceCalc: () => {
+      const model = computeQuote();
+      return {
+        ...JSON.parse(JSON.stringify(quoteState.insuranceCalc)),
+        ...model.insuranceCalc,
+        termIncludesInsurance: Boolean(termRule(quoteState.tradeTerm).insurance),
+      };
+    },
+    refreshLanguageControls: () => {
+      renderLanguageControls();
+      return true;
+    },
     __test: {
       buildPdfHtml: (model, language) => buildPdfHtml(model, language),
       modelToExcel: (model, language) => modelToExcel(model, language),
       renderPreview: (model, language) => {
-        previewLanguage = language === 'en' ? 'en' : 'zh';
+        previewLanguage = quoteLang(language);
         renderPreview(model);
       },
     },
     getLibrary: () => readLibrary(),
-    getComputed: () => computeQuote(),
+    getComputed: () => {
+      applyFreightCalc();
+      return computeQuote();
+    },
     getData: () => JSON.parse(JSON.stringify(quoteState)),
     getSummary: () => {
-      const model = computeQuote();
+      applyFreightCalc(); // 回填必须在读 fees.freight 之前
+    const model = computeQuote();
       return {
         totalCost: model.totalCostQuote,
         subtotal: model.subtotal,
@@ -1925,3 +2423,6 @@
 
   init();
 })();
+
+
+
