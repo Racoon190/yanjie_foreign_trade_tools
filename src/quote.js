@@ -336,6 +336,19 @@
     return { enabled: false, markupPct: 110, ratePermille: 1 };
   }
 
+  /* #94：卡车版分层输入。默认值由引擎统一持有（src/truck-price.js），
+   * 这里只做一次拷贝，避免两处默认值各写一遍又漂移。 */
+  function makeTruckPricing() {
+    const engine = window.YanJieTruckPrice;
+    return engine ? JSON.parse(JSON.stringify(engine.DEFAULTS)) : {};
+  }
+
+  function normalizeTruckPricing(saved) {
+    const engine = window.YanJieTruckPrice;
+    if (!engine) return {};
+    return engine.normalize(saved && typeof saved === 'object' ? saved : {});
+  }
+
   function normalizeInsuranceCalc(saved) {
     const src = saved && typeof saved === 'object' ? saved : {};
     return {
@@ -498,6 +511,9 @@
        * 默认关：已发出的单据版式不变；成本加成单据本来就摊进了单价，用不了这个开关。
        * 口径见仓库根 FEE-LINES-SPEC.md。 */
       feesItemized: false,
+      /* #94 卡车机械部分层价格引擎的输入。只在「卡车机械部专用版」里读写；
+       * 外贸通用版不读它，行为与界面逐字不变（口径见 plan：formula='layered'）。 */
+      truckPricing: makeTruckPricing(),
       payment: '30% T/T 定金，尾款发货前付清',
       delivery: '收到定金后 30 天内',
       notes: '',
@@ -525,6 +541,9 @@
       insuranceCalc: saved.insuranceCalc
         ? normalizeInsuranceCalc(saved.insuranceCalc)
         : base.insuranceCalc,
+      truckPricing: saved.truckPricing
+        ? normalizeTruckPricing(saved.truckPricing)
+        : base.truckPricing,
       items,
       validityDays: Math.max(1, numberOr(saved.validityDays, 30)),
       // 语种白名单跟着 I18N.LANGS 走：写死 zh/en 会让西/法/俄/阿 的选择存不住（#76）
@@ -2566,6 +2585,49 @@
         ...model.insuranceCalc,
         termIncludesInsurance: Boolean(termRule(quoteState.tradeTerm).insurance),
       };
+    },
+    /* #94 卡车版分层价：只算，不写状态。
+     * 换算由这里注入（人民币→报价币种用 rate，美元→报价币种用美元汇率），
+     * 引擎内部不自己取汇率，避免出现第二个汇率源。 */
+    getTruckPrice: () => {
+      const engine = window.YanJieTruckPrice;
+      if (!engine) return { ok: false, warnings: ['分层引擎未加载（truck-price.js）'], layers: [] };
+      const rate = currentRate();
+      const usdRate = numberOr(quoteState.rates.USD, 0);
+      const conv = {
+        // 汇率语义：rates[X] = 1 单位 X 折多少人民币（与 currentRate 一致）
+        cnyToQuote: (cny) => (rate > 0 ? numberOr(cny, 0) / rate : 0),
+        usdToQuote: (usd) => (rate > 0 && usdRate > 0 ? (numberOr(usd, 0) * usdRate) / rate : 0),
+      };
+      /* 货值：优先取表单里填的采购价；没填则回落到第一行商品的人民币成本
+       * （成本加成行 store 的是 costCny，即工厂价），避免用户两处重复录入。 */
+      const pricing = normalizeTruckPricing(quoteState.truckPricing);
+      const inputs = { ...pricing, priceCny: numberOr(pricing.priceCny, 0) };
+      if (!(inputs.priceCny > 0)) {
+        const first = (quoteState.items || [])[0];
+        if (first && numberOr(first.costCny, 0) > 0) inputs.priceCny = numberOr(first.costCny, 0);
+      }
+      const result = engine.compute(inputs, conv);
+      const warnings = result.warnings.slice();
+      if (!(rate > 0)) warnings.unshift('缺少人民币汇率，分层价无法换算成报价币种');
+      if (!(usdRate > 0)) warnings.push('缺少美元汇率，海运费无法折算');
+      return {
+        ...result,
+        warnings,
+        rate,
+        usdRate,
+        currency: quoteState.currency,
+        mode: window.YanJieMode ? window.YanJieMode.mode() : 'trade',
+        applicable: Boolean(window.YanJieMode && window.YanJieMode.is('truck')),
+      };
+    },
+    getTruckPricing: () => JSON.parse(JSON.stringify(quoteState.truckPricing || {})),
+    setTruckPricing: (patch) => {
+      const merged = normalizeTruckPricing({ ...(quoteState.truckPricing || {}), ...(patch || {}) });
+      quoteState.truckPricing = merged;
+      renderComputed();
+      scheduleSave();
+      return JSON.parse(JSON.stringify(merged));
     },
     /* #98 费用单列开关。与运费/保险费计算器同一套分工：界面只递交开关，
      * 「印哪几行、印多少」在 computeQuote（feeLines）与 buildPdfHtml 里。
