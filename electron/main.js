@@ -3091,8 +3091,12 @@ async function runSmokeTest(win) {
           words === 'SAY US DOLLARS ONE THOUSAND FOUR HUNDRED AND FORTY ONLY' &&
           text.indexOf('PROFORMA INVOICE') >= 0 &&
           text.indexOf('Dump Truck') >= 0 &&
-          text.indexOf('30% · $432.00') >= 0 &&
-          text.indexOf('70% · $1,008.00') >= 0 &&
+          // #111（Racyn 2026-12-07 拍板）：金额不再带货币符号，币种由表头 (USD) 承担。
+          // 实测纸面：'DEPOSIT: 30% · 432.00' / 'FINAL PAYMENT: 70% · 1,008.00'
+          text.indexOf('30% · 432.00') >= 0 &&
+          text.indexOf('70% · 1,008.00') >= 0 &&
+          text.indexOf('(USD)') >= 0 &&
+          text.indexOf('$') < 0 &&
           text.indexOf('毛利') < 0 &&
           text.indexOf('成本') < 0,
         total: model.total,
