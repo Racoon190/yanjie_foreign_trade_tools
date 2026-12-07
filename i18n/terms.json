@@ -1473,6 +1473,38 @@
         "fr": "Téléphone",
         "ru": "Телефон",
         "ar": "الهاتف"
+      },
+      "sellerBy": {
+        "zh": "签字",
+        "en": "By",
+        "es": "Firma",
+        "fr": "Signature",
+        "ru": "Подпись",
+        "ar": "التوقيع"
+      },
+      "sellerName": {
+        "zh": "姓名",
+        "en": "Name",
+        "es": "Nombre",
+        "fr": "Nom",
+        "ru": "Имя",
+        "ar": "الاسم"
+      },
+      "sellerTitle": {
+        "zh": "职务",
+        "en": "Title",
+        "es": "Cargo",
+        "fr": "Fonction",
+        "ru": "Должность",
+        "ar": "المنصب"
+      },
+      "sellerDate": {
+        "zh": "日期",
+        "en": "Date",
+        "es": "Fecha",
+        "fr": "Date",
+        "ru": "Дата",
+        "ar": "التاريخ"
       }
     },
     "PI 短语": {
@@ -1720,6 +1752,32 @@
         "ru": "Данная методика расчёта применяется только для подразделения грузовых автомобилей и строительной техники.",
         "ar": "تنطبق طريقة الحساب هذه على قسم الشاحنات وآلات الإنشاء فقط."
       }
+    },
+    "默认文案": {
+      "payment30": {
+        "zh": "30% T/T 定金，尾款发货前付清",
+        "en": "30% T/T deposit, balance before shipment",
+        "es": "Anticipo del 30% por T/T, saldo antes del embarque",
+        "fr": "Acompte de 30 % par T/T, solde avant expédition",
+        "ru": "Задаток 30% по T/T, остаток до отгрузки",
+        "ar": "دفعة مقدمة 30% بتحويل برقي، ويُسدَّد الباقي قبل الشحن"
+      },
+      "delivery30": {
+        "zh": "收到定金后 30 天内",
+        "en": "Within 30 days after receipt of deposit",
+        "es": "Dentro de 30 días tras la recepción del anticipo",
+        "fr": "Dans les 30 jours suivant la réception de l’acompte",
+        "ru": "В течение 30 дней после получения задатка",
+        "ar": "خلال 30 يومًا من استلام الدفعة المقدمة"
+      },
+      "remarksPort": {
+        "zh": "价格已包含至 {port} 港口运费和保险费",
+        "en": "Price includes freight and insurance to {port}",
+        "es": "El precio incluye flete y seguro hasta {port}",
+        "fr": "Le prix comprend le fret et l’assurance jusqu’à {port}",
+        "ru": "Цена включает фрахт и страхование до {port}",
+        "ar": "يشمل السعر أجرة الشحن والتأمين حتى {port}"
+      }
     }
   },
   "mustMatch": [
@@ -1910,6 +1968,13 @@
     "src/quote.js:PHRASES.truckInsRate11": "卡车版.truckInsRate11",
     "src/quote.js:PHRASES.truckInsRate10": "卡车版.truckInsRate10",
     "src/quote.js:PHRASES.truckDisclaimer": "卡车版.truckDisclaimer",
-    "src/quote.js:PHRASES.truckQty": "卡车版.truckQty"
+    "src/quote.js:PHRASES.truckQty": "卡车版.truckQty",
+    "src/quote.js:PHRASES.sellerBy": "报价单字段.sellerBy",
+    "src/quote.js:PHRASES.sellerName": "报价单字段.sellerName",
+    "src/quote.js:PHRASES.sellerTitle": "报价单字段.sellerTitle",
+    "src/quote.js:PHRASES.sellerDate": "报价单字段.sellerDate",
+    "src/quote.js:PHRASES.payment30": "默认文案.payment30",
+    "src/quote.js:PHRASES.delivery30": "默认文案.delivery30",
+    "src/quote.js:PHRASES.remarksPort": "默认文案.remarksPort"
   }
 }
