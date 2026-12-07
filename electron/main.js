@@ -23,7 +23,7 @@ const accioProtocol = require('./accio-protocol');
 const mcpRegister = require('./mcp-register');
 const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review');
 const templateAi = require('./template-ai');
-const { translateTexts } = require('./translate');
+const { translateTexts, configureTranslation } = require('./translate');
 const externLayer = require('./extern'); // 港口拥堵 / 特殊事件 / HS / 船期估算，契约见 EXTERN-CONTRACT.md
 const fs = require('node:fs');
 const os = require('node:os');
@@ -6871,6 +6871,28 @@ app.whenReady().then(async () => {
     } catch (error) {
       console.error('[extern] smoke cache seed failed: ' + (error && error.message));
     }
+  }
+
+  /*
+   * 自由文本翻译通道：缓存落 userData（按 文本+目标语言 哈希），
+   * DeepSeek key 只在本进程解密后使用，绝不下发到页面。
+   * 顺序：磁盘缓存 → DeepSeek → 免费 Google/MyMemory → 回退原文。
+   */
+  try {
+    const configured = configureTranslation({
+      cacheDir: path.join(app.getPath('userData'), 'translate-cache'),
+      getDeepseek: () => {
+        const conf = readDeepseekConfig();
+        return {
+          baseUrl: conf.baseUrl || DEEPSEEK_DEFAULT_BASE,
+          model: conf.model || DEEPSEEK_MODELS[0],
+          apiKey: decryptSecret(conf.apiKey),
+        };
+      },
+    });
+    console.log('[translate] ' + JSON.stringify(configured));
+  } catch (error) {
+    safeError('[translate] configure failed:', error);
   }
 
   // 外部数据层：必须在 app ready 之后注册（要 app.getPath('userData') 定缓存目录）

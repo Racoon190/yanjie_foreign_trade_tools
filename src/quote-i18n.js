@@ -601,14 +601,26 @@
     香港: 'Hong Kong',
   };
 
-  // 机器翻译缓存：术语表漏掉的中文由在线翻译补上，按原文缓存在本机。
-  const MACHINE_KEY = 'yanjie:translate:machine:v1';
+  /*
+   * 机器译文缓存：**只放内存**。
+   * 权威副本在主进程 userData/translate-cache（按 文本+目标语言 哈希），
+   * 这里再存一份 localStorage 大对象既会把命名空间搅浑，也会顶爆配额。
+   * 老版本把缓存存在 yanjie:translate:machine:v1 这个裸键里——首次加载搬进内存后删掉，
+   * 不重复翻译就等于不重复花额度。
+   */
+  const LEGACY_MACHINE_KEY = 'yanjie:translate:machine:v1';
   let machine = {};
   try {
-    machine = JSON.parse(window.localStorage.getItem(MACHINE_KEY) || "{}") || {};
+    const legacy = window.localStorage.getItem(LEGACY_MACHINE_KEY);
+    if (legacy) {
+      machine = JSON.parse(legacy) || {};
+      window.localStorage.removeItem(LEGACY_MACHINE_KEY);
+    }
   } catch {
     machine = {};
   }
+  /* 统计：给断言与排障用，不参与业务 */
+  const tStats = { requested: 0, fromServer: 0, failed: 0, rounds: 0 };
   const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
   const CJK_RUN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
 
@@ -696,12 +708,28 @@
   let prefetchRounds = 0;
   let prefetchRetryTimer = null;
 
+  /*
+   * 不再往 localStorage 写：持久化由主进程的磁盘缓存负责。
+   * 留这个函数是因为调用点还在，语义改成「内存已更新」。
+   */
   function saveMachine() {
-    try {
-      window.localStorage.setItem(MACHINE_KEY, JSON.stringify(machine));
-    } catch {
-      /* 缓存写不进去只影响下次是否重复翻译。 */
-    }
+    /* 内存即缓存；磁盘那份在主进程写好了 */
+  }
+
+  /**
+   * 这段文字是怎么来的——界面和断言要能分清，别把没翻的当已翻。
+   *   literal  本来就是目标语言，直出
+   *   glossary 术语表命中（确定性、已审定）
+   *   model    模型/在线翻译（需人工过目，尤其条款类）
+   *   fallback 还没翻出来，原文照发（继续计入「N 处未翻译」）
+   */
+  function sourceOf(value) {
+    const source = typeof value === 'string' ? value : value == null ? '' : String(value);
+    if (!source.trim()) return 'empty';
+    if (!CJK_RE.test(source)) return 'literal';
+    if (machine[source.trim()]) return 'model';
+    const glossary = translate(source);
+    return CJK_RE.test(glossary) ? 'fallback' : 'glossary';
   }
 
   /**
@@ -725,26 +753,34 @@
     if (prefetchTimer) return Promise.resolve({ queued: true });
     return new Promise((resolve) => {
       prefetchTimer = window.setTimeout(async () => {
-        const batch = Array.from(prefetchPending.keys()).slice(0, 2);
+        // 一次多带几条：整张单的自由文本通常 4–8 段，批量太小会一轮轮挤牙膏
+        const batch = Array.from(prefetchPending.keys()).slice(0, 6);
         prefetchPending = new Map();
         prefetchTimer = null;
         try {
+          tStats.requested += batch.length;
           const result = await window.desktop.translateTexts(batch, 'en');
-          let changed = false;
+          let changed = 0;
           let failed = 0;
           for (const [source, value] of Object.entries(result?.translations || {})) {
             if (value && value !== source && !CJK_RE.test(value)) {
               machine[source] = value;
-              changed = true;
+              changed += 1;
             } else {
               failed += 1;
               prefetchPending.set(source, true);
             }
           }
+          tStats.fromServer += changed;
+          tStats.failed += failed;
           if (changed) saveMachine();
           if (changed && typeof prefetchCallback === 'function') prefetchCallback();
-          // 限流时把没翻成的句子留到下一轮，避免「点了英文还是中文」
-          if (failed && prefetchRounds < 2 && !prefetchRetryTimer) {
+          /*
+           * 只有「本轮确实翻成了几条、但还有剩下」才继续补。
+           * 一条都没翻成说明通道不通（无 Key / 断网 / 被限流），
+           * 再重试只是白烧额度，直接保留原文并让界面继续计「N 处未翻译」。
+           */
+          if (failed && changed && prefetchRounds < 4 && !prefetchRetryTimer) {
             prefetchRounds += 1;
             prefetchRetryTimer = window.setTimeout(() => {
               prefetchRetryTimer = null;
@@ -765,6 +801,8 @@
   return {
     translate,
     prefetch,
+    sourceOf,
+    stats: () => ({ ...tStats }),
     machineSize: () => Object.keys(machine).length,
     machineEntries: () => ({ ...machine }),
     hasCjk,
