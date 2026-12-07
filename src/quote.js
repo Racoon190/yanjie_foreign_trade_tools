@@ -336,6 +336,19 @@
     return { enabled: false, markupPct: 110, ratePermille: 1 };
   }
 
+  /* #107 其他费用录入：老草稿没有 otherInput，用既有的 fees.other 播种，
+   * 币种留空 = 跟随报价币种（等价于改动前的行为，一字不差）。 */
+  function normalizeOtherInput(saved, fees) {
+    const src = saved && typeof saved === 'object' ? saved : null;
+    const legacy = Math.max(0, numberOr(fees && fees.other, 0));
+    if (!src) return { amount: legacy, currency: '', rate: 0 };
+    return {
+      amount: Math.max(0, numberOr(src.amount, legacy)),
+      currency: typeof src.currency === 'string' ? src.currency : '',
+      rate: Math.max(0, numberOr(src.rate, 0)),
+    };
+  }
+
   /* #94：卡车版分层输入。默认值由引擎统一持有（src/truck-price.js），
    * 这里只做一次拷贝，避免两处默认值各写一遍又漂移。 */
   function makeTruckPricing() {
@@ -511,6 +524,10 @@
        * 默认关：已发出的单据版式不变；成本加成单据本来就摊进了单价，用不了这个开关。
        * 口径见仓库根 FEE-LINES-SPEC.md。 */
       feesItemized: false,
+      /* #107 其他费用的录入币种：Racyn 有时按人民币收到费用，直接填进「其他费用 CAD」会被当加元收走。
+       * 存的是「原值 + 原始币种 + 折算当时的汇率快照」，
+       * 汇率后来变了也不许改写历史单据（快照优先于实时汇率）。 */
+      otherInput: { amount: 0, currency: '', rate: 0 },
       /* #94 卡车机械部分层价格引擎的输入。只在「卡车机械部专用版」里读写；
        * 外贸通用版不读它，行为与界面逐字不变（口径见 plan：formula='layered'）。 */
       truckPricing: makeTruckPricing(),
@@ -544,6 +561,7 @@
       truckPricing: saved.truckPricing
         ? normalizeTruckPricing(saved.truckPricing)
         : base.truckPricing,
+      otherInput: normalizeOtherInput(saved.otherInput, saved.fees || base.fees),
       items,
       validityDays: Math.max(1, numberOr(saved.validityDays, 30)),
       // 语种白名单跟着 I18N.LANGS 走：写死 zh/en 会让西/法/俄/阿 的选择存不住（#76）
@@ -711,7 +729,35 @@
     const domestic = Math.max(0, numberOr(quoteState.fees.domestic, 0));
     const freight = Math.max(0, numberOr(quoteState.fees.freight, 0));
     let insurance = Math.max(0, numberOr(quoteState.fees.insurance, 0));
-    const other = Math.max(0, numberOr(quoteState.fees.other, 0));
+    /* #107 其他费用折算：录入币种 = 报价币种时原值即结果；否则按「快照汇率优先、实时汇率兜底」折算。
+     * 汇率缺失或为 0 时**不许当 1**：折算值取 0 并置 missingRate，由界面提示「未计入」，
+     * 手填的原值仍然保留在 otherInput.amount 里，不会丢。 */
+    const otherFee = (() => {
+      const input = quoteState.otherInput || { amount: 0, currency: '', rate: 0 };
+      const amount = Math.max(0, numberOr(input.amount, 0));
+      const code = input.currency || quoteState.currency;
+      if (code === quoteState.currency) {
+        return { amount: round2(amount), currency: code, rateUsed: 0, value: round2(amount), converted: false, missingRate: false };
+      }
+      const snapshot = Math.max(0, numberOr(input.rate, 0));
+      const current = numberOr(quoteState.rates[code], 0);
+      const rateUsed = snapshot > 0 ? snapshot : current;
+      if (!(rateUsed > 0) || !(rate > 0)) {
+        return { amount: round2(amount), currency: code, rateUsed: 0, value: 0, converted: true, missingRate: true };
+      }
+      // rateUsed / rate：1 单位原币折人民币 ÷ 1 单位报价币种折人民币 = 原币→报价币种
+      return {
+        amount: round2(amount),
+        currency: code,
+        rateUsed,
+        value: round2((amount * rateUsed) / rate),
+        converted: true,
+        missingRate: false,
+      };
+    })();
+    const other = otherFee.value;
+    // fees.other 始终保存折算后的报价币种金额：纸面、检查器、费用行读的都是它，语义不变
+    if (quoteState.fees.other !== other) quoteState.fees.other = other;
     const duty = Math.max(0, numberOr(quoteState.fees.duty, 0));
 
     // 只有条款覆盖的费用才进成本；未覆盖的仍保留在表单里，换条款即恢复。
@@ -888,6 +934,8 @@
       feeNotInSubtotal,
       // #98：逐项费用（{key, amount}[]），Σamount ≡ feeNotInSubtotal；空数组=成本加成单据
       feeLines,
+      // #107：其他费用的折算明细（界面据此显示「≈ C$910.76」或「缺少汇率，未计入」）
+      otherFee,
       costPoolCny,
       targetPool,
       fixedSubtotal: round2(priceItems.reduce((total, item) => total + item.amount, 0)),
@@ -1047,6 +1095,8 @@
       freight: document.getElementById('quoteFreight'),
       insurance: document.getElementById('quoteInsurance'),
       other: document.getElementById('quoteOther'),
+    otherCurrency: document.getElementById('quoteOtherCurrency'),
+    otherHint: document.getElementById('quoteOtherHint'),
     duty: document.getElementById('quoteDuty'),
     domesticField: document.getElementById('quoteDomesticField'),
     freightField: document.getElementById('quoteFreightField'),
@@ -1107,7 +1157,16 @@
     // 运费计算器开启时这里是被回填的只读值；用户正在输入就别抢焦点和光标
     if (document.activeElement !== els.freight) els.freight.value = quoteState.fees.freight;
     els.insurance.value = quoteState.fees.insurance;
-    els.other.value = quoteState.fees.other;
+    // #107：输入框显示的是「原值」（可能是人民币），不是折算后的报价币种金额
+    if (document.activeElement !== els.other) {
+      els.other.value = (quoteState.otherInput || {}).amount != null
+        ? quoteState.otherInput.amount
+        : quoteState.fees.other;
+    }
+    if (els.otherCurrency) {
+      const code = (quoteState.otherInput || {}).currency || quoteState.currency;
+      if (els.otherCurrency.value !== code) els.otherCurrency.value = code;
+    }
     if (els.duty) els.duty.value = quoteState.fees.duty;
     els.profit.value = quoteState.profitRate;
     els.discount.value = quoteState.discountRate;
@@ -1281,6 +1340,23 @@
     const model = computeQuote();
     const els = elementCache;
     updateTermUi();
+    /* #107 折算提示：只在该行确实填了外币时出现。
+     * 缺汇率时明说「未计入」，不静默按 1 折算、也不偷偷清零用户填的原值。 */
+    if (els.otherHint) {
+      const fee = model.otherFee || {};
+      if (!fee.converted || !(fee.amount > 0)) {
+        els.otherHint.hidden = true;
+      } else if (fee.missingRate) {
+        els.otherHint.hidden = false;
+        els.otherHint.textContent = `缺少 ${fee.currency} 汇率，其他费用未计入`;
+      } else {
+        const implied = model.rate > 0 ? fee.rateUsed / model.rate : 0;
+        els.otherHint.hidden = false;
+        els.otherHint.textContent =
+          `≈ ${formatMoney(fee.value)}\uFF08${fee.amount} ${fee.currency}\uFF0C` +
+          `按 1 ${fee.currency} = ${implied.toFixed(4)} ${quoteState.currency} 折算\uFF09`;
+      }
+    }
     window.QuoteI18n?.prefetch?.(
       [
         quoteState.customer,
@@ -2300,7 +2376,8 @@
       [els.domesticFee, 'fees.domestic', 0],
       [els.freight, 'fees.freight', 0],
       [els.insurance, 'fees.insurance', 0],
-      [els.other, 'fees.other', 0],
+      // #107：输入框写的是原值；fees.other 由 computeQuote 折算后写回，不再直接绑输入
+      [els.other, 'otherInput.amount', 0],
       [els.duty, 'fees.duty', 0],
       [els.profit, 'profitRate', 0],
       [els.discount, 'discountRate', 0],
@@ -2362,8 +2439,51 @@
       scheduleUpdate();
     });
 
+    /* #107 其他费用币种：下拉选项来自同一张 CURRENCIES 表，另加「跟随报价币种」。
+     * 切币种或改数值时把当时的汇率存进快照，之后汇率刷新不会改写这张单据的折算结果。 */
+    function snapshotOtherRate() {
+      const input = quoteState.otherInput || { amount: 0, currency: '', rate: 0 };
+      const code = input.currency || quoteState.currency;
+      input.rate = code === quoteState.currency ? 0 : Math.max(0, numberOr(quoteState.rates[code], 0));
+      quoteState.otherInput = input;
+      return input.rate;
+    }
+
+    function renderOtherCurrencyOptions() {
+      if (!els.otherCurrency) return;
+      const follow = quoteState.currency;
+      const rows = [`<option value="">跟随报价币种（${follow}）</option>`].concat(
+        Object.keys(CURRENCIES).map(
+          (code) => `<option value="${code}">${code} · ${CURRENCIES[code].name}</option>`
+        )
+      );
+      els.otherCurrency.innerHTML = rows.join('');
+      els.otherCurrency.value = (quoteState.otherInput || {}).currency || '';
+    }
+
+    if (els.otherCurrency) {
+      renderOtherCurrencyOptions();
+      els.otherCurrency.addEventListener('change', () => {
+        quoteState.otherInput = quoteState.otherInput || { amount: 0, currency: '', rate: 0 };
+        quoteState.otherInput.currency = els.otherCurrency.value;
+        snapshotOtherRate();
+        scheduleUpdate();
+      });
+    }
+    if (els.other) {
+      // 输入时重拍汇率快照：以用户填数那一刻的汇率为准，而不是刷新后的
+      els.other.addEventListener('input', () => {
+        snapshotOtherRate();
+      });
+    }
+
     els.currency.addEventListener('change', () => {
       quoteState.currency = els.currency.value;
+      // 报价币种变了，「跟随」的含义随之变化，下拉文案要跟着改
+      if (!(quoteState.otherInput || {}).currency) {
+        quoteState.otherInput = { ...(quoteState.otherInput || {}), rate: 0 };
+      }
+      renderOtherCurrencyOptions();
       updateCurrencyUi();
       scheduleUpdate();
     });
@@ -2619,6 +2739,29 @@
         currency: quoteState.currency,
         mode: window.YanJieMode ? window.YanJieMode.mode() : 'trade',
         applicable: Boolean(window.YanJieMode && window.YanJieMode.is('truck')),
+      };
+    },
+    /* #107 其他费用：写原值 + 原币 + 折算汇率快照，返回折算后的模型。
+     * 界面只递交「填了什么」，换算与写回还在 computeQuote 里，避免两处各算一遍。 */
+    setOtherFee: (patch) => {
+      const src = patch && typeof patch === 'object' ? patch : {};
+      const current = quoteState.otherInput || { amount: 0, currency: '', rate: 0 };
+      const next = {
+        amount: Math.max(0, numberOr(src.amount, current.amount)),
+        currency: typeof src.currency === 'string' ? src.currency : current.currency,
+        rate: Math.max(0, numberOr(src.rate, current.rate)),
+      };
+      quoteState.otherInput = next;
+      renderComputed();
+      scheduleSave();
+      return computeQuote();
+    },
+    getOtherFee: () => {
+      const model = computeQuote();
+      return {
+        input: JSON.parse(JSON.stringify(quoteState.otherInput || {})),
+        ...model.otherFee,
+        quoteCurrency: quoteState.currency,
       };
     },
     getTruckPricing: () => JSON.parse(JSON.stringify(quoteState.truckPricing || {})),

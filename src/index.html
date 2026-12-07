@@ -635,7 +635,11 @@
                           </label>
                           <label class="quote-field">
                             <span>其他费用 <small class="quote-currency-code">USD</small></span>
-                            <input id="quoteOther" type="number" min="0" step="100" inputmode="decimal" />
+                            <div class="quote-other-row">
+                              <input id="quoteOther" type="number" min="0" step="100" inputmode="decimal" />
+                              <select id="quoteOtherCurrency" class="quote-other-currency" title="其他费用的录入币种（默认跟随报价币种）"></select>
+                            </div>
+                            <em class="quote-other-hint" id="quoteOtherHint" hidden></em>
                           </label>
                           <label class="quote-field">
                             <span>目标利润率 <small>%</small></span>

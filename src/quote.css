@@ -3539,3 +3539,9 @@ body[data-tab="quote"] .quote-preview-pane {
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.08);
 }
 
+
+/* #107 其他费用：原值输入框 + 录入币种下拉 + 折算提示（默认跟随报价币种） */
+.quote-other-row { display: flex; gap: 6px; align-items: center; }
+.quote-other-row > input { flex: 1 1 auto; min-width: 0; }
+.quote-other-currency { flex: 0 0 auto; max-width: 132px; }
+.quote-other-hint { display: block; margin-top: 4px; font-size: 11px; line-height: 1.4; color: #6b7280; font-style: normal; }
