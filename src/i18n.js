@@ -55,6 +55,16 @@
     return (registry.get(ns) || {})[lang] || {};
   }
 
+  /**
+   * 该语种「自己」有没有这个键（不看英文兜底）。
+   * 接线时必须用这个判断：labels() 会把英文兜底值一并返回，
+   * 拿它当「已存在」会把四语误判成齐全，于是永远不登记，最后纸面印英文。
+   */
+  function hasOwnKey(ns, lang, key) {
+    const dict = dictOf(ns, resolveLang(lang));
+    return Object.prototype.hasOwnProperty.call(dict, key) && dict[key] != null && dict[key] !== '';
+  }
+
   function markMissing(ns, lang, key) {
     const id = `${ns}\u0000${lang}`;
     if (!missing.has(id)) missing.set(id, new Set());
@@ -79,15 +89,35 @@
     return key;
   }
 
+  /**
+   * 该命名空间下「所有已注册语种」出现过的键。
+   *
+   * 为什么要并集而不是只看英文：原来 labels()/gate() 都拿英文词表的键当骨架，
+   * 于是「只在四语里有、英文里没有」的键永远掉进缝里——labels() 取到 undefined，
+   * gate() 也永远不检查它（假通过）。这就是「词条文件里明明六语齐全、
+   * 纸面却印中文、界面还说 0 处未翻译」的那条缝。
+   */
+  function allKeys(ns) {
+    const bucket = registry.get(ns) || {};
+    const keys = new Set();
+    for (const dict of Object.values(bucket)) {
+      for (const key of Object.keys(dict)) {
+        // 函数类键（depositLine 之类）不参与翻译与缺词统计
+        if (typeof dict[key] === 'string') keys.add(key);
+      }
+    }
+    return keys;
+  }
+
   /** 整张词表：以英文为底，目标语覆盖；目标语缺的 key 记入 missing */
   function labels(ns, lang) {
     const code = resolveLang(lang);
     const base = dictOf(ns, FALLBACK);
-    if (code === FALLBACK) return Object.assign({}, base);
     const own = dictOf(ns, code);
     const out = Object.assign({}, base);
-    for (const key of Object.keys(base)) {
-      if (typeof base[key] !== 'string') continue; // 函数类键不参与翻译与缺词统计
+    if (code === FALLBACK) return out; // 英文就是骨架本身，逐字不变
+
+    for (const key of allKeys(ns)) {
       if (Object.prototype.hasOwnProperty.call(own, key) && own[key] != null && own[key] !== '') {
         out[key] = own[key];
       } else {
@@ -107,11 +137,17 @@
   /** 导出闸：目标语词表不全就不许出单，避免中英/西英混排 */
   function gate(ns, lang) {
     const code = resolveLang(lang);
-    const fallback = dictOf(ns, FALLBACK);
-    // 只要求「文本」键：LABELS 里还有 depositLine / balanceLine 这类函数，
-    // 它们本来就该沿用英文实现，算进缺口会让任何语种都永远拦死。
-    const need = Object.keys(fallback).filter((key) => typeof fallback[key] === 'string');
     const own = dictOf(ns, code);
+    /*
+     * 需求集合 = 该命名空间所有已注册语种的键并集，不再只看英文骨架。
+     * 只看英文骨架时，「四语有、英文没有」的键永远不会被核对，于是：
+     *   词条在文件里 → 运行时 undefined → 纸面印中文 → gate 仍报 OK。
+     * 反过来也不能把「某个语种独有的键」漏掉，否则那种语言会静默印出 key 名。
+     *
+     * 兼容说明：不改「只要求文本键」这条——函数类键本来就该沿用英文实现，
+     * 算进缺口会让任何语种永远拦死。
+     */
+    const need = Array.from(allKeys(ns));
     const lack = need.filter(
       (key) => !Object.prototype.hasOwnProperty.call(own, key) || own[key] == null || own[key] === ''
     );
@@ -145,6 +181,7 @@
     register,
     t,
     labels,
+    hasOwnKey,
     missingKeys,
     gate,
     formatDate,
