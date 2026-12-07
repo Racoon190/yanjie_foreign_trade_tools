@@ -80,8 +80,20 @@
       freight: round2(computed.freightIncluded),
       insurance: round2(computed.insuranceIncluded),
       total: round2(computed.total),
+      /* #102：与 #91/#98 同源的费用字段。
+       * 报价单的费用有两种归属：摊进单价（成本加成，feeNotInSubtotal=0）
+       * 或单列进合计（固定单价）。勾稽必须读模型给的 feeNotInSubtotal，
+       * 不能自己拼「货值+运费+保险」——那是第二套公式，必然再次漂移。 */
+      feeNotInSubtotal: round2(computed.feeNotInSubtotal),
+      feeLines: Array.isArray(computed.feeLines)
+        ? computed.feeLines.map((line) => ({ key: String(line.key || ''), amount: round2(line.amount) }))
+        : [],
+      discount: round2(computed.discount),
+      discountRate: num(computed.discountRate),
+      spreadIntoUnit: (computed.items || []).some((item) => item.mode === 'cost'),
       term: String(data.tradeTerm || 'FOB').toUpperCase(),
-      portLoading: '',
+      // #101：此前这里写死空串，所以「装运港未填」对报价单永远消不掉——不管界面有没有控件。
+      portLoading: data.portLoading || '',
       portDestination: data.destination || '',
       piNo: data.quoteNo || '',
       quoteNo: data.quoteNo || '',
@@ -117,7 +129,90 @@
         )
       );
     }
-    if (model.kind === 'quote') return;
+    /* #102：报价单的费用勾稽。
+     *
+     * 旧代码在这里 `return` 掉了——报价单根本不做金额勾稽，于是「总额漏费用」
+     * 只能由 AI 复核层去猜；它只拿到 货值/运费/保险费/总额 四个数，
+     * 就按「货值+运费+保险」自算，遇到「其他费用」或「费用已摊入单价」必然对不上，
+     * 还会自己编一个「应为 X」的数字（实测 196,496.47 无法由任何一致公式复算）。
+     *
+     * 新判据只做两件事，且全部读模型已有字段（与 #91/#98 同源，不写第二套公式）：
+     *   ① 恒等式：total ≡ subtotal + feeNotInSubtotal − discount，只查模型自洽；
+     *   ② 反例：费用确实存在却没进合计 / 纸面行加不平 / 双重计入，必须报。
+     */
+    if (model.kind === 'quote') {
+      const fee = round2(model.feeNotInSubtotal);
+      const discount = round2(model.discount);
+      const expected = round2(model.subtotal + fee - discount);
+
+      // ① 模型自洽：不一致说明取数被截断或算法被改坏，报出来
+      if (Math.abs(expected - model.total) > 0.02) {
+        out.push(
+          issue(
+            'error',
+            '总额与货值、费用、折扣对不上',
+            `货值 ${money(model.subtotal, model.currency)} + 未摊入单价的费用 ${money(
+              fee,
+              model.currency
+            )} − 折扣 ${money(discount, model.currency)} = ${money(expected, model.currency)}，` +
+              `单据总额是 ${money(model.total, model.currency)}`,
+            '#quoteMetricTotal'
+          )
+        );
+        return;
+      }
+
+      // ② 反例一：有费用却既没摊进单价也没进合计 —— 这就是 #91 那个 bug 的形状
+      if (fee <= 0.02 && !model.spreadIntoUnit) {
+        const lineTotal = round2(
+          (model.feeLines || []).reduce((sum, line) => sum + num(line.amount), 0)
+        );
+        const feeInput = round2(num(model.freight) + num(model.insurance) + lineTotal);
+        if (feeInput > 0.02) {
+          out.push(
+            issue(
+              'error',
+              '费用没有进合计',
+               `本单填了 ${money(feeInput, model.currency)} 的运费/保险/其他费用，` +
+                 '但总额只等于货值，客户会按少算的价下单',
+              '#quoteMetricTotal'
+            )
+          );
+        }
+      }
+
+      // ③ 反例二：纸面列出来的费用行加起来不等于合计里的费用 —— 客户拿计算器加不平
+      if (model.feeLines.length) {
+        const lineSum = round2(model.feeLines.reduce((sum, line) => sum + num(line.amount), 0));
+        if (Math.abs(lineSum - fee) > 0.02) {
+          out.push(
+            issue(
+              'error',
+              '费用行合计与总额里的费用不符',
+              `纸面各费用行相加 ${money(lineSum, model.currency)}，合计里的费用是 ${money(
+                fee,
+                model.currency
+              )}，客户逐行相加会对不上`,
+              '#quoteMetricTotal'
+            )
+          );
+        }
+      }
+
+      // ④ 反例三：费用既摊进单价又单列进合计 = 收两遍
+      if (model.spreadIntoUnit && fee > 0.02) {
+        out.push(
+          issue(
+            'error',
+            '费用重复计入',
+            `已有成本加成商品把费用摊进单价，同时又单列了 ${money(fee, model.currency)} 费用，等于收两遍`,
+            '#quoteMetricTotal'
+          )
+        );
+      }
+      return;
+    }
+
     const expected = round2(model.subtotal + model.freight + model.insurance);
     if (Math.abs(expected - model.total) > 0.02) {
       out.push(
@@ -138,20 +233,26 @@
     }
     model.items.forEach((item, index) => {
       const no = index + 1;
+      /* #101 锚点：报价单的商品行有稳定的 data-item-field，能直接定位到具体行具体格；
+       * PI 的行结构不同，这里只在 quote 上给锚点，PI 维持原样（原来就是空串，不改变既有行为）。 */
+      const rowAt = (field) =>
+        model.kind === 'quote'
+          ? `#quoteItems .quote-item:nth-child(${no}) [data-item-field="${field}"]`
+          : '';
       if (blank(item.description) && blank(item.name)) {
-        out.push(issue('error', `第 ${no} 行没有货描`, '商业发票与合同都要求写清品名与规格', ''));
+        out.push(issue('error', `第 ${no} 行没有货描`, '商业发票与合同都要求写清品名与规格', rowAt('name')));
       }
-      if (num(item.qty) <= 0) out.push(issue('error', `第 ${no} 行数量为 0`, '数量必须有值', ''));
-      if (blank(item.unit)) out.push(issue('warn', `第 ${no} 行没有计量单位`, '客户按 PCS / SET / UNIT 下单，缺单位容易产生歧义', ''));
-      if (num(item.unitPrice) <= 0) out.push(issue('warn', `第 ${no} 行单价为 0`, '免费样品请在备注里说明，否则客户会认为漏报价', ''));
+      if (num(item.qty) <= 0) out.push(issue('error', `第 ${no} 行数量为 0`, '数量必须有值', rowAt('qty')));
+      if (blank(item.unit)) out.push(issue('warn', `第 ${no} 行没有计量单位`, '客户按 PCS / SET / UNIT 下单，缺单位容易产生歧义', rowAt('unit')));
+      if (num(item.unitPrice) <= 0) out.push(issue('warn', `第 ${no} 行单价为 0`, '免费样品请在备注里说明，否则客户会认为漏报价', rowAt('price')));
       const hs = String(item.hsCode || '').replace(/\s|\./g, '');
       if (hs && !/^\d{4,10}$/.test(hs)) {
-        out.push(issue('warn', `第 ${no} 行 HS 编码位数可疑`, `"${item.hsCode}" 去掉点和空格后为 ${hs.length} 位，中国海关口径通常是 10 位`, ''));
+        out.push(issue('warn', `第 ${no} 行 HS 编码位数可疑`, `"${item.hsCode}" 去掉点和空格后为 ${hs.length} 位，中国海关口径通常是 10 位`, rowAt('hsCode')));
       }
       const qty = num(item.qty);
       const price = num(item.unitPrice);
       if (qty > 0 && price > 0 && item.amount != null && Math.abs(round2(qty * price) - round2(item.amount)) > 0.02) {
-        out.push(issue('error', `第 ${no} 行金额与数量×单价不符`, `${qty} × ${price} = ${round2(qty * price)}，行金额写的是 ${round2(item.amount)}`, ''));
+        out.push(issue('error', `第 ${no} 行金额与数量×单价不符`, `${qty} × ${price} = ${round2(qty * price)}，行金额写的是 ${round2(item.amount)}`, rowAt('price')));
       }
     });
   }
@@ -209,12 +310,12 @@
           'warn',
           `${model.term} 只到装运港，却只填了目的港`,
           `当前目的港「${model.portDestination}」。${model.term} 的价格在装运港交货即完成，客户看到会以为含到目的港运费；要么补启运港，要么改成 CIF/CFR`,
-          model.kind === 'pi' ? '#piPortLoading' : ''
+          model.kind === 'pi' ? '#piPortLoading' : '#quotePortLoading'
         )
       );
     }
-    if (blank(model.portLoading)) out.push(issue('warn', '装运港未填', '提单与报关都要用', model.kind === 'pi' ? '#piPortLoading' : ''));
-    if (blank(model.portDestination)) out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', model.kind === 'pi' ? '#piPortDestination' : ''));
+    if (blank(model.portLoading)) out.push(issue('warn', '装运港未填', '提单与报关都要用', model.kind === 'pi' ? '#piPortLoading' : '#quotePortLoading'));
+    if (blank(model.portDestination)) out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', model.kind === 'pi' ? '#piPortDestination' : '#quoteDestination'));
   }
 
   function checkDates(model, out) {
@@ -379,8 +480,19 @@
       币种: model.currency,
       货值: model.subtotal,
       运费: model.freight,
-      保险费: model.insurance,
-      总额: model.total,
+       保险费: model.insurance,
+       总额: model.total,
+       /* #102：只发四个金额时，模型只能按「货值+运费+保险」自己凑一遍，
+        * 遇到「其他费用」或「费用已摊入单价」必然对不上，还会编出一个「应为 X」的数。
+        * 所以把费用构成、口径、折扣、汇率一并给它，让它判断业务而不是重算金额。 */
+      费用构成: {
+        // 明细行就是模型算出来的逐项构成（运费/保险/内陆/其他/关税），不做二次拆解
+        明细行: (model.feeLines || []).map((line) => ({ 项: line.key, 金额: round2(line.amount) })),
+        未摊入单价的费用合计: round2(model.feeNotInSubtotal),
+        已摊入单价: Boolean(model.spreadIntoUnit),
+        折扣: round2(model.discount),
+      },
+      ...(model.rate ? { 汇率: `${model.currency} 1 = ${model.rate} CNY` } : {}),
       买方: { 名称: model.buyer, 地址: model.buyerAddress, 联系人: model.buyerContact, 电话: model.buyerPhone, 邮箱: model.buyerEmail },
       装运港: model.portLoading,
       目的港: model.portDestination,
