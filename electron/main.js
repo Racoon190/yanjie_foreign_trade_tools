@@ -2126,12 +2126,34 @@ function registerIpc() {
         return { ...local, ai };
       }
       let text = '';
+      /* xlsx 额外带回坐标表：第 2 步铺版式块直接用，不再二次解包。
+       * 文本解析这条路仍然不走 Accio（AI 只补字段语义，不生成版式、不上传整份文件）。 */
+      let sheet = null;
       if (ext === '.csv' || ext === '.txt') text = fs.readFileSync(filePath, 'utf8');
-      else if (ext === '.xlsx') text = await readXlsxText(filePath);
-      else if (ext === '.pdf') text = readPdfText(filePath);
+      else if (ext === '.xlsx') {
+        sheet = await readXlsxSheet(filePath);
+        if (!sheet.ok) return sheet;
+        text = sheet.text;
+      } else if (ext === '.pdf') text = readPdfText(filePath);
       else if (ext === '.xls') return { ok: false, message: '旧版 .xls 需要先另存为 .xlsx' };
       else return { ok: false, message: '暂不支持 ' + ext };
-      return { ok: true, chars: text.length, text: text.slice(0, 4000), fields: detectDocFields(text), name };
+      return {
+        ok: true,
+        chars: text.length,
+        text: text.slice(0, 4000),
+        fields: detectDocFields(text, sheet && sheet.rows),
+        name,
+        ...(sheet
+          ? {
+              rows: sheet.rows,
+              cells: sheet.cells,
+              merges: sheet.merges,
+              colWidths: sheet.colWidths,
+              dimension: sheet.dimension,
+              sheet: sheet.sheet,
+            }
+          : {}),
+      };
     } catch (error) {
       return { ok: false, message: String((error && error.message) || error) };
     }
@@ -6961,24 +6983,49 @@ app.on('second-instance', () => {
 
 /* ---------------- 模板文件解析（PDF / Excel / CSV） ---------------- */
 
-function detectDocFields(text) {
+/**
+ * 从单据文本里认字段。
+ * rows 可选：传了才做「抬头块 = 卖方」的位置判定，没有就只按标签认。
+ * 规则里补的变体全是真实单据上确实存在的写法（Invoice to / Place of Shipment / Sold to 等），
+ * 不是为了凑数加的同义词——每一条都能在客户来单上找到出处。
+ */
+function detectDocFields(text, rows) {
   const t = String(text || '');
   const rules = [
-    ['PI 单号', /(proforma\s*invoice|PI)\s*(no\.?|number|#)?/i],
-    ['买方', /(buyer|consignee|messrs|applicant|买方)/i],
-    ['卖方', /(seller|exporter|beneficiary|shipper|卖方)/i],
-    ['贸易术语', /\b(EXW|FOB|CFR|CIF|DAP|DDP)\b/],
-    ['装运港', /(port\s*of\s*loading|loading\s*port|装运港)/i],
-    ['目的港', /(port\s*of\s*discharge|destination|目的港)/i],
-    ['付款方式', /(payment\s*terms?|T\/T|L\/C|付款)/i],
+    ['PI 单号', /(proforma\s*invoice|commercial\s*invoice|\bPI\b)\s*(no\.?|number|#)?/i],
+    // 买方块：Invoice to / Sold to / Consignee / Messrs / Applicant 都是买方栏的标法
+    ['买方', /(invoice\s*to|sold\s*to|buyer|consignee|messrs|applicant|买方)/i],
+    // 卖方块：有标签的先按标签认；SHANDONG WANCHI GROUP 这类无标记抬头由下面的位置判定兜底
+    ['卖方', /(seller|exporter|beneficiary|shipper|manufacturer|supplier|卖方)/i],
+    ['贸易术语', /\b(EXW|FCA|FOB|CFR|CIF|CPT|CIP|DAP|DPU|DDP)\b/],
+    // 装运港：Place of Shipment / Port of Loading / Shipment from 是同一件事的不同写法
+    ['装运港', /(port\s*of\s*loading|loading\s*port|place\s*of\s*shipment|port\s*of\s*shipment|shipment\s*from|装运港)/i],
+    ['目的港', /(port\s*of\s*discharge|destination|discharge\s*port|目的港)/i],
+    ['付款方式', /(payment\s*terms?|\bT\/T\b|\bL\/C\b|deposit|付款)/i],
     ['金额合计', /(total|amount|合计|总计)/i],
-    ['HS 编码', /(hs\s*code|商品编码)/i],
-    ['箱单信息', /(packing|gross\s*weight|CBM|件数|毛重)/i],
+    ['HS 编码', /(hs\s*code|commodity\s*code|商品编码)/i],
+    ['箱单信息', /(packing|gross\s*weight|net\s*weight|CBM|件数|毛重|净重)/i],
     ['银行信息', /(bank|swift|account\s*no|开户行|账号)/i],
     ['有效期', /(validity|valid\s*until|有效期)/i],
   ];
-  const hit = rules.filter(([, re]) => re.test(t)).map(([name]) => name);
-  return hit;
+  const hit = new Set(rules.filter(([, re]) => re.test(t)).map(([name]) => name));
+
+  /* 位置判定（只在没认出卖方标签时用）：外贸单据的抬头块就是卖方/出口方。
+   * 判据两条同时成立，避免把客户的「Invoice to」块误判成卖方：
+   *   ① 出现在买方块之前；② 该行含公司后缀（CO.,LTD / LIMITED / GROUP / GMBH / LLC…）。 */
+  if (!hit.has('卖方') && Array.isArray(rows) && rows.length) {
+    const companyRe = /(co\.?,?\s*ltd|company\s+limited|\blimited\b|\bgroup\b|\binc\b|gmbh|\bl\.?l\.?c\b|\bs\.?a\.?\b|\bcorp)/i;
+    const buyerRe = /(invoice\s*to|sold\s*to|buyer|consignee|messrs|applicant)/i;
+    for (const line of rows.slice(0, 4)) {
+      const lineText = (line || []).join(' ');
+      if (buyerRe.test(lineText)) break; // 已经走到买方块了，抬头区结束
+      if (companyRe.test(lineText)) {
+        hit.add('卖方');
+        break;
+      }
+    }
+  }
+  return rules.map(([name]) => name).filter((name) => hit.has(name));
 }
 
 function readPdfText(filePath) {
@@ -7016,49 +7063,210 @@ function readPdfText(filePath) {
     .trim();
 }
 
-async function readXlsxText(filePath) {
+/* ---------------- xlsx 解包与单元格抽取 ----------------
+ *
+ * 这里原来是一把抓：/<c\b([^>]*)>([\s\S]*?)<\/c>/g。
+ * 病根是**自闭合的空单元格**——<c r="B1" s="4"/> 没有 </c>，于是它会从自己的 <c
+ * 一路吃到下一个真实单元格的 </c>：m[1] 里没有 t="s"，type !== 's'，
+ * 就把 <v> 里的 sharedStrings **索引**当内容吐出来。
+ * 真实客户 PI（G20261125，119 个 <c> 里 85 个自闭合）因此丢掉
+ * Proforma / PI NO. / G20261125 / VALIDITY / CIF Price / CIF Total / 30% DEPOSIT /
+ * REMARKS / Bank Information / SWIFT / Tanga，只剩一个 DESCRIPTION，
+ * 12 条字段规则只中 1 条，抽出来 654 字符。
+ *
+ * 现在的做法，四点缺一不可：
+ *   1) 先认**开标签**，再看它是不是以 "/>" 收尾：自闭合即空单元格，只记坐标、不取值；
+ *   2) 非自闭合才向后找最近的 </c>，绝不跨单元格；
+ *   3) 坐标 r="A1" 一律保留——合并区、列宽、版式块全靠它，丢了就只剩无坐标扁平串；
+ *   4) XML 实体要解码（&#10; &amp; 等），否则单元格里的换行和 & 全是字面量。
+ */
+
+/** 解码 XML 实体。&amp; 必须放最后，否则 "&amp;lt;" 会被二次解码成 "<"。 */
+function decodeXmlEntities(value) {
+  const cp = (code) => {
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return '';
+    }
+  };
+  return String(value == null ? '' : value)
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => cp(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => cp(Number(dec)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/** "A"→0 "Z"→25 "AA"→26；越界返回 -1。 */
+function colIndexOf(letters) {
+  const text = String(letters || '').toUpperCase();
+  if (!/^[A-Z]+$/.test(text)) return -1;
+  let n = 0;
+  for (const ch of text) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/**
+ * 解包 xlsx 并抽出**保留行结构**的二维数组 + 带坐标的单元格表。
+ * 返回 { ok, text, chars, rows, cells, merges, colWidths, dimension, sheet }。
+ * rows 是 grid[行-1][列]，列号从 0 起；空格子补空串，不改变列位置。
+ */
+async function readXlsxSheet(filePath) {
   const os = require('os');
   const { execFile } = require('child_process');
-  const tmp = path.join(os.tmpdir(), 'yanjie-xlsx-' + Date.now());
+  const tmp = path.join(os.tmpdir(), 'yanjie-xlsx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
   fs.mkdirSync(tmp, { recursive: true });
-  const zipCopy = path.join(tmp, 'book.zip');
-  fs.copyFileSync(filePath, zipCopy);
-  const unzipDir = path.join(tmp, 'unzipped');
-  await new Promise((resolve, reject) => {
-    execFile(
-      'powershell',
-      ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipCopy}' -DestinationPath '${unzipDir}' -Force`],
-      { timeout: 30000 },
-      (error) => (error ? reject(error) : resolve())
-    );
-  });
-  const readIf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
-  const shared = readIf(path.join(unzipDir, 'xl', 'sharedStrings.xml'));
-  const strings = [];
-  const si = /<si>([\s\S]*?)<\/si>/g;
-  let m;
-  while ((m = si.exec(shared)) !== null) {
-    strings.push((m[1].match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join(''));
-  }
-  const sheet = readIf(path.join(unzipDir, 'xl', 'worksheets', 'sheet1.xml'));
-  const cells = [];
-  // t 属性必须从开标签里单独取：写成可选组时，只要 <c> 还有别的属性就匹配不到，
-  // 结果所有单元格都被当成数字下标，把 sharedStrings 的索引原样吐出来。
-  const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
-  while ((m = cellRe.exec(sheet)) !== null) {
-    const type = (m[1].match(/\bt="([^"]*)"/) || [])[1];
-    const inner = m[2] || '';
-    const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
-    if (v == null) {
-      const inline = (inner.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1];
-      if (inline) cells.push(inline);
-      continue;
+  try {
+    const zipCopy = path.join(tmp, 'book.zip');
+    fs.copyFileSync(filePath, zipCopy);
+    const unzipDir = path.join(tmp, 'unzipped');
+    await new Promise((resolve, reject) => {
+      execFile(
+        'powershell',
+        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipCopy}' -DestinationPath '${unzipDir}' -Force`],
+        { timeout: 30000 },
+        (error) => (error ? reject(error) : resolve())
+      );
+    });
+    const readIf = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '');
+
+    // sharedStrings：t="s" 的单元格存的是这里的下标，不是内容
+    const shared = readIf(path.join(unzipDir, 'xl', 'sharedStrings.xml'));
+    const strings = [];
+    const si = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    let m;
+    while ((m = si.exec(shared)) !== null) {
+      const runs = m[1].match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [];
+      strings.push(decodeXmlEntities(runs.map((t) => t.replace(/<[^>]+>/g, '')).join('')));
     }
-    if (type === 's') cells.push(strings[Number(v)] || '');
-    else cells.push(v);
+
+    // 工作表：不是所有 xlsx 都叫 sheet1.xml，按文件名里的序号取第一张
+    const sheetDir = path.join(unzipDir, 'xl', 'worksheets');
+    let sheetFile = path.join(sheetDir, 'sheet1.xml');
+    if (!fs.existsSync(sheetFile) && fs.existsSync(sheetDir)) {
+      const candidates = fs
+        .readdirSync(sheetDir)
+        .filter((name) => /^sheet\d+\.xml$/i.test(name))
+        .sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')));
+      if (candidates.length) sheetFile = path.join(sheetDir, candidates[0]);
+    }
+    const sheet = readIf(sheetFile);
+    if (!sheet) return { ok: false, message: 'xlsx 里没有可读的工作表（xl/worksheets 为空）' };
+
+    const rows = []; // rows[行-1][列] = 文本，保留行结构
+    const cells = []; // 带坐标的单元格，版式块要用
+    let maxRow = 0;
+    let maxCol = -1;
+
+    // 只认开标签：/<c ...> 或 /<c ... />，自闭合即空单元格
+    const tagRe = /<c\b([^>]*?)(\/?)>/g;
+    while ((m = tagRe.exec(sheet)) !== null) {
+      const attrs = m[1] || '';
+      const selfClosing = m[2] === '/';
+      const refMatch = attrs.match(/\br="([A-Za-z]+)(\d+)"/);
+      const rowNo = refMatch ? Number(refMatch[2]) : 0;
+      const colNo = refMatch ? colIndexOf(refMatch[1]) : -1;
+
+      const type = selfClosing ? '' : (attrs.match(/\bt="([^"]*)"/) || [])[1] || '';
+      let value = '';
+      if (!selfClosing) {
+        // 不跨单元格：从开标签之后找最近的 </c>
+        const close = sheet.indexOf('</c>', tagRe.lastIndex);
+        if (close < 0) break;
+        const inner = sheet.slice(tagRe.lastIndex, close);
+        tagRe.lastIndex = close + 4;
+        if (type === 'inlineStr') {
+          value = decodeXmlEntities((inner.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '');
+        } else {
+          const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+          if (v != null) value = type === 's' ? strings[Number(v)] || '' : decodeXmlEntities(v);
+          // 极少数文件把内联串写在 <is><t> 里却没写 t="inlineStr"
+          else value = decodeXmlEntities((inner.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '');
+        }
+      }
+
+      if (rowNo > 0 && colNo >= 0) {
+        if (!rows[rowNo - 1]) rows[rowNo - 1] = [];
+        rows[rowNo - 1][colNo] = value;
+        // type 一并留着：'s'=共享串、''=数字、'inlineStr'=内联串。
+        // 旧 bug 的特征就是「type 丢了」，所以这一个字段本身就能当泄漏判据。
+        cells.push({ ref: String(refMatch[1]).toUpperCase() + rowNo, row: rowNo - 1, col: colNo, type, value });
+        if (rowNo > maxRow) maxRow = rowNo;
+        if (colNo > maxCol) maxCol = colNo;
+      }
+    }
+
+    // 补空洞成规整二维数组：列位置不能因为空格子被挤掉
+    const grid = [];
+    for (let r = 0; r < maxRow; r += 1) {
+      const line = [];
+      for (let c = 0; c <= maxCol; c += 1) line.push((rows[r] && rows[r][c]) || '');
+      grid.push(line);
+    }
+
+    // 合并区与列宽：第 2 步铺版式块时要，随解析结果一起返回，避免二次解包
+    const merges = [];
+    const mergeRe = /<mergeCell\s+ref="([^"]+)"/g;
+    while ((m = mergeRe.exec(sheet)) !== null) {
+      const parts = String(m[1]).split(':');
+      const a = (parts[0] || '').match(/^([A-Za-z]+)(\d+)$/);
+      const b = (parts[1] || parts[0] || '').match(/^([A-Za-z]+)(\d+)$/);
+      if (!a || !b) continue;
+      const colA = colIndexOf(a[1]);
+      const colB = colIndexOf(b[1]);
+      if (colA < 0 || colB < 0) continue;
+      merges.push({
+        ref: m[1],
+        row: Number(a[2]) - 1,
+        col: colA,
+        rowSpan: Math.max(1, Number(b[2]) - Number(a[2]) + 1),
+        colSpan: Math.max(1, colB - colA + 1),
+      });
+    }
+
+    const colWidths = [];
+    const colRe = /<col\b([^>]*?)\/?>/g;
+    while ((m = colRe.exec(sheet)) !== null) {
+      const attrs = m[1] || '';
+      const min = Number((attrs.match(/\bmin="(\d+)"/) || [])[1]);
+      const max = Number((attrs.match(/\bmax="(\d+)"/) || [])[1] || min);
+      const width = Number((attrs.match(/\bwidth="([\d.]+)"/) || [])[1]);
+      if (!(min > 0) || !(width > 0)) continue;
+      for (let c = min; c <= Math.max(min, max); c += 1) colWidths[c - 1] = width;
+    }
+
+    // 纸面上一个单元格常靠换行排版，拼扁平文本时压成空格；真实换行留在 rows 里
+    const flat = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+    const text = grid
+      .map((line) => line.map(flat).filter(Boolean).join(' | '))
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      ok: true,
+      text,
+      chars: text.length,
+      rows: grid,
+      cells,
+      merges,
+      colWidths,
+      dimension: { rows: maxRow, cols: maxCol + 1 },
+      sheet: path.basename(sheetFile),
+      sharedCount: strings.length,
+    };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-  fs.rmSync(tmp, { recursive: true, force: true });
-  return cells.join(' | ');
+}
+
+/** 只要纯文本的旧入口（保持既有调用点语义不变）。 */
+async function readXlsxText(filePath) {
+  const sheet = await readXlsxSheet(filePath);
+  if (!sheet.ok) throw new Error(sheet.message || 'xlsx 解析失败');
+  return sheet.text;
 }
 
 app.whenReady().then(async () => {
