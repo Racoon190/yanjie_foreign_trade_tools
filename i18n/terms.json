@@ -1441,6 +1441,38 @@
         "fr": "fr",
         "ru": "ru",
         "ar": "ar"
+      },
+      "sellerCompanyLabel": {
+        "zh": "公司名",
+        "en": "Company",
+        "es": "Empresa",
+        "fr": "Société",
+        "ru": "Компания",
+        "ar": "الشركة"
+      },
+      "sellerAddressLabel": {
+        "zh": "公司地址",
+        "en": "Address",
+        "es": "Dirección",
+        "fr": "Adresse",
+        "ru": "Адрес",
+        "ar": "العنوان"
+      },
+      "sellerEmailLabel": {
+        "zh": "公司邮箱",
+        "en": "Email",
+        "es": "Correo electrónico",
+        "fr": "E-mail",
+        "ru": "Эл. почта",
+        "ar": "البريد الإلكتروني"
+      },
+      "sellerPhoneLabel": {
+        "zh": "电话",
+        "en": "Phone",
+        "es": "Teléfono",
+        "fr": "Téléphone",
+        "ru": "Телефон",
+        "ar": "الهاتف"
       }
     },
     "PI 短语": {
@@ -1728,6 +1760,10 @@
     "src/quote.js:PHRASES.decl_quote_tax": "报价单声明.decl_quote_tax",
     "src/quote.js:PHRASES.domestic": "费用.domestic",
     "src/quote.js:PHRASES.other": "费用.other",
-    "src/quote.js:PHRASES.duty": "费用.duty"
+    "src/quote.js:PHRASES.duty": "费用.duty",
+    "src/quote.js:PHRASES.sellerCompanyLabel": "报价单字段.sellerCompanyLabel",
+    "src/quote.js:PHRASES.sellerAddressLabel": "报价单字段.sellerAddressLabel",
+    "src/quote.js:PHRASES.sellerEmailLabel": "报价单字段.sellerEmailLabel",
+    "src/quote.js:PHRASES.sellerPhoneLabel": "报价单字段.sellerPhoneLabel"
   }
 }
