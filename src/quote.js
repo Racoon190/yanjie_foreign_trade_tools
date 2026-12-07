@@ -710,6 +710,16 @@
     /* 保险费计算器：开着且该术语含保险时，按「不含保险费本身的货值」重算并写回。
      * 基数用 targetPool 的同一个公式但把保险剔掉——保险算进单价、单价又构成货值，
      * 直接拿最终货值算会形成闭环（保险↑→货值↑→保险↑），永远收敛不到一个确定值。 */
+    /* #104：固定单价行的合同价款不进 costPoolCny（那是成本池），
+     * 于是「全填固定单价」的单据保险基数为 0、保险费恒 0.00 —— CIF 等于纸面没投保。
+     * 投保标的按 Incoterms 2020 A5 取合同价，所以这里取 price×qty，不取成本价；
+     * 也不再加运费：固定单价行的运费要么单列进合计（feeNotInSubtotal），
+     * 要么根本不含，加一遍就是重复。
+     * 成本加成单据 priceItems 为空 → 这一项为 0，基数逐字不变（#91 口径不动）。 */
+    const fixedSubtotalQuote = round2(
+      priceItems.reduce((total, item) => total + round2(item.price) * item.qty, 0)
+    );
+
     const insuranceCalc = normalizeInsuranceCalc(quoteState.insuranceCalc);
     const insuranceCalcActive = insuranceCalc.enabled && rule.insurance;
     let insuranceBaseQuote = 0;
@@ -719,7 +729,8 @@
           freightIncluded +
           other +
           dutyIncluded) *
-          (1 + profitRate / 100)
+          (1 + profitRate / 100) +
+          fixedSubtotalQuote
       );
       const computed = computeInsurance(insuranceBaseQuote, insuranceCalc);
       if (computed !== insurance) quoteState.fees.insurance = computed;
