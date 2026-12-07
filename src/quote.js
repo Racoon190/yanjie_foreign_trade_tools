@@ -1421,6 +1421,31 @@
     if (elementCache?.exportScope) elementCache.exportScope.value = scope;
   }
 
+  /* 卖方区行标签（#105）：公司名 / 公司地址 / 公司邮箱 / 联系人 / 电话，一行一个字段。
+   * 中英走字面量（已发单据措辞不变）；四语查词表。
+   * **缺词不静默**：查不到就记进 sellerLabelGaps，界面外可读（getSellerLabelGaps），
+   * 纸面仍印英文兜底——但这类缺失会在回报里逐条列出，不允许「看着没报错其实是没翻」。 */
+  let sellerLabelGaps = [];
+  let lastGapSignature = '';
+
+  function sellerLabel(key, en, zh) {
+    const lang = quoteLang(previewLanguage);
+    /* 冒号在渲染层拼、不进词条（口径 SELLER-BLOCK-SPEC 四.1）：
+     * 阿语 RTL 下，写进字符串的 ":" 会被 bidi 重排到错误一侧。
+     * 中文全角「：」，其余语种半角 + 一个空格。 */
+    const colon = lang === 'zh' ? '：' : ': ';
+    if (lang === 'zh') return `${zh}${colon}`;
+    if (lang === 'en') return `${en}${colon}`;
+    const dicts = [labelsFor(lang) || {}];
+    if (I18N && typeof I18N.labels === 'function') dicts.push(I18N.labels('pi', lang) || {});
+    for (const dict of dicts) {
+      const value = dict[key];
+      if (typeof value === 'string' && value.trim()) return `${value.trim()}${colon}`;
+    }
+    sellerLabelGaps.push(`${key}@${lang}`);
+    return `${en}${colon}`;
+  }
+
   function sellerLine(language = previewLanguage) {
     return [
       quoteState.seller.contact,
@@ -1520,6 +1545,37 @@
     const L = labelsFor(previewLanguage);
     const sellerName = sellerField('company', previewLanguage) || L.companyFallback;
     const sellerContact = sellerLine(previewLanguage) || L.contactFallback;
+
+    /* #105：卖方区从「四个字段拼一串」改成「一行一个字段、行首带标签」。
+     * 行序固定：公司名 → 公司地址 → 公司邮箱 → 联系人 → 电话。
+     * 空值整行不印（不留空标签，也不留「：」）。
+     * 只用 seller 区自己的类，不动 .pg-label / .pg-value 这些三单共用的基础类。 */
+    sellerLabelGaps = [];
+    /* 键名按口径 SELLER-BLOCK-SPEC 第一节：四条新建 + 「联系人」复用 抬头.contactLabel
+     *（同一个概念不存两份真值；paperLabel 会跨桶从 pi 拿到它）。 */
+    const sellerRows = [
+      ['sellerCompanyLabel', 'Company', '公司名', sellerName],
+      ['sellerAddressLabel', 'Address', '公司地址', sellerField('address', previewLanguage)],
+      ['sellerEmailLabel', 'Email', '公司邮箱', String(quoteState.seller.email || '').trim()],
+      ['contactLabel', 'Contact', '联系人', String(quoteState.seller.contact || '').trim()],
+      ['sellerPhoneLabel', 'Phone', '电话', String(quoteState.seller.phone || '').trim()],
+    ].filter((row) => String(row[3] || '').trim());
+    const sellerHtml = `<div class="paper-seller-block">${sellerRows
+      .map(
+        (row, index) =>
+          `<div class="paper-seller-row"><span class="paper-seller-key">${escapeHtml(
+            sellerLabel(row[0], row[1], row[2])
+          )}</span><span class="paper-seller-val">${
+            index === 0 ? `<b>${escapeHtml(row[3])}</b>` : escapeHtml(row[3])
+          }</span></div>`
+      )
+      .join('')}</div>`;
+    const gapSignature = Array.from(new Set(sellerLabelGaps)).sort().join(',');
+    if (gapSignature && gapSignature !== lastGapSignature) {
+      lastGapSignature = gapSignature;
+      // 只在缺失集合变化时提示一次，避免每敲一个字刷屏
+      console.warn('[seller-label] 词表缺键（已用英文兜底）:', gapSignature);
+    }
     const customerName = tr(quoteState.customer, previewLanguage) || L.customerFallback;
     const customerLine = [tr(quoteState.contact, previewLanguage), tr(quoteState.destination, previewLanguage)]
       .filter(Boolean)
@@ -1592,7 +1648,7 @@
             {
               left: {
                 label: paperLabel(['sellerSign', 'seller'], 'From', '报价方'),
-                html: `<b>${escapeHtml(sellerName)}</b>${sellerContact ? `<br>${escapeHtml(sellerContact)}` : ''}`,
+                html: sellerHtml,
               },
               right: { label: paperLabel(['quoteNo'], 'Reference No.', '报价单号'), html: escapeHtml(quoteState.quoteNo || '—') },
             },
@@ -2515,6 +2571,9 @@
      * 「印哪几行、印多少」在 computeQuote（feeLines）与 buildPdfHtml 里。
      * getFeesItemized 返回实况，供界面说清「本单能不能单列」——成本加成单据不能，
      * 但也不能静默什么都不发生。 */
+    /* #105：卖方区行标签的词表缺键（形如 sellerAddress@es）。
+     * 供界面/断言读取，避免「纸面看着是英文但其实没翻」这种静默失败。 */
+    getSellerLabelGaps: () => Array.from(new Set(sellerLabelGaps)).sort(),
     setFeesItemized: (value) => {
       quoteState.feesItemized = Boolean(value);
       renderComputed();

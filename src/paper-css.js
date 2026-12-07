@@ -99,6 +99,15 @@
 /* 买方抬头区：照标准 PI 模板的「Invoice to + 带标签行 + 右侧单号/日期」三列方框 */
 .paper-seller-strip{display:grid; grid-template-columns:86px 1fr; gap:8px; margin:4px 0 0; padding:3px 8px;
   border-top:1px solid var(--line); border-bottom:1px solid var(--line); font-size:9.2px; line-height:1.45; color:#41564c;}
+/* ---- 卖方区「一行一个字段」（#105）。只新增 seller 区自己的类，
+   不动 .pg-label / .pg-value 这些三单共用的基础类。 ---- */
+.paper-seller-block{display:block;}
+.paper-seller-row{display:grid; grid-template-columns:max-content 1fr; column-gap:5px;
+  line-height:1.32; font-size:9.6px;}
+.paper-seller-key{color:#6d8278; font-size:9px; letter-spacing:.1px; white-space:nowrap;}
+.paper-seller-val{color:#283d33; word-break:break-word;}
+.paper-seller-val b{font-weight:600; color:#41564c;}
+
 .paper-seller-strip b{font-size:8.5px; letter-spacing:.8px; text-transform:uppercase; color:#6d8278; font-weight:600; padding-top:1px;}
 
 .paper-idbox{width:100%; border-collapse:collapse; margin-top:6px; table-layout:fixed; border:1px solid var(--line);}
