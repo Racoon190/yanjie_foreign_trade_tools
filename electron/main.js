@@ -2087,7 +2087,8 @@ function registerIpc() {
      这里同步落一份 JSON，让「言界 MCP」这类外部通道能拿到同一份数据 */
   ipcMain.handle('draft:sync', (event, payload = {}) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
-    const kind = String(payload.kind || '').replace(/[^a-z0-9_-]/gi, '');
+    // 点号是「版本后缀」用的（quote.trade / quote.truck），斜杠与 .. 一律剔掉，防路径穿越
+    const kind = String(payload.kind || '').replace(/\.\./g, '').replace(/[^a-z0-9_.-]/gi, '');
     if (!kind) return { ok: false, message: '缺少单据类型' };
     const dir = path.join(USER_DATA_DIR, 'drafts');
     try {
@@ -5193,7 +5194,7 @@ async function runSmokeTest(win) {
   /* 持久化：重载后开关/口径/逐行数值都还在；老草稿没有 freightCalc 时按默认（关闭）载入且不报错。 */
   {
     const NAME = 'freight-calc-persist';
-    const DRAFT_KEY = 'yanjie:quote:current:v1';
+    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('quote:current') : 'yanjie:quote:current:v1';
     const BACKUP_KEY = 'yanjie:__smoke_freight_backup';
     const reloadRenderer = async () => {
       const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -5713,7 +5714,7 @@ async function runSmokeTest(win) {
   /* 持久化：开关 + 天数 + 比例重载后一致；老草稿无这三个字段按「不可退 / 0 天」载入且不报错。 */
   {
     const NAME = 'deposit-persist';
-    const DRAFT_KEY = 'yanjie:pi:current:v1';
+    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('pi:current') : 'yanjie:pi:current:v1';
     const BACKUP_KEY = 'yanjie:__smoke_deposit_backup';
     const reloadRenderer = async () => {
       const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -5834,7 +5835,7 @@ async function runSmokeTest(win) {
    * 2) 的「改规则」走的是设置面板同一条代码路径：YanJieDocNo.save(conf) + announce()（settings-ext.js:172-176）。 */
   {
     const NAME = 'docno-legacy-draft';
-    const DRAFT_KEY = 'yanjie:quote:current:v1';
+    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('quote:current') : 'yanjie:quote:current:v1';
     const DOCNO_KEY = 'yanjie:docno:v1';
     const BACKUP_KEY = 'yanjie:__smoke_docno_backup';
     const LEGACY_NO = 'WANCHI-Q-20260105-007';
@@ -5863,7 +5864,7 @@ async function runSmokeTest(win) {
       if (bk.docno == null) window.localStorage.removeItem(${JSON.stringify(DOCNO_KEY)});
       else window.localStorage.setItem(${JSON.stringify(DOCNO_KEY)}, bk.docno);
       const day = window.YanJieDocNo ? window.YanJieDocNo.dateKey(${JSON.stringify(LEGACY_DAY)}) : '';
-      if (day) window.localStorage.setItem('yanjie:docno:seq:Q:' + day, String(bk.counterBefore || 0));
+      if (day) (window.YanJieMode ? window.YanJieMode.key('docno:seq:Q:' + day) : 'yanjie:docno:seq:Q:' + day), String(bk.counterBefore || 0));
       window.localStorage.removeItem(BK);
       return { restored: true, draftBack: bk.draft != null, docnoBack: bk.docno != null };
     })()`;
@@ -5883,7 +5884,7 @@ async function runSmokeTest(win) {
         const KEY = ${JSON.stringify(DRAFT_KEY)};
         const BK = ${JSON.stringify(BACKUP_KEY)};
         const day = window.YanJieDocNo.dateKey(${JSON.stringify(LEGACY_DAY)});
-        const counterKey = 'yanjie:docno:seq:Q:' + day;
+        const counterKey = (window.YanJieMode ? window.YanJieMode.key('docno:seq:Q:' + day) : 'yanjie:docno:seq:Q:' + day);
         const raw = window.localStorage.getItem(KEY);
         window.localStorage.setItem(BK, JSON.stringify({
           draft: raw,
@@ -5914,7 +5915,7 @@ async function runSmokeTest(win) {
         const bk = JSON.parse(window.localStorage.getItem(${JSON.stringify(BACKUP_KEY)}) || '{}');
         const s0 = app.getData();
         const day = D.dateKey(s0.date);
-        const counterKey = 'yanjie:docno:seq:Q:' + day;
+        const counterKey = (window.YanJieMode ? window.YanJieMode.key('docno:seq:Q:' + day) : 'yanjie:docno:seq:Q:' + day);
         const tail = (no) => String(no || '').split('-').pop();
         const loadedNo = s0.quoteNo;
         const adoptedSig = s0.docNoSig || '';

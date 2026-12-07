@@ -1290,7 +1290,30 @@
         <p class="modal-intro">API Key、MCP 服务与报价方信息都保存在本机，不会上传到第三方。</p>
 
         <div class="settings-body">
-          <section class="settings-section">
+                    <section class="settings-section">
+            <header>
+              <h3>计价版本</h3>
+              <p>
+                两版共用单据骨架、纸面版式与六语词表；差异只在费用项与计价口径。
+                草稿、报价库、模板、单号计数器<b>各存一份</b>，切换后互不可见，切回原样恢复。
+              </p>
+            </header>
+            <div class="settings-grid">
+              <label class="quote-field quote-span-2">
+                <span>当前版本</span>
+                <select id="settingsMode">
+                  <option value="trade">外贸通用版（默认）</option>
+                  <option value="truck">卡车机械部专用版</option>
+                </select>
+              </label>
+            </div>
+            <p class="settings-status" id="modeStatus"></p>
+            <p class="settings-status">
+              卡车版标注：<b>本计算口径仅适用于卡车/工程机械部</b>。切换会重新加载界面，当前版本的数据不会带过去。
+            </p>
+          </section>
+
+<section class="settings-section">
             <header>
               <h3>DeepSeek API Key</h3>
               <p>Key 使用 Windows 密钥库加密后保存在 %APPDATA%\YanJieData，渲染进程只能读到掩码。</p>
@@ -1644,6 +1667,9 @@
 
     <!-- 脚本必须放在所有弹窗之后：app.js 在解析期就 getElementById 缓存节点，
          放在前面会让 #tplModal / #tplClose / #tplAddModal 等全部取到 null。 -->
+    <!-- 双版本注册中心：必须排在所有取持久化键的模块之前 -->
+    <script src="./mode.js"></script>
+    <script src="./mode-ui.js"></script>
     <script src="./i18n.js"></script>
   <script src="./terms.js"></script>
   <!-- 词表接线必须排在 quote.js/pi.js 之前：语言下拉在渲染那一刻就用 gate() 定 disabled -->
@@ -1676,6 +1702,17 @@
     <script src="./doc-check.js"></script>
     <script src="./app.js"></script>
     <script src="./settings-ext.js"></script>
+
+    <!-- #92 窗口边框：无边框窗口（frame:false）的四边缩放热区。
+         顶栏是 -webkit-app-region:drag（拖动窗口），它一直铺到窗口上边缘，
+         把上边缘和右上角的缩放热区吃掉了 —— 表现为「边框不能缩放」。
+         这四条 5px 的 no-drag 条覆盖在四周边缘上，把命中测试交还给系统缩放边框；
+         中间那层只画一圈 1px 可见边，让用户看得见窗口边界在哪。 -->
+    <div class="yj-win-grip yj-win-grip--t" aria-hidden="true"></div>
+    <div class="yj-win-grip yj-win-grip--b" aria-hidden="true"></div>
+    <div class="yj-win-grip yj-win-grip--l" aria-hidden="true"></div>
+    <div class="yj-win-grip yj-win-grip--r" aria-hidden="true"></div>
+    <div class="yj-win-frame" aria-hidden="true"></div>
 </body>
 </html>
 

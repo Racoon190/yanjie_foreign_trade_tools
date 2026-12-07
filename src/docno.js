@@ -4,8 +4,12 @@
 (function () {
   'use strict';
 
-  const KEY = 'yanjie:docno:v1';
-  const DEFAULTS = { prefix: 'WANCHI', dash: true, padding: 3, autoSerial: true };
+  // 键随「计价版本」走：yj.docno.<trade|truck>.config。两版单号规则与计数器各一份，互不推进。
+  const KEY = window.YanJieMode.key('docno:config');
+  // 前缀默认值取版本配置：通用版 WANCHI（与改动前逐字一致），卡车版 WANCHI-T（号段分开）。
+  // 用户仍可在设置里改，改完只影响当前版本。
+  const DEFAULT_PREFIX = (window.YanJieMode && window.YanJieMode.cfg().docNoPrefix) || 'WANCHI';
+  const DEFAULTS = { prefix: DEFAULT_PREFIX, dash: true, padding: 3, autoSerial: true };
 
   function read() {
     try {
@@ -52,7 +56,8 @@
   }
 
   function nextSerial(kind, day) {
-    const key = `yanjie:docno:seq:${kind}:${day}`;
+    // 流水计数器按版本各一份：卡车版开单不会推进通用版的序号，反之亦然
+    const key = window.YanJieMode.key(`docno:seq:${kind}:${day}`);
     try {
       const current = Number(window.localStorage.getItem(key) || '0') + 1;
       window.localStorage.setItem(key, String(current));

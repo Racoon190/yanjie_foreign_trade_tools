@@ -2,8 +2,9 @@
  * 模板只改「外观」，不碰填写的数据；切换时只给 <article> 换 data-tpl。
  */
 (function () {
-  const KEY = 'yanjie:templates:v1';
-  const ACTIVE_KEY = 'yanjie:template:active:v1';
+  // 模板库与"当前模板"按版本分开：卡车版导入的模板不会出现在通用版列表里
+  const KEY = window.YanJieMode.key('templates:list');
+  const ACTIVE_KEY = window.YanJieMode.key('templates:active');
   const STYLE_ID = 'yanjieTemplateStyle';
 
   const BUILTINS = [

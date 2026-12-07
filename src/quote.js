@@ -1,8 +1,10 @@
 'use strict';
 
 (() => {
-  const STORAGE_KEY = 'yanjie:quote:current:v1';
-  const LIBRARY_KEY = 'yanjie:quote:library:v1';
+  // 两版数据隔离靠"写在不同键上"，不做读出来再过滤。
+  // 键形如 yj.quote.trade.current / yj.quote.truck.current，切换后互不可见。
+  const STORAGE_KEY = window.YanJieMode.key('quote:current');
+  const LIBRARY_KEY = window.YanJieMode.key('quote:library');
   const LIBRARY_LIMIT = 30;
   // 与「设置 → 报价方信息」共用同一份资料，改一处两边都跟着变。
   const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
@@ -346,7 +348,7 @@
 
   function createQuoteNo() {
     const dateKey = localDateKey();
-    const counterKey = `yanjie:quote:seq:${dateKey}`;
+    const counterKey = window.YanJieMode.key(`quote:seq:${dateKey}`);
     let sequence = 1;
     try {
       sequence = Number(window.localStorage.getItem(counterKey) || '0') + 1;
@@ -2023,7 +2025,7 @@
   function saveNow() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(quoteState));
-      window.desktop?.syncDraft?.('quote', quoteState);
+      window.desktop?.syncDraft?.(window.YanJieMode.draftName('quote'), quoteState);
       // 报价方的改动同步到设置页，两个入口看到的是同一份资料。
       // bank 只在设置页维护（PI 用），这里原样带过去，不能被报价单的字段集合抹掉。
       const existingProfile = readStoredProfile() || {};

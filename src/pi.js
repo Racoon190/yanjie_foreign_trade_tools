@@ -11,8 +11,9 @@
  *   5. 贸易术语决定单据清单（CIF/DDP 自动带保险单）。
  */
 (() => {
-  const STORAGE_KEY = 'yanjie:pi:current:v1';
-  const LIBRARY_KEY = 'yanjie:pi:library:v1';
+  // 同报价单：PI 草稿与报价库也按版本分键，卡车版的 PI 不会出现在通用版里
+  const STORAGE_KEY = window.YanJieMode.key('pi:current');
+  const LIBRARY_KEY = window.YanJieMode.key('pi:library');
   const LIBRARY_LIMIT = 20;
   const SELLER_PROFILE_KEY = 'yanjie:seller:v1';
 
@@ -616,7 +617,7 @@
   function saveNow() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(piState));
-      window.desktop?.syncDraft?.('pi', piState);
+      window.desktop?.syncDraft?.(window.YanJieMode.draftName('pi'), piState);
       if (elementCache?.saveState) {
         elementCache.saveState.innerHTML = `<span></span>已自动保存 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
       }
@@ -635,7 +636,7 @@
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
     let seq = 1;
     try {
-      const key = `yanjie:pi:seq:${stamp}`;
+      const key = window.YanJieMode.key(`pi:seq:${stamp}`);
       seq = Number(window.localStorage.getItem(key) || '0') + 1;
       window.localStorage.setItem(key, String(seq));
     } catch {
