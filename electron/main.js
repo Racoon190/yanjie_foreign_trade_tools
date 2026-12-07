@@ -2383,6 +2383,20 @@ async function runSmokeTest(win) {
   win.webContents.on('did-fail-load', (_event, code, desc, url) => {
     console.error('[smoke] did-fail-load: ' + code + ' ' + desc + ' ' + String(url || ''));
   });
+  /* 主进程取渲染器的命名空间键：当前模式存在渲染器 localStorage 里，主进程没有 window。
+   * #93 把 DRAFT_KEY 直接写成 window.YanJieMode…… → ReferenceError: window is not defined，
+   * 断言从第 63 条起整段没执行（completed=false）。统一改成问渲染器要一次键，
+   * 问不到才退回老键——绝不能让整轮冒烟陪葬。 */
+  const rendererKey = async (name, fallback) => {
+    try {
+      const k = await win.webContents.executeJavaScript(
+        `(window.YanJieMode ? window.YanJieMode.key(${JSON.stringify(name)}) : null)`
+      );
+      if (typeof k === 'string' && k) return k;
+    } catch (ignored) { /* 渲染器未就绪：退回老键 */ }
+    return fallback;
+  };
+
   console.log('[smoke] window shown; waiting for webviews');
   const apiReady = await waitForRendererApi(win);
   if (!apiReady) {
@@ -5241,7 +5255,7 @@ async function runSmokeTest(win) {
   /* 持久化：重载后开关/口径/逐行数值都还在；老草稿没有 freightCalc 时按默认（关闭）载入且不报错。 */
   {
     const NAME = 'freight-calc-persist';
-    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('quote:current') : 'yanjie:quote:current:v1';
+    const DRAFT_KEY = await rendererKey('quote:current', 'yanjie:quote:current:v1');
     const BACKUP_KEY = 'yanjie:__smoke_freight_backup';
     const reloadRenderer = async () => {
       const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -5761,7 +5775,7 @@ async function runSmokeTest(win) {
   /* 持久化：开关 + 天数 + 比例重载后一致；老草稿无这三个字段按「不可退 / 0 天」载入且不报错。 */
   {
     const NAME = 'deposit-persist';
-    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('pi:current') : 'yanjie:pi:current:v1';
+    const DRAFT_KEY = await rendererKey('pi:current', 'yanjie:pi:current:v1');
     const BACKUP_KEY = 'yanjie:__smoke_deposit_backup';
     const reloadRenderer = async () => {
       const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -5882,7 +5896,7 @@ async function runSmokeTest(win) {
    * 2) 的「改规则」走的是设置面板同一条代码路径：YanJieDocNo.save(conf) + announce()（settings-ext.js:172-176）。 */
   {
     const NAME = 'docno-legacy-draft';
-    const DRAFT_KEY = window.YanJieMode ? window.YanJieMode.key('quote:current') : 'yanjie:quote:current:v1';
+    const DRAFT_KEY = await rendererKey('quote:current', 'yanjie:quote:current:v1');
     const DOCNO_KEY = 'yanjie:docno:v1';
     const BACKUP_KEY = 'yanjie:__smoke_docno_backup';
     const LEGACY_NO = 'WANCHI-Q-20260105-007';
@@ -5911,7 +5925,7 @@ async function runSmokeTest(win) {
       if (bk.docno == null) window.localStorage.removeItem(${JSON.stringify(DOCNO_KEY)});
       else window.localStorage.setItem(${JSON.stringify(DOCNO_KEY)}, bk.docno);
       const day = window.YanJieDocNo ? window.YanJieDocNo.dateKey(${JSON.stringify(LEGACY_DAY)}) : '';
-      if (day) (window.YanJieMode ? window.YanJieMode.key('docno:seq:Q:' + day) : 'yanjie:docno:seq:Q:' + day), String(bk.counterBefore || 0));
+       if (day) window.localStorage.setItem(window.YanJieMode ? window.YanJieMode.key('docno:seq:Q:' + day) : 'yanjie:docno:seq:Q:' + day, String(bk.counterBefore || 0));
       window.localStorage.removeItem(BK);
       return { restored: true, draftBack: bk.draft != null, docnoBack: bk.docno != null };
     })()`;
