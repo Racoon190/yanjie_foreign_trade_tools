@@ -1,11 +1,11 @@
-# Packaged smoke runner for YanJie Desk 1.12.22
+# Packaged smoke runner for YanJie Desk 1.12.23
 # ASCII ONLY. Machine-checked at startup: nonAscii must be 0 and the parser must accept this file.
 # Rule: never kill by image name. Only this run's PID tree is killed.
 
 $ErrorActionPreference = 'Stop'
 
 $Repo = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Ver  = '1.12.22'
+$Ver  = '1.12.23'
 $Exe  = Join-Path $Repo 'dist\win-unpacked\YanJie Desk.exe'
 
 # --- machine self-check: encoding ---
@@ -154,7 +154,7 @@ Copy-Item $outLog (Join-Path $audit "smoke-$Ver-packaged-stdout.log") -Force
 
 $verdict = 'PASS'
 if ($failedCount -ne 0)                                { $verdict = 'FAIL_ASSERTIONS' }
-elseif ($total -ne 79)                                 { $verdict = 'FAIL_TOTAL' }
+elseif ($total -ne 80)                                 { $verdict = 'FAIL_TOTAL' }
 elseif ($meta.completed -ne $true)                     { $verdict = 'FAIL_NOT_COMPLETED' }
 elseif ($meta.userDataIsolated -ne $true -or -not $udOk) { $verdict = 'FAIL_ISOLATION' }
 elseif ($epipeErr -ne 0 -or $crashExists)              { $verdict = 'FAIL_EPIPE' }
