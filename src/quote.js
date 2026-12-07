@@ -338,12 +338,20 @@
 
   /* #107 其他费用录入：老草稿没有 otherInput，用既有的 fees.other 播种，
    * 币种留空 = 跟随报价币种（等价于改动前的行为，一字不差）。 */
-  function normalizeOtherInput(saved, fees) {
+  /* #112：老草稿里可能躺着 `otherInput.amount` 这个**字面脏键**（带点，是 bug 写进去的）。
+   * 载入时把它的值救回到真正的 otherInput.amount，脏键本身不再进新状态。 */
+  function normalizeOtherInput(saved, fees, dirtyAmount) {
     const src = saved && typeof saved === 'object' ? saved : null;
     const legacy = Math.max(0, numberOr(fees && fees.other, 0));
-    if (!src) return { amount: legacy, currency: '', rate: 0 };
+    const dirty = Math.max(0, numberOr(dirtyAmount, 0));
+    if (!src) {
+      if (dirty > 0) return { amount: dirty, currency: '', rate: 0 };
+      return { amount: legacy, currency: '', rate: 0 };
+    }
+    const amount = Math.max(0, numberOr(src.amount, legacy));
     return {
-      amount: Math.max(0, numberOr(src.amount, legacy)),
+      // 脏键优先于 0：bug 期间只有脏键拿到了用户输入，真字段一直是 0
+      amount: amount > 0 ? amount : dirty,
       currency: typeof src.currency === 'string' ? src.currency : '',
       rate: Math.max(0, numberOr(src.rate, 0)),
     };
@@ -541,13 +549,21 @@
   function hydrate(saved) {
     const base = makeDefaultState();
     if (!saved || typeof saved !== 'object') return base;
+    /* #112：老草稿里可能躺着 `otherInput.amount` 这种**带点的字面脏键**（旧 bug 写进去的）。
+     * 下面 `...saved` 会把任何未知键原样带进状态，所以先剥掉带点的键，
+     * 值本身已由 normalizeOtherInput 从 saved 里单独救回，不会丢。 */
+    const clean = {};
+    Object.keys(saved).forEach((key) => {
+      if (key.indexOf('.') >= 0) return; // 脏键不进状态
+      clean[key] = saved[key];
+    });
     const items =
       Array.isArray(saved.items) && saved.items.length
         ? saved.items.map((item) => newItem(item))
         : [newItem({ qty: 1, unit: '件' })];
     return {
       ...base,
-      ...saved,
+      ...clean,
       rates: { ...DEFAULT_RATES, ...(saved.rates || {}) },
       seller: { ...base.seller, ...(saved.seller || {}) },
       fees: { ...base.fees, ...(saved.fees || {}) },
@@ -561,7 +577,7 @@
       truckPricing: saved.truckPricing
         ? normalizeTruckPricing(saved.truckPricing)
         : base.truckPricing,
-      otherInput: normalizeOtherInput(saved.otherInput, saved.fees || base.fees),
+      otherInput: normalizeOtherInput(saved.otherInput, saved.fees || base.fees, saved['otherInput.amount']),
       items,
       validityDays: Math.max(1, numberOr(saved.validityDays, 30)),
       // 语种白名单跟着 I18N.LANGS 走：写死 zh/en 会让西/法/俄/阿 的选择存不住（#76）
@@ -2415,6 +2431,25 @@
         quoteState[path] = numberOr(value, 0);
         return;
       }
+      /* #112：`otherInput.amount` 这类带点路径以前落到兜底分支，
+       * 被写成 quoteState['otherInput.amount'] 这个字面脏键——真正的字段永远是 0，
+       * 而且脏键会随草稿存盘。这里补显式分支，并对所有「a.b」路径做兜底写入，
+       * 保证今后新增嵌套字段不会再犯同一个错。 */
+      if (path === 'otherInput.amount') {
+        if (!quoteState.otherInput || typeof quoteState.otherInput !== 'object') {
+          quoteState.otherInput = { amount: 0, currency: '', rate: 0 };
+        }
+        quoteState.otherInput.amount = Math.max(0, numberOr(value, 0));
+        return;
+      }
+      const dot = path.indexOf('.');
+      if (dot > 0) {
+        const head = path.slice(0, dot);
+        const tail = path.slice(dot + 1);
+        if (!quoteState[head] || typeof quoteState[head] !== 'object') quoteState[head] = {};
+        quoteState[head][tail] = value;
+        return;
+      }
       quoteState[path] = value;
     };
 
@@ -2742,13 +2777,34 @@
         const first = (quoteState.items || [])[0];
         if (first && numberOr(first.costCny, 0) > 0) inputs.priceCny = numberOr(first.costCny, 0);
       }
+      /* #113 港杂 RT 自动带入：取散杂/滚装运费计算器算出的本单计费吨（Σ 数量 × 单件计费吨）。
+       * 只有用户没填 RT 时才带入；带入后仍为 0 的，交给引擎判「未完成」并标红，
+       * 绝不让 550+100=650 这种残值悄悄进 FOB。 */
+      let rtAutoFilled = false;
+      if (inputs.portGlueUseDetail && !(numberOr(inputs.portGlueRt, 0) > 0)) {
+        const freight = computeFreightRows(quoteState.items, quoteState.freightCalc);
+        const rt = round2(
+          (freight.rows || []).reduce(
+            (sum, row) => sum + numberOr(row.qty, 0) * numberOr(row.billable, 0),
+            0
+          )
+        );
+        if (rt > 0) {
+          inputs.portGlueRt = rt;
+          rtAutoFilled = true;
+        }
+      }
       const result = engine.compute(inputs, conv);
       const warnings = result.warnings.slice();
+      if (result.portGlue && result.portGlue.incomplete) {
+        warnings.unshift(result.portGlue.reason || '港杂明细不完整，未计入');
+      }
       if (!(rate > 0)) warnings.unshift('缺少人民币汇率，分层价无法换算成报价币种');
       if (!(usdRate > 0)) warnings.push('缺少美元汇率，海运费无法折算');
       return {
         ...result,
         warnings,
+        rtAutoFilled,
         rate,
         usdRate,
         currency: quoteState.currency,

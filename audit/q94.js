@@ -33,7 +33,7 @@ const DRAFT = {
     priceCny: 424000,
     priceIncludesCert: false,
     portGlueUseDetail: true,
-    portGlueRt: 100,
+    portGlueRt: 0,
     portGlueBl: 2,
     portGlueTicket: 1,
     volumeCbm: 166,
@@ -45,7 +45,8 @@ const DRAFT = {
     destTax: 5000,
     destTrucking: 3000,
   },
-  items: [{ name: 'SANY STC800', qty: 1, unit: '台', mode: 'price', price: 144352.93 }],
+  freightCalc: { enabled: true, mode: 'wm', rows: { sku1: { vol: 166, wt: 50, rate: 220 } } },
+  items: [{ id: 'sku1', name: 'SANY STC800', qty: 1, unit: '台', mode: 'price', price: 144352.93 }],
 };
 
 const EXPR = `(() => {
@@ -59,6 +60,13 @@ const EXPR = `(() => {
     layers: (tp.layers || []).map(l => ({ key: l.key, amount: l.amount, parts: l.parts })),
     pricingRoundTrip: window.QuoteApp.setTruckPricing({ inlandFreightCny: 6000 }).inlandFreightCny,
     afterPatchFOB: (window.QuoteApp.getTruckPrice().totals || {}).FOB,
+    rtAutoFilled: tp.rtAutoFilled,
+    rtZeroCase: (function(){
+      const base = window.QuoteApp.getTruckPrice().totals || {};
+      const z = window.QuoteApp.setTruckPricing({ portGlueUseDetail: true, portGlueRt: 0, portGlueBl: 2, portGlueTicket: 1 });
+      const after = window.QuoteApp.getTruckPrice();
+      return { baseFOB: base.FOB, glueTotal: after.portGlue.total, incomplete: after.portGlue.incomplete, reason: after.portGlue.reason, FOB: (after.totals||{}).FOB, warns: after.warnings };
+    })(),
   });
 })()`;
 
