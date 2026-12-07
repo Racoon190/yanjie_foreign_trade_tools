@@ -610,9 +610,11 @@ body[data-tab="quote"] .status-light {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   height: 47px;
   flex: 0 0 47px;
-  padding: 0 22px;
+  /* #92：22 → 14，把这 16px 让给右侧工具条，标题才不至于被挤成一个字 */
+  padding: 0 14px;
   border-bottom: 1px solid rgba(51, 70, 60, 0.08);
   color: #8d9891;
   font-size: 8px;
@@ -623,6 +625,12 @@ body[data-tab="quote"] .status-light {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* #92：标题不参与收缩（它一缩就变成一个字的怪样子），空间从内边距与语言按钮里省 */
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: #59685f;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -644,6 +652,14 @@ body[data-tab="quote"] .status-light {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* #92：这一排是固定高度的工具条，宁可整体占满也不许把子控件压扁折行。
+     改前：更换模板/添加模板 在 1440 折成 2 行、在 1280/1120/980 折成 4 行（每字一行）。 */
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.quote-preview-actions > * {
+  flex: 0 0 auto;
 }
 
 .quote-lang-toggle {
@@ -658,7 +674,8 @@ body[data-tab="quote"] .status-light {
 
 .quote-lang-toggle button {
   height: 22px;
-  padding: 0 8px;
+  /* #92：8 → 6，六个语种按钮合计省 24px */
+  padding: 0 6px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -1689,6 +1706,9 @@ body[data-tab="quote"] .status-light {
 .quote-tpl-btn {
   height: 26px;
   padding: 0 10px;
+  /* #92：按钮文字不许折行、不许被压缩 */
+  flex: 0 0 auto;
+  white-space: nowrap;
   border: 1px solid rgba(17, 27, 33, 0.14);
   border-radius: 7px;
   background: #fff;
@@ -3398,3 +3418,62 @@ textarea.is-flash {
 }
 
 .quote-insurance-base[hidden] { display: none; }
+/* ---------- #92：预览面板铺满右侧可用区 ----------
+ *
+ * 实测（六档宽度）：.quote-preview-pane 右边界恒为「窗口宽 − 21px」，
+ * 这 21px 是 .content 的 padding-right（styles.css: padding: 0 20px 12px 22px）。
+ * 左侧 22px 要留（表单需要呼吸），右侧预览面板自带背景，不需要外留白。
+ */
+body[data-tab="quote"] .content {
+  padding-right: 0;
+}
+
+/* 极窄（minWidth 980）时把 A4 标记与缺词提示收起，保证按钮永远一行 */
+@media (max-width: 1160px) {
+  /* A4 是 .quote-preview-actions 的最后一个子元素 */
+  .quote-preview-actions > span:last-child {
+    display: none;
+  }
+}
+/* 右侧 5px 缩放热区会压住预览滚动条外侧 4px（滚动条贴着面板右边缘）。
+   给面板留 6px 内边距（同色背景，看不出来），把滚动条挪到热区内侧。 */
+body[data-tab="quote"] .quote-preview-pane {
+  padding-right: 6px;
+}
+/* A4 是恒定值，屏幕宽度不够时优先让位给「更换/添加模板」与语种切换 */
+@media (max-width: 1520px) {
+  .quote-preview-actions > span:last-child {
+    display: none;
+  }
+}
+
+/* 窄档（minWidth 980 ~ 1160）：「实时预览」标题让位，保证语种切换与缩放按钮不被裁 */
+@media (max-width: 1160px) {
+  .quote-preview-head > span:first-child {
+    display: none;
+  }
+}
+
+/* 出口单据页在 980 时有 5 个按钮（模板 2 + 上游带出 + 复制交接 + 导出 PDF），
+   单行放不下，实测「导出 PDF」被裁 35px。窄档改为允许工具条换行、头部高度自适应：
+   宁可头部高一点，也不许把按钮裁掉——被裁的按钮等于消失。 */
+@media (max-width: 1160px) {
+  .quote-preview-head {
+    height: auto;
+    flex: 0 0 auto;
+    min-height: 47px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    row-gap: 6px;
+  }
+
+  .quote-preview-actions {
+    /* 0 0 auto 会让它保持 379px 整块，head 换行也放不下；占满一行后才轮到内部换行 */
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    gap: 6px;
+  }
+}
+
