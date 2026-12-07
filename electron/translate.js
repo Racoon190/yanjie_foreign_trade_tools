@@ -184,7 +184,13 @@ async function googleTranslate(source, target) {
 }
 
 async function myMemoryTranslate(source, target) {
-  const langpair = target === 'en' ? 'zh-CN|en' : 'en|zh-CN';
+  /* #124：语言对原来写成 `target === 'en' ? 'zh-CN|en' : 'en|zh-CN'`，
+   * 也就是**只要目标不是英文就一律要求「英译中」**。
+   * 目标 es/fr/ru/ar 时它问 MyMemory 要中文，结果回来必然含 CJK，
+   * 被 usable() 判掉，这一级对西/法/俄/阿**永远不可能成功**。
+   * 这一段是兜底通道，平时被 Google 抢先，所以一直没人发现；
+   * 一旦 Google 在国内被墙，四语就彻底没有兜底。这里按目标语言拼语言对。 */
+  const langpair = target === 'zh' ? 'en|zh-CN' : `zh-CN|${target}`;
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(source)}&langpair=${encodeURIComponent(langpair)}`;
   const response = await withTimeout(fetchImpl()(url, { headers: { accept: 'application/json' } }), 'mymemory');
   if (!response.ok) throw new Error(`mymemory HTTP ${response.status}`);

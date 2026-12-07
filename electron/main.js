@@ -241,6 +241,15 @@ function readWindowState() {
     if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
     if (width < 980 || height < 640) return null;
 
+    /* #122：maximized 必须原样带出来。
+     * 这里原来两个 return 都只回 {x,y,width,height} / {width,height}，
+     * 把 maximized 丢掉了；而启动时判的是 `if (savedState?.maximized)`，
+     * 于是那个分支**永远是假**——上次退出时最大化的窗口，这次一定以普通尺寸重开。
+     * 用户看到的就是「四周一圈 #0c1b18 的底」，也就是他说的缩放黑边。
+     * saveWindowState 一直在老实写 maximized（最大化时存 getNormalBounds），
+     * 丢的一直是读的这一侧。 */
+    const maximized = state.maximized === true;
+
     if (Number.isFinite(x) && Number.isFinite(y)) {
       const visible = screen.getAllDisplays().some((display) => {
         const area = display.workArea;
@@ -251,9 +260,9 @@ function readWindowState() {
           y < area.y + area.height - 80
         );
       });
-      if (visible) return { x, y, width, height };
+      if (visible) return { x, y, width, height, maximized };
     }
-    return { width, height };
+    return { width, height, maximized };
   } catch {
     return null;
   }
@@ -525,8 +534,15 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
-    if (savedState?.maximized) mainWindow.maximize();
+    /* #122：先 show() 再 maximize()。
+     * 实测（打包态 v1.12.24）：上次退出最大化时，重开是 1834x920 的普通窗口，
+     * isMaximized() 为 false —— 也就是说**这个分支当时根本没执行**，
+     * 根因是 readWindowState() 把 maximized 丢了（见该函数注释）。
+     * 顺序改成先显示再最大化是顺带加固：对尚未显示的窗口发 maximize()，
+     * Windows 上存在只改状态不改内容尺寸的情形，先 show() 可以避开。
+     * 这一层是预防，不是本次缺陷的实测成因。 */
     mainWindow.show();
+    if (savedState?.maximized) mainWindow.maximize();
     mainWindow.moveTop();
     mainWindow.focus();
     broadcastWindowState();
