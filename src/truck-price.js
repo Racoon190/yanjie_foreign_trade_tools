@@ -33,7 +33,9 @@
     portGlueRt: 0,
     portGlueBl: 1,
     portGlueTicket: 1,
-    portGlueUseDetail: false, // 默认用 3000 这个总额；展开明细后置 true
+    /* Racyn 2026-12-07 拍板：港杂由明细自动算（30×RT + 550×BL + 100×票）。
+     * portGlueManualCny 降级为「手工覆盖」入口，只有 useDetail=false 时才吃它。 */
+    portGlueUseDetail: true,
     insuranceMode: 'basis1100', // 'basis1100' 货值×1.1/1000（默认） | 'perMille10' 货值×千分之十
     freightBasis: 'max', // 'max' 体积/重量取大（默认） | 'volume' | 'weight'
     volumeCbm: 0,
@@ -48,10 +50,9 @@
     importClearance: 0,
     destTax: 0,
     destTrucking: 0,
-    /* CFR 口径冲突（已报 Racyn 审定）：
-     *   文字口径写「CFR = CIF + 海运费 + 利润」，但 CIF 已含海运费，再加一遍会重复；
-     *   手写便条写「CFR = CIF − 保险费」，与 Incoterms 一致。
-     *   默认取手写版（minus-insurance）；改成 'plus-freight' 即按文字口径算。 */
+    /* Racyn 2026-12-07 拍板：CFR = CIF − 保险费（与手写便条、Incoterms 一致）。
+     * 另留 cfrMode 字段只为兼容存量草稿，一律归一到 minus-insurance；
+     * 曾经备选的「CIF + 海运费」会把运费收两遍（CFR 反而比 CIF 贵），已删除。 */
     cfrMode: 'minus-insurance',
   };
 
@@ -72,8 +73,7 @@
       else if (key === 'freightBasis')
         out[key] = ['volume', 'weight'].includes(src[key]) ? src[key] : 'max';
       else if (key === 'profitMode') out[key] = ['amount', 'rate'].includes(src[key]) ? src[key] : 'none';
-      else if (key === 'cfrMode')
-        out[key] = src[key] === 'plus-freight' ? 'plus-freight' : 'minus-insurance';
+      else if (key === 'cfrMode') out[key] = 'minus-insurance';
       else if (key === 'priceIncludesTax' || key === 'priceIncludesCert' || key === 'portGlueUseDetail')
         out[key] = src[key] !== false;
       else out[key] = num(src[key]);
@@ -81,13 +81,20 @@
     return out;
   }
 
-  /* 港杂 = 30/RT + 550/BL + 100/票；未展开明细时用总额（默认 3000） */
+  /* 港杂 = 30/RT + 550/BL + 100/票（Racyn 2026-12-07 拍板：由明细自动算）。
+   *
+   * RT 为空时**绝不能只算 550+100**：那样港杂从 4,200 掉到 650，
+   * 静默少收 3,550，而界面上一切正常。所以 RT<=0 且 BL/票有值时，
+   * 港杂整项判为「未完成」，总额取 0 并给出原因，由面板标红提示补 RT。
+   * 宁可不给数，也不给错的数。 */
   function portGlueOf(cfg) {
     if (!cfg.portGlueUseDetail) {
+      const manual = round2(clampMin0(cfg.portGlueManualCny));
       return {
         useDetail: false,
-        total: round2(clampMin0(cfg.portGlueManualCny)),
-        parts: [{ key: 'manual', label: '港杂（总额）', amount: round2(clampMin0(cfg.portGlueManualCny)) }],
+        incomplete: false,
+        total: manual,
+        parts: [{ key: 'manual', label: '港杂（手工总额）', amount: manual }],
       };
     }
     const rt = clampMin0(cfg.portGlueRt);
@@ -96,15 +103,21 @@
     const a = round2(rt * clampMin0(cfg.portGlueRateRt));
     const b = round2(bl * clampMin0(cfg.portGlueRateBl));
     const c = round2(ticket * clampMin0(cfg.portGlueRateTicket));
-    return {
-      useDetail: true,
-      total: round2(a + b + c),
-      parts: [
-        { key: 'rt', label: `${cfg.portGlueRateRt} RMB/RT × ${rt}`, amount: a },
-        { key: 'bl', label: `${cfg.portGlueRateBl} RMB/BL × ${bl}`, amount: b },
-        { key: 'ticket', label: `${cfg.portGlueRateTicket} RMB/票 × ${ticket}`, amount: c },
-      ],
-    };
+    const parts = [
+      { key: 'rt', label: `${cfg.portGlueRateRt} RMB/RT × ${rt}`, amount: a },
+      { key: 'bl', label: `${cfg.portGlueRateBl} RMB/BL × ${bl}`, amount: b },
+      { key: 'ticket', label: `${cfg.portGlueRateTicket} RMB/票 × ${ticket}`, amount: c },
+    ];
+    if (!(rt > 0) && (b > 0 || c > 0)) {
+      return {
+        useDetail: true,
+        incomplete: true,
+        reason: 'RT 未填：港杂未计入（按明细只算出递载费与报关费，会静默少收）',
+        total: 0,
+        parts,
+      };
+    }
+    return { useDetail: true, incomplete: false, total: round2(a + b + c), parts };
   }
 
   /* 海运费 = max(体积, 重量) × 单位运费(USD) × 数量 */
@@ -229,21 +242,17 @@
       ]
     );
 
-    /* CFR：默认 CIF − 保险费（手写便条 + Incoterms）；
-     * 另一档按文字口径 CIF + 海运费（会重复计运费，仅备选）。 */
-    const cfrBase =
-      cfg.cfrMode === 'plus-freight' ? round2(CIF + seaQuote) : round2(CIF - insurance);
+    // Racyn 2026-12-07 拍板：CFR = CIF − 保险费（只有这一种口径）
+    const cfrBase = round2(CIF - insurance);
     const CFR = push(
       'CFR',
       'CFR',
       cfrBase,
       [
         { key: 'cif', label: 'CIF', amount: CIF },
-        cfg.cfrMode === 'plus-freight'
-          ? { key: 'seaFreight', label: '海运费（文字口径，会重复）', amount: seaQuote }
-          : { key: 'insurance', label: '减：保险费', amount: -insurance },
+        { key: 'insurance', label: '减：保险费', amount: -insurance },
       ],
-      { note: cfg.cfrMode === 'plus-freight' ? '按文字口径 CIF+海运费（重复计运费，待审定）' : '按手写便条 CIF−保险费' }
+      { note: 'CFR = CIF − 保险费（Racyn 2026-12-07 拍板）' }
     );
 
     const destPort = round2(clampMin0(cfg.destPortCharges));
