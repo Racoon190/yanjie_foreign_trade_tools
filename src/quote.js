@@ -691,6 +691,9 @@
     const rate = currentRate();
     const rule = termRule(quoteState.tradeTerm);
     const currency = quoteState.currency;
+    /* #111：纸面与界面都不再印货币符号（改用 ISO 代码），但模型里的 symbol 字段保留——
+     * 它已被外部（运费/保险卡片的历史调用点）读过，删掉就是一次隐性破坏。
+     * 新代码请用 currency。 */
     const symbol = currencySymbol();
     const items = quoteState.items.map((item) => {
       const qty = Math.max(0, numberOr(item.qty, 0));
@@ -972,10 +975,21 @@
     });
   }
 
-  function formatMoney(value, currency = quoteState.currency) {
+  /* #111 纸面金额一律只印数字，不带货币符号。
+   *
+   * 理由（Racyn）：`C$` / `$` 这类符号在跨境单据上有歧义——C$ 会被读成美元或澳元。
+   * 币种统一由**表头**承担：`UNIT PRICE (CAD)`、`AMOUNT (CAD)`、`TOTAL (CAD)`。
+   * 所以这里去掉符号，数值、千分位、小数位一个都不动。
+   * 需要带币种的界面文案请用 formatMoneyCode()，不要在这个函数里加回符号。 */
+  function formatMoney(value) {
     const number = numberOr(value, 0);
-    const symbol = CURRENCIES[currency]?.symbol || '$';
-    return `${number < 0 ? '-' : ''}${symbol}${formatNumber(Math.abs(number))}`;
+    return `${number < 0 ? '-' : ''}${formatNumber(Math.abs(number))}`;
+  }
+
+  /** 带币种代码的金额（界面提示/复制文案用；纸面不用它，纸面靠表头） */
+  function formatMoneyCode(value, currency = quoteState.currency) {
+    const text = formatMoney(value);
+    return text.startsWith('-') ? `${currency} -${text.slice(1)}` : `${currency} ${text}`;
   }
 
   function formatQty(value) {
@@ -1843,8 +1857,8 @@
             <th class="paper-index">${escapeHtml(L.index)}</th>
             <th>${escapeHtml(L.product)}</th>
             <th class="paper-qty">${escapeHtml(L.qty)}</th>
-            <th class="paper-money">${escapeHtml(L.unitPrice)}</th>
-            <th class="paper-money">${escapeHtml(L.amount)}</th>
+            <th class="paper-money">${escapeHtml(L.unitPrice)} (${escapeHtml(model.currency)})</th>
+            <th class="paper-money">${escapeHtml(L.amount)} (${escapeHtml(model.currency)})</th>
           </tr>
         </thead>
         <tbody>${itemsMarkup}</tbody>
@@ -1853,10 +1867,10 @@
       <div class="paper-total">
         <div class="paper-total-spacer"></div>
         <div class="paper-total-box">
-          <div class="paper-total-row"><span>${escapeHtml(subtotalLabel)}</span><strong>${formatMoney(model.subtotal)}</strong></div>
+          <div class="paper-total-row"><span>${escapeHtml(subtotalLabel)} (${escapeHtml(model.currency)})</span><strong>${formatMoney(model.subtotal)}</strong></div>
           ${feeRows}
           ${discountRow}
-          <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total)}</strong></div>
+          <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)} (${escapeHtml(model.currency)})</span><strong>${formatMoney(model.total)}</strong></div>
           <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, previewLanguage) || '')}</small>
         </div>
       </div>
@@ -2261,7 +2275,8 @@
       .map((entry) => {
         const savedAt = new Date(entry.savedAt);
         const time = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${String(savedAt.getHours()).padStart(2, '0')}:${String(savedAt.getMinutes()).padStart(2, '0')}`;
-        const amount = `${CURRENCIES[entry.currency]?.symbol || ''}${formatNumber(entry.total || 0)}`;
+        /* #111：库列表也不再用符号，避免与纸面 (CAD) 口径不一致 */
+        const amount = `${entry.currency || ''} ${formatNumber(entry.total || 0)}`.trim();
         return `
           <div class="quote-library-row" data-library-id="${escapeHtml(entry.id)}">
             <div class="quote-library-main">

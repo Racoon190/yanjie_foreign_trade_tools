@@ -45,18 +45,8 @@
    * 表里没有的币种一律退化成「代码 + 数字」，**绝不猜一个 $ 顶上**：
    * 这里原来写死 `USD`，导出一张 CAD 的单，卡片印「USD 144,195.02」，
    * 报价币种被当成美元，人照抄进邮件就是报错价（#103）。 */
-  const SYMBOLS = {
-    USD: '$',
-    EUR: '€',
-    GBP: '£',
-    JPY: '¥',
-    AUD: 'A$',
-    CAD: 'C$',
-    AED: 'AED ',
-    SAR: 'SAR ',
-    RUB: '₽',
-    CNY: '¥',
-  };
+  /* #111 不再印货币符号：C$/A$ 在多语单据上会被读成美元或澳元。
+   * 一律「ISO 代码 + 空格 + 数字」，与纸面表头 (CAD) 的口径一致。 */
 
   function currencyCode() {
     let code = '';
@@ -79,8 +69,7 @@
   function amountText(value) {
     const code = currencyCode();
     if (!code) return money(value);
-    const symbol = SYMBOLS[code];
-    return `${symbol || `${code} `}${money(value)}`;
+    return `${code} ${money(value)}`;
   }
 
   function readState() {

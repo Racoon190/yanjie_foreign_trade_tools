@@ -459,10 +459,17 @@
     return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   }
 
-  function formatMoney(value, currency = piState?.currency || 'USD') {
-    const symbol = CURRENCIES[currency]?.symbol || '';
+  /* #111 纸面金额只印数字，币种由表头 (USD)/(CAD) 承担——符号在多语单据上有歧义。
+   * 界面文案需要币种时用 formatMoneyCode()。数值与千分位不动。 */
+  function formatMoney(value) {
     const n = numberOr(value, 0);
-    return `${n < 0 ? '-' : ''}${symbol}${formatNumber(Math.abs(n))}`;
+    return `${n < 0 ? '-' : ''}${formatNumber(Math.abs(n))}`;
+  }
+
+  /** 带币种代码的金额（界面/复制文案用） */
+  function formatMoneyCode(value, currency = piState?.currency || 'USD') {
+    const text = formatMoney(value);
+    return text.startsWith('-') ? `${currency} -${text.slice(1)}` : `${currency} ${text}`;
   }
 
   function tr(value, language = previewLanguage) {
@@ -863,7 +870,7 @@
           </label>
           <span class="quote-item-line">
             <span>金额</span>
-            <strong data-item-amount>${formatMoney(item.qty * item.unitPrice, piState.currency)}</strong>
+            <strong data-item-amount>${formatMoneyCode(item.qty * item.unitPrice, piState.currency)}</strong>
           </span>
         </div>
       </div>
@@ -1551,18 +1558,18 @@
             <th class="paper-index">${escapeHtml(L.no)}</th>
             <th>${escapeHtml(L.description)}</th>
             <th class="paper-qty">${escapeHtml(L.qty)}</th>
-            <th class="paper-money">${escapeHtml(L.unitPrice)}</th>
-            <th class="paper-money">${escapeHtml(L.amount)}</th>
+            <th class="paper-money">${escapeHtml(L.unitPrice)} (${escapeHtml(currency)})</th>
+            <th class="paper-money">${escapeHtml(L.amount)} (${escapeHtml(currency)})</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
 
       <div class="paper-total-box">
-        <div class="paper-total-row"><span>${escapeHtml(L.subtotal)}</span><strong>${formatMoney(model.subtotal, currency)}</strong></div>
+        <div class="paper-total-row"><span>${escapeHtml(L.subtotal)} (${escapeHtml(currency)})</span><strong>${formatMoney(model.subtotal, currency)}</strong></div>
         ${model.freight > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.freight)}</span><strong>${formatMoney(model.freight, currency)}</strong></div>` : ''}
         ${model.insurance > 0 ? `<div class="paper-total-row"><span>${escapeHtml(L.insurance)}</span><strong>${formatMoney(model.insurance, currency)}</strong></div>` : ''}
-        <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)}</span><strong>${formatMoney(model.total, currency)}</strong></div>
+        <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)} (${escapeHtml(currency)})</span><strong>${formatMoney(model.total, currency)}</strong></div>
         ${model.depositPct > 0 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(model.depositPct))}% ${escapeHtml(depositLabel)}</span><strong>${formatMoney(model.deposit, currency)}</strong></div>` : ''}
         ${model.depositPct < 100 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(100 - model.depositPct))}% ${escapeHtml(L.balanceRow)}</span><strong>${formatMoney(model.balance, currency)}</strong></div>` : ''}
         <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
@@ -1706,7 +1713,7 @@
       const item = piState.items.find((entry) => entry.id === id);
       const amountNode = node.querySelector('[data-item-amount]');
       if (item && amountNode) {
-        amountNode.textContent = formatMoney(numberOr(item.qty, 0) * numberOr(item.unitPrice, 0), piState.currency);
+        amountNode.textContent = formatMoneyCode(numberOr(item.qty, 0) * numberOr(item.unitPrice, 0), piState.currency);
       }
     }
   }
@@ -1772,7 +1779,8 @@
       .map((entry) => {
         const savedAt = new Date(entry.savedAt || Date.now());
         const time = `${savedAt.getMonth() + 1}月${savedAt.getDate()}日 ${String(savedAt.getHours()).padStart(2, '0')}:${String(savedAt.getMinutes()).padStart(2, '0')}`;
-        const amount = `${CURRENCIES[entry.currency]?.symbol || ''}${formatNumber(entry.total || 0)}`;
+        /* #111：库列表也不再用符号，避免与纸面 (CAD) 口径不一致 */
+        const amount = `${entry.currency || ''} ${formatNumber(entry.total || 0)}`.trim();
         return `
           <div class="quote-library-row" data-library-id="${escapeHtml(entry.id)}">
             <div class="quote-library-main">
@@ -1837,7 +1845,7 @@
     lines.push(`买方：${piState.buyer || '未填写'}`);
     lines.push(`条款：${model.tradeTerm} · 装运港 ${piState.portLoading || '未填'} → 目的港 ${piState.portDestination || '未填'}`);
     for (const item of model.items) {
-      lines.push(`· ${item.description || '未命名产品'}${item.spec ? `（${item.spec}）` : ''} ${item.qty}${item.unit} × ${formatMoney(item.unitPrice, piState.currency)} = ${formatMoney(item.amount, piState.currency)}`);
+      lines.push(`· ${item.description || '未命名产品'}${item.spec ? `（${item.spec}）` : ''} ${item.qty}${item.unit} × ${formatMoneyCode(item.unitPrice, piState.currency)} = ${formatMoneyCode(item.amount, piState.currency)}`);
     }
     lines.push(`合计：${formatMoney(model.total, piState.currency)}（${model.inWords}）`);
     lines.push(`定金 ${model.depositPct}%：${formatMoney(model.deposit, piState.currency)}；尾款 ${round2(100 - model.depositPct)}%：${formatMoney(model.balance, piState.currency)}`);

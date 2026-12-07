@@ -84,9 +84,9 @@
     return Number.isFinite(n) ? n : 0;
   }
 
-  function money(value, currency) {
-    const symbol = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', AED: 'AED ', SAR: 'SAR ' }[currency] || '';
-    return symbol + num(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  /* #111 金额只印数字，币种由表头 / 合计行标签里的 ISO 代码承担（避免 C$ 被读成美元）。 */
+  function money(value) {
+    return num(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   function qtyText(value) {
@@ -389,7 +389,7 @@
   }
 
   function itemsTable(d, withHs) {
-    const head = `<thead><tr><th>No.</th><th>Description / Specification</th>${withHs ? '<th>HS Code</th>' : ''}<th>Qty</th><th>Unit</th><th>Unit Price</th><th>Amount</th></tr></thead>`;
+    const head = `<thead><tr><th>No.</th><th>Description / Specification</th>${withHs ? '<th>HS Code</th>' : ''}<th>Qty</th><th>Unit</th><th>Unit Price (${esc(d.currency || '')})</th><th>Amount (${esc(d.currency || '')})</th></tr></thead>`;
     const rows = d.items
       .map(
         (item) => `<tr>
@@ -458,10 +458,10 @@
       ${termsLine(d)}
       ${itemsTable(d, true)}
       ${totals(d, [
-        { label: 'Goods value', value: money(d.subtotal, d.currency) },
-        { label: 'Freight', value: money(d.freight, d.currency) },
-        { label: 'Insurance', value: money(d.insurance, d.currency) },
-        { label: 'TOTAL', value: money(d.total, d.currency), grand: true },
+        { label: `Goods value (${d.currency || ''})`, value: money(d.subtotal) },
+        { label: `Freight (${d.currency || ''})`, value: money(d.freight) },
+        { label: `Insurance (${d.currency || ''})`, value: money(d.insurance) },
+        { label: `TOTAL (${d.currency || ''})`, value: money(d.total), grand: true },
       ])}
       <div class="paper-words"><span>SAY</span><b>${esc(words(d.total, d.currency))}</b></div>
       ${notes([
@@ -526,10 +526,10 @@
       ${salesClauseBlock(d, clauses)}
       ${itemsTable(d, true)}
       ${totals(d, [
-        { label: 'Goods value', value: money(d.subtotal, d.currency) },
-        { label: 'Freight', value: money(d.freight, d.currency) },
-        { label: 'Insurance', value: money(d.insurance, d.currency) },
-        { label: 'TOTAL', value: money(d.total, d.currency), grand: true },
+        { label: `Goods value (${d.currency || ''})`, value: money(d.subtotal) },
+        { label: `Freight (${d.currency || ''})`, value: money(d.freight) },
+        { label: `Insurance (${d.currency || ''})`, value: money(d.insurance) },
+        { label: `TOTAL (${d.currency || ''})`, value: money(d.total), grand: true },
       ])}
       <div class="paper-words"><span>SAY</span><b>${esc(words(d.total, d.currency))}</b></div>
       ${notes([['Shipping marks', d.marks]])}

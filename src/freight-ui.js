@@ -121,7 +121,7 @@
     els.fx.hidden = false;
     els.fx.classList.remove('is-warn');
     els.fxCell.innerHTML =
-      `<span class="qf-fx-main">USD ${fixed(usd, 2)} ≈ ${escapeHtml(symbol)}${fixed(quoted, 2)}</span>` +
+      `<span class="qf-fx-main">USD ${fixed(usd, 2)} ≈ ${escapeHtml(currency)} ${fixed(quoted, 2)}</span>` +
       `<small>1 USD = ${factor.toFixed(4)} ${escapeHtml(currency)}</small>`;
   }
 
