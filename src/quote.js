@@ -462,7 +462,23 @@
   }
 
   // >>> quote-item
-  function newItem(data = {}) {
+  /* #115：商品行默认改成「固定单价」（Racyn 2026-12-07）。
+   *
+   * 但**默认值只作用于新建行**：载入老草稿时必须保留它当年存盘的算法，
+   * 否则一份成本加成单据重开会变成固定单价、金额直接变——那是改已发出的单，不行。
+   *   - 存过 mode 的：照它（price / cost）
+   *   - 极老草稿没有 mode 字段的：沿用当年的 cost，保住它算出来的数
+   *   - 全新空白行：price
+   */
+  function resolveItemMode(data, options) {
+    if (data && Object.prototype.hasOwnProperty.call(data, 'mode')) {
+      return data.mode === 'price' ? 'price' : 'cost';
+    }
+    if (options && options.legacy === true) return 'cost';
+    return 'price';
+  }
+
+  function newItem(data = {}, options = {}) {
     itemCounter += 1;
     // 已有 id 必须原样继承：freightCalc.rows 以商品 id 作键，
     // 载入时重造 id 会让逐行运费全部落空、合计变 0，进而把海运费覆盖掉。
@@ -476,7 +492,7 @@
       qty: Math.max(0, numberOr(data.qty, 1)),
       unit: typeof data.unit === 'string' && data.unit ? data.unit : '件',
       costCny: Math.max(0, numberOr(data.costCny, 0)),
-      mode: data.mode === 'price' ? 'price' : 'cost',
+      mode: resolveItemMode(data, options),
       price: Math.max(0, numberOr(data.price, 0)),
     };
   }
@@ -559,7 +575,7 @@
     });
     const items =
       Array.isArray(saved.items) && saved.items.length
-        ? saved.items.map((item) => newItem(item))
+        ? saved.items.map((item) => newItem(item, { legacy: true }))
         : [newItem({ qty: 1, unit: '件' })];
     return {
       ...base,
