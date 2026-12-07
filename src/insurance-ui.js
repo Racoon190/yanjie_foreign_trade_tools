@@ -36,6 +36,53 @@
     return safe.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
+  /* 币种符号：**以纸面口径为准**。
+   *
+   * quote.js 的 formatMoney 用 `CURRENCIES[code].symbol`，所以这里镜像同一张表——
+   * 卡片与纸面才会印出同一个符号（CAD → C$，而不是 $）。
+   * 这张表必须与 quote.js:13 的 CURRENCIES 保持一致；新增币种两边都要加。
+   *
+   * 表里没有的币种一律退化成「代码 + 数字」，**绝不猜一个 $ 顶上**：
+   * 这里原来写死 `USD`，导出一张 CAD 的单，卡片印「USD 144,195.02」，
+   * 报价币种被当成美元，人照抄进邮件就是报错价（#103）。 */
+  const SYMBOLS = {
+    USD: '$',
+    EUR: '€',
+    GBP: '£',
+    JPY: '¥',
+    AUD: 'A$',
+    CAD: 'C$',
+    AED: 'AED ',
+    SAR: 'SAR ',
+    RUB: '₽',
+    CNY: '¥',
+  };
+
+  function currencyCode() {
+    let code = '';
+    try {
+      const api = window.QuoteApp;
+      if (api && typeof api.getData === 'function') {
+        code = String(api.getData().currency || '');
+      }
+    } catch (error) {
+      code = '';
+    }
+    if (!code) {
+      const el = q('quoteCurrency');
+      code = el ? String(el.value || '') : '';
+    }
+    return code.trim().toUpperCase();
+  }
+
+  /** 带币种的金额文本。币种未知时只印数字，不编符号 —— 宁可少一个符号，也不能印错币种。 */
+  function amountText(value) {
+    const code = currencyCode();
+    if (!code) return money(value);
+    const symbol = SYMBOLS[code];
+    return `${symbol || `${code} `}${money(value)}`;
+  }
+
   function readState() {
     const api = window.QuoteApp;
     if (!api || typeof api.getInsuranceCalc !== 'function') return null;
@@ -89,7 +136,7 @@
       els.formula.textContent = `货值 × ${rawNumber(calc.markupPct)}% × ${rawNumber(calc.ratePermille)}‰`;
     }
     if (els.result) {
-      els.result.textContent = `USD ${money(calc.value)}`;
+      els.result.textContent = amountText(calc.value);
     }
 
     /* 基数说明单独一行。报价单的货值**已含**摊进单价的海运费，写成「不含运费」会让人
@@ -97,12 +144,12 @@
     if (els.base) {
       const hasBase = Number(calc.base) > 0;
       els.base.textContent = hasBase
-        ? `基数：货值（已含摊入单价的海运费，不含保险费本身）USD ${money(calc.base)}`
+        ? `基数：货值（已含摊入单价的海运费，不含保险费本身）${amountText(calc.base)}`
         : '';
       els.base.hidden = !hasBase;
     }
 
-    /* 基数为 0 时不能显示 USD 0.00 就完事——那看着像「算出来了」，实际是没商品行。
+    /* 基数为 0 时不能只显示一个 0.00 就完事——那看着像「算出来了」，实际是没商品行。
      * INCOTERMS：CIF 要求保险金额不低于合同价 110%，低于这个数**标黄但不拦截**——
      * 拦截会挡住真实的商业决定，静默放过则单子在法律上站不住。 */
     if (els.hint) {
@@ -162,6 +209,12 @@
     // 换术语（EXW/FOB ↔ CIF）时开关的可用态要跟着变
     const termSelect = q('quoteTradeTerm');
     if (termSelect) termSelect.addEventListener('change', () => sync());
+
+    /* 换币种时卡片上的符号必须立刻跟着变（USD → CAD 不能等重开面板）。
+     * change 之后 quote.js 会重算并广播 yanjie:quote-rendered，但那一刻币种已写入状态，
+     * 这里再补一次双保险，避免币种先画、金额后到的闪回。 */
+    const currencySelect = q('quoteCurrency');
+    if (currencySelect) currencySelect.addEventListener('change', () => sync());
   }
 
   function start() {
