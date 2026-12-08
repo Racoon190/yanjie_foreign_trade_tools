@@ -729,7 +729,7 @@
 
 
   let prefetchTimer = null;
-  /* 待翻池：key = 语言 原文，value = 语言 */
+  /* 待翻池：key = 语言+原文，value = 语言 */
   let prefetchPending = new Map();
   /*
    * #123③ blocked 判定重写。原来只有一个 blockedLangs 集合，加进去的条件是
@@ -751,10 +751,32 @@
   const blockedAt = new Map();
   const blockedReason = new Map();
   const unresolved = new Map();
+  /* #129 在途集合：已经发出去、还没回来的原文。
+   * 有了它才能把「已提交、等回话」与「压根没提交」分开——原来两者在界面上
+   * 是同一句话「已提交翻译，回来后自动替换」，而四语根本没有入队路径（见 prefetch 注释）。 */
+  const inflight = new Map();
+  /* 曾经真的进过队列的原文。用来区分「提交过但没取到」与「压根没提交」，
+   * 界面不该把后一种说成「已提交翻译，回来后自动替换」。 */
+  const submitted = new Map();
+  /* 调用方声明「纸面不印原文」的句子：排了队但不记债，回包时也不许补记。
+   * 少了这一层，回包那段 `else pendingSet.add(source)` 会把它重新记回来，收窄形同虚设。 */
+  const silent = new Map();
 
+  function submittedOf(lang) {
+    if (!submitted.has(lang)) submitted.set(lang, new Set());
+    return submitted.get(lang);
+  }
+  function silentOf(lang) {
+    if (!silent.has(lang)) silent.set(lang, new Set());
+    return silent.get(lang);
+  }
   function unresolvedOf(lang) {
     if (!unresolved.has(lang)) unresolved.set(lang, new Set());
     return unresolved.get(lang);
+  }
+  function inflightOf(lang) {
+    if (!inflight.has(lang)) inflight.set(lang, new Set());
+    return inflight.get(lang);
   }
   function markBlocked(lang, reason) {
     blockedAt.set(lang, Date.now());
@@ -807,11 +829,24 @@
    * 其余语种（es/fr/ru/ar）术语表帮不上忙，含中文就整句提交。
    * 待翻池按「语言 + 原文」存，四语各排各的队（IPC 的目标语言是整批统一参数）。
    */
-  function prefetch(texts, onUpdated, lang = 'en') {
+  function prefetch(texts, onUpdated, lang = 'en', opts = {}) {
     if (!window.desktop || typeof window.desktop.translateTexts !== 'function') return Promise.resolve({ skipped: true });
     const target = LANGS.includes(lang) ? lang : 'en';
     if (target === 'zh') return Promise.resolve({ skipped: true });
     const dict = bucket(target);
+    /*
+     * #129 printsRaw：这句原文到底会不会被印到纸面上。
+     *
+     * 原来的记债是无条件的「一进队就记」，于是把两种情况混成一种：
+     *   · 纸面确实退回原文（货描没能翻出来）——必须报；
+     *   · 纸面走的是六语词表/本地术语表，压根不印原文——不该报。
+     * 后一种一旦记债，blocked() 就会把「只是排了个队」说成「纸面降级」，
+     * 西语单的误报就是这么来的。
+     *
+     * 判断权交给调用方：它知道自己那段文字最终走哪条取词路径。不传时按 true
+     * 处理，保持既有调用点（quote.js 只排货描，货描一定印在纸上）语义不变。
+     */
+    const printsRaw = (text) => (typeof opts.printsRaw === 'function' ? opts.printsRaw(text) !== false : opts.printsRaw !== false);
     for (const value of texts || []) {
       if (typeof value !== 'string') continue;
       const text = value.trim();
@@ -824,8 +859,13 @@
       if (blockedLangs.has(target)) continue;
       const key = `${target}\u0000${text}`;
       if (!prefetchPending.has(key)) prefetchPending.set(key, target);
-      /* 一进队就记「未解」：纸面此刻印的就是这句原文，blocked() 必须如实报 */
-      unresolvedOf(target).add(text);
+      /* 只有「纸面会印原文」的句子才记债；排了队但不印的不记 */
+      if (printsRaw(text)) {
+        unresolvedOf(target).add(text);
+        silentOf(target).delete(text);
+      } else {
+        silentOf(target).add(text);
+      }
     }
     if (!prefetchPending.size) return Promise.resolve({ skipped: true });
     prefetchCallback = onUpdated || prefetchCallback;
@@ -838,14 +878,29 @@
         const batchKeys = entries.filter(([, t]) => t === batchTarget).slice(0, 6).map(([k]) => k);
         const batch = batchKeys.map((k) => k.slice(batchTarget.length + 1));
         for (const k of batchKeys) prefetchPending.delete(k);
+        /* 发出去了 = 在途，界面上应显示「已提交、等回话」，不是「未提交」 */
+        const flight = inflightOf(batchTarget);
+        const sent = submittedOf(batchTarget);
+        for (const source of batch) {
+          flight.add(source);
+          sent.add(source); /* 留痕：这条真的提交过 */
+        }
         prefetchTimer = null;
         try {
           tStats.requested += batch.length;
           const result = await window.desktop.translateTexts(batch, batchTarget);
           const dict2 = bucket(batchTarget);
+          const translations = (result && result.translations) || {};
           let changed = 0;
           let failed = 0;
-          for (const [source, value] of Object.entries(result?.translations || {})) {
+          /*
+           * #129 按「提交的那一批」记账，不按 provider 回来的键记账。
+           * 原来遍历的是返回对象：provider 少回 4 条时，这 4 条既不计 changed
+           * 也不计 failed，于是 requested 恒大于 fromServer + failed，
+           * 而 stats().failed 显示 0——账面一片正常，实际有 4 条没译。
+           */
+          for (const source of batch) {
+            const value = translations[source];
             if (value && value !== source && !CJK_RE.test(value)) {
               dict2[source] = value;
               changed += 1;
@@ -865,11 +920,25 @@
            * 只要有译文落地就解除冷却，Key 修好后能自愈。
            */
           const pendingSet = unresolvedOf(batchTarget);
+          const quiet = silentOf(batchTarget);
           for (const source of batch) {
             if (dict2[source]) pendingSet.delete(source);
-            else pendingSet.add(source);
+            else if (!quiet.has(source)) pendingSet.add(source);
+            flight.delete(source); /* 回来了，不再是在途 */
           }
-          const served = Object.keys(result?.translations || {}).length;
+          /* 「整批一条都没返回」要按提交的那批数，不能按返回对象的键数：
+           * provider 回了别的批次/多余的键时，后者会让我们误以为这批有响应。
+           *
+           * #133 失败路径实测（通道全挂）还揪出更硬的一类：translateTexts 对译不出来的
+           * 句子**会照样把键写上、值为 null**，于是「键存在」骗过了原判据 —— served 恒等于
+           * batch.length，markBlocked 从不触发，冷却永不生效。叠加 2 秒一次的补扫
+           * （startQuoteSweep），同一批中文被无界重投：实测 90 秒内 requested 从 3 涨到 93，
+           * 而纸面一直印着原文还报 ok。判据改成「真的回来了可用文本」才算有响应：
+           * 值为非空字符串；null / '' / 缺键一律算这条没回来。 */
+          const served = batch.filter((s) => {
+            const value = translations[s];
+            return typeof value === 'string' && value.trim() !== '';
+          }).length;
           if (!served) markBlocked(batchTarget, (result && result.ok === false) ? 'refused' : 'empty');
           if (changed) blockedLangs.delete(batchTarget);
           /* 还有别的语言在等，就接着跑下一批 */
@@ -886,8 +955,15 @@
           }
           resolve({ translated: changed, failed, lang: batchTarget, error: result?.error || '' });
         } catch (error) {
-          /* 抛错 = 通道级失败；这批原文仍没译文，留在「未解」里照实报 */
-          for (const source of batch) unresolvedOf(batchTarget).add(source);
+          /* 抛错 = 通道级失败；这批原文仍没译文，留在「未解」里照实报。
+           * #129 抛错也必须计入 failed：requested 在上面的 try 里已经加过，
+           * 这里不记的话 requested = fromServer + failed 同样不成立（原来就是 6/0/0）。 */
+          tStats.failed += batch.length;
+          const quietOnThrow = silentOf(batchTarget);
+          for (const source of batch) {
+            if (!quietOnThrow.has(source)) unresolvedOf(batchTarget).add(source);
+            inflightOf(batchTarget).delete(source);
+          }
           markBlocked(batchTarget, 'threw');
           resolve({ translated: false, lang: batchTarget, error: error && error.message });
         }
@@ -920,6 +996,98 @@
     /* 被报的原因：threw / refused / empty / channel；空串表示只是还差原文（未解） */
     blockedReason: (lang) => blockedReason.get(lang) || '',
     unresolvedTexts: (lang) => Array.from(unresolved.get(lang) || []),
+    /*
+     * #129 blockedDetail(lang)：把「纸面此刻为什么印着原文」拆成四态，
+     * 界面据此说话，别把没提交过的队说成「已提交、等回话」。
+     *
+     *   channel      通道级失败（冷却中）：去查设置里的翻译 Key
+     *   pending      已提交、等回话：在途或排队中，等即可
+     *   unsubmitted  纸面印着原文，但这句压根没进过队列（备注类字段就是这一态）
+     *   returned     提交过、provider 没给可用译文：这批确实回来了但没用
+     *   ok           纸面没有印原文的东西
+     *
+     * 参数：
+     *   lang    记债用的语种。**必须传纸面实际取词的桶**，见 paperBucket()。
+     *   printed 可选，纸面此刻印着原文的那几句（界面自己扫 DOM 得到）。传了就逐条判，
+     *           不传退回模块内账本。
+     * 返回 items[] 每条形如 { text, status: inflight|queued|failed|neverSubmitted }，
+     * 界面据此说人话；state 是这批的整体结论。
+     *
+     * 判定顺序：channel > pending > unsubmitted > returned > ok。
+     * 既有 blocked() / blockedReason() / unresolvedTexts() 签名与语义保持不变。
+     */
+    blockedDetail: (lang = 'en', printed = null) => {
+      const target = LANGS.includes(lang) ? lang : 'en';
+      const unsolved = Array.from(unresolved.get(target) || []);
+      const flying = new Set(inflight.get(target) || []);
+      const queuedSet = new Set();
+      for (const [k, t] of prefetchPending.entries()) {
+        if (t === target) queuedSet.add(k.slice(target.length + 1));
+      }
+      const sent = submitted.get(target) || new Set();
+      const dict = bucket(target);
+      /*
+       * printed：纸面此刻真的印着原文的那几句（界面自己的 CJK 扫描结果）。
+       * 不传就退回「模块自己记的债」。必须允许传，是因为**最要紧的那一类中文
+       * 根本不经过 prefetch**——备注、付款方式、交货期这些字段从来没有入队路径，
+       * 模块里一条记录都没有；只查模块内账本会把它们报成 ok，等于又骗一次。
+       */
+      const source = Array.isArray(printed) && printed.length ? printed : unsolved;
+      const items = [];
+      const seen = new Set();
+      for (const value of source) {
+        const text = String(value == null ? '' : value).trim();
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        let status = 'neverSubmitted';
+        /* 译文已经在桶里、纸面却还印中文 = 没重画，不是翻译没回来（#123 那一类） */
+        if (dict[text]) status = 'translated';
+        else if (flying.has(text)) status = 'inflight';
+        else if (queuedSet.has(text)) status = 'queued';
+        else if (sent.has(text)) status = 'failed';
+        items.push({ text, status });
+      }
+      const cooling = inCooldown(target);
+      const pendingItems = items.filter((i) => i.status === 'inflight' || i.status === 'queued');
+      const neverSubmitted = items.filter((i) => i.status === 'neverSubmitted');
+      const failedItems = items.filter((i) => i.status === 'failed');
+      const staleItems = items.filter((i) => i.status === 'translated');
+      let state = 'ok';
+      if (cooling) state = 'channel';
+      else if (pendingItems.length) state = 'pending';
+      else if (neverSubmitted.length) state = 'unsubmitted';
+      else if (failedItems.length) state = 'returned';
+      else if (staleItems.length) state = 'stale';
+      return {
+        lang: target,
+        state,
+        reason: blockedReason.get(target) || '',
+        cooldownMs: cooling ? Math.max(0, BLOCK_RETRY_MS - (Date.now() - (blockedAt.get(target) || 0))) : 0,
+        items,
+        counts: { pending: pendingItems.length, failed: failedItems.length, neverSubmitted: neverSubmitted.length, stale: staleItems.length },
+        inflight: Array.from(flying),
+        queued: Array.from(queuedSet),
+        unresolved: unsolved,
+        neverSubmitted: neverSubmitted.map((i) => i.text),
+        submittedCount: sent.size,
+      };
+    },
+    /*
+     * #129 paperBucket(lang, itemDescTranslate)：这张纸的自由文本实际从哪个桶取词。
+     *
+     * prefetch 的「未解」是按**入队语种**记的，而纸面印的是**取词桶**里的东西。
+     * 两者在四语下不是同一个：itemDescTranslate 关闭（默认）时，es/fr/ru/ar 纸面
+     * 的商品名与规格走 tr(raw,'en')，即读 en 桶（见 quote.js itemText）；
+     * 打开时才读各自语言的桶。表头/词表不经过 prefetch，不在此列。
+     *
+     * 因此界面查状态必须用这个返回值当参数，不能直接拿预览语种去查，
+     * 否则西语单纸面印着中文、blockedDetail('es') 却是 ok——又是一次「看着正常」。
+     */
+    paperBucket: (lang, itemDescTranslate) => {
+      const target = LANGS.includes(lang) ? lang : 'en';
+      if (target === 'zh') return 'zh';
+      return itemDescTranslate ? target : 'en';
+    },
     LANGS,
     hasCjk,
     untranslated,
