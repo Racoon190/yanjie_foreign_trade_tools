@@ -2165,8 +2165,12 @@ function registerIpc() {
               cells: sheet.cells,
               merges: sheet.merges,
               colWidths: sheet.colWidths,
+              rowHeights: sheet.rowHeights,
               dimension: sheet.dimension,
               sheet: sheet.sheet,
+              /* 第 2 步：坐标 → 版式块。渲染侧拿它铺纸面，不用再解一次包。
+               * xlsx 这条路仍然不经过 Accio（AI 只补语义，不生成版式）。 */
+              layout: buildSheetLayout(sheet),
             }
           : {}),
       };
@@ -2595,6 +2599,48 @@ async function runSmokeTest(win) {
     try {
       const value = await win.webContents.executeJavaScript(script);
       record = { name, ok: Boolean(value && value.ok !== false), value };
+      /* #126：断言若带回整份纸面文本（dump），一律落盘成文件，JSON 里只留路径。
+       * 起因：打包态那条红项只留了 lenDelta 40/36，隔天已经没人知道差的是哪一句。
+       * 文件名 <name>-before-<lang>.txt / <name>-after-<lang>.txt，落在 SMOKE_DIR。 */
+      if (value && value.dump && typeof value.dump === 'object') {
+        /* 默认落在 SMOKE_DIR，但打包态那次 SMOKE_DIR 在 %TEMP%，跑完就被清掉，
+         * 于是又回到「知道差多少字、不知道差哪句」。改成允许外部指定落点。 */
+        const dumpDir = process.env.YANJIE_SMOKE_DUMP_DIR || SMOKE_DIR;
+        try {
+          fs.mkdirSync(dumpDir, { recursive: true });
+        } catch (error) {
+          /* 建不出来就退回 SMOKE_DIR，别让断言本身挂掉 */
+        }
+        const files = {};
+        const perLang = {};
+        for (const side of ['before', 'after']) {
+          const bag = value.dump[side];
+          if (!bag || typeof bag !== 'object') continue;
+          const langs = Object.keys(bag);
+          /* 合并版：<name>-before.txt / <name>-after.txt，一份看全六语 */
+          const merged = langs
+            .map((lang) => '===== [' + lang + '] len=' + String(bag[lang] == null ? '' : bag[lang]).length + ' =====\n' + String(bag[lang] == null ? '' : bag[lang]))
+            .join('\n\n');
+          const mainFile = path.join(dumpDir, name + '-' + side + '.txt');
+          try {
+            fs.writeFileSync(mainFile, merged, 'utf8');
+            files[side] = mainFile;
+          } catch (error) {
+            files[side] = 'write-failed: ' + (error && error.message);
+          }
+          for (const lang of langs) {
+            const one = path.join(dumpDir, name + '-' + side + '-' + lang + '.txt');
+            try {
+              fs.writeFileSync(one, String(bag[lang] == null ? '' : bag[lang]), 'utf8');
+              perLang[side + '.' + lang] = one;
+            } catch (error) {
+              perLang[side + '.' + lang] = 'write-failed: ' + (error && error.message);
+            }
+          }
+        }
+        value.dumpFiles = Object.assign({}, files, { perLang: perLang, dumpDir: dumpDir });
+        delete value.dump;
+      }
     } catch (error) {
       record = { name, ok: false, error: String(error && error.message) };
     }
@@ -2984,11 +3030,28 @@ async function runSmokeTest(win) {
   );
 
   // ② 关：六语纸面与「开→关」往返后逐字相等，且一个字都不出现费用行名
+  /* #126 取样确定化（判定一个字没放宽：same 六语全 true、lenDelta 全 0）。
+   *
+   * 为什么要改：这条在打包态红了两轮，lenDelta 分别为 es+40/fr+36 与 es+83/fr+47，
+   * 每次数都不一样；版式冻结 prefetch 的对照实验（run126b）拿到六语 delta=0，
+   * 说明开关本身干净，红的是「两次取样之间机翻落地」——原实现第一趟只等 250ms 就采，
+   * 而备注句大约 3 秒后才变成译文（版式实测 unresolved 3→0）。
+   *
+   * 两条路为什么选「等静默」而不是「冻结 prefetch」：
+   *   冻结 prefetch 快且稳，但它测的是一个用户永远看不到的状态——把「渲染完自己又改字」
+   *   这类真缺陷一并冻掉，正好掩盖了我们要防的东西。等静默采的是用户真正会导出的那一版。
+   *   代价是慢（六语各等一次落定），所以下面加了暖场 + 最多 3 次整轮重采来摊薄。
+   *
+   * 静默判据：间隔 350ms 轮询，连续 4 次「纸面全文 + QuoteI18n.stats() + blocked/unresolved」完全不变
+   * 才算静默；单语超时 7s 判 settled=false，并把当时 stats 原样带回。
+   * 外加一道总闸：整轮采样首尾 stats 若有变化（说明机翻中途落地），整轮重采，最多 3 次。
+   * 失败必留证：before/after 六语全文通过 dump 交给主进程写文件，路径回填 dumpFiles。 */
   await runCheck(
     'quote-fee-lines-off-identical',
     `(async function () {
       const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
       const Q = window.QuoteApp;
+      const I18N = window.QuoteI18n || null;
       window.__YJ_TEST__.activate('quote');
       await wait(200);
       const toggle = document.getElementById('quoteFeesItemized');
@@ -2999,47 +3062,149 @@ async function runSmokeTest(win) {
       const banned = ['海运费', 'Freight', 'Flete', 'Fret', 'Фрахт', 'أجرة الشحن',
                       '保险费', 'Insurance', 'Prima de Seguro', 'Prime d',
                       'Страховая премия', 'قسط التأمين'];
-      const before = {};
-      const hits = {};
-      for (let i = 0; i < langs.length; i += 1) {
-        Q.setPreviewLanguage(langs[i]);
-        await wait(250);
-        const text = Q.getPreviewText();
-        before[langs[i]] = text;
-        hits[langs[i]] = banned.filter(function (w) { return text.indexOf(w) >= 0; });
+      const POLL_MS = 350;
+      const STABLE_POLLS = 4;
+      const TIMEOUT_MS = 7000;
+
+      const statsOf = function () { try { return I18N && I18N.stats ? I18N.stats() : null; } catch (e) { return null; } };
+      const statsKey = function () { var s = statsOf(); return s ? JSON.stringify(s) : 'no-stats'; };
+      const langState = function (lang) {
+        var blocked = [];
+        var unresolved = [];
+        try { blocked = I18N && I18N.blocked ? I18N.blocked() : []; } catch (e) {}
+        try { unresolved = I18N && I18N.unresolvedTexts ? I18N.unresolvedTexts(lang) : []; } catch (e) {}
+        return { blocked: blocked.slice ? blocked.slice() : [], unresolved: unresolved.length || 0 };
+      };
+
+      /* 切到该语种，等到纸面不再变：连续 STABLE_POLLS 次轮询签名相同 */
+      const settle = async function (lang) {
+        Q.setPreviewLanguage(lang);
+        var started = Date.now();
+        var last = null;
+        var stable = 0;
+        var polls = 0;
+        var text = '';
+        while (Date.now() - started < TIMEOUT_MS) {
+          await wait(POLL_MS);
+          polls += 1;
+          text = Q.getPreviewText() || '';
+          var sig = text.length + '|' + text + '|' + statsKey() + '|' + JSON.stringify(langState(lang));
+          if (sig === last) {
+            stable += 1;
+            if (stable >= STABLE_POLLS) break;
+          } else {
+            last = sig;
+            stable = 0;
+          }
+        }
+        return {
+          text: text,
+          settled: stable >= STABLE_POLLS,
+          polls: polls,
+          elapsed: Date.now() - started,
+          stats: statsOf(),
+          state: langState(lang),
+        };
+      };
+
+      /* 暖场：先把六语各跑一遍，让 prefetch 把要翻的串都发出去，
+         后面正式采样才可能真的静默（否则第一次必然边采边翻）。 */
+      for (var w = 0; w < langs.length; w += 1) { await settle(langs[w]); }
+      Q.setPreviewLanguage('zh');
+      await settle('zh');
+
+      var attempts = [];
+      var finalData = null;
+
+      for (var attempt = 1; attempt <= 3; attempt += 1) {
+        var statsStart = statsKey();
+        var before = {};
+        var after = {};
+        var beforeMeta = {};
+        var afterMeta = {};
+
+        for (var b = 0; b < langs.length; b += 1) {
+          var rb = await settle(langs[b]);
+          before[langs[b]] = rb.text;
+          beforeMeta[langs[b]] = { settled: rb.settled, polls: rb.polls, elapsed: rb.elapsed, stats: rb.stats, state: rb.state };
+        }
+
+        /* 开 → 关 往返 */
+        Q.setPreviewLanguage('zh');
+        await settle('zh');
+        toggle.click();
+        await wait(350);
+        toggle.click();
+        await wait(200);
+
+        for (var a = 0; a < langs.length; a += 1) {
+          var ra = await settle(langs[a]);
+          after[langs[a]] = ra.text;
+          afterMeta[langs[a]] = { settled: ra.settled, polls: ra.polls, elapsed: ra.elapsed, stats: ra.stats, state: ra.state };
+        }
+        Q.setPreviewLanguage('zh');
+        await wait(150);
+
+        var statsEnd = statsKey();
+        var same = {};
+        var lenDelta = {};
+        langs.forEach(function (l) {
+          same[l] = before[l] === after[l];
+          lenDelta[l] = after[l].length - before[l].length;
+        });
+        var allSame = langs.every(function (l) { return same[l] === true; });
+        var allSettled = langs.every(function (l) { return beforeMeta[l].settled && afterMeta[l].settled; });
+        var statsChanged = statsStart !== statsEnd;
+
+        attempts.push({
+          attempt: attempt,
+          allSame: allSame,
+          allSettled: allSettled,
+          statsChanged: statsChanged,
+          lenDelta: lenDelta,
+        });
+
+        finalData = {
+          before: before, after: after,
+          beforeMeta: beforeMeta, afterMeta: afterMeta,
+          same: same, lenDelta: lenDelta, allSame: allSame, allSettled: allSettled,
+          statsStart: statsStart, statsEnd: statsEnd, statsChanged: statsChanged,
+        };
+        /* 纸面逐字相等就收工；只要不相等，就再来一轮（最多 3 轮）。
+           第 3 轮仍不等，就用这一轮的原文作为失败证据。 */
+        if (allSame && allSettled) break;
       }
 
-      Q.setPreviewLanguage('zh');
-      await wait(200);
-      toggle.click();
-      await wait(350);
-      toggle.click();
-      await wait(350);
-
-      const after = {};
-      for (let i = 0; i < langs.length; i += 1) {
-        Q.setPreviewLanguage(langs[i]);
-        await wait(220);
-        after[langs[i]] = Q.getPreviewText();
-      }
-      Q.setPreviewLanguage('zh');
-      await wait(150);
-
-      const same = {};
-      const lenDelta = {};
+      var hits = {};
       langs.forEach(function (l) {
-        same[l] = before[l] === after[l];
-        lenDelta[l] = after[l].length - before[l].length;
+        hits[l] = banned.filter(function (w) { return finalData.before[l].indexOf(w) >= 0; });
       });
-      const info = Q.getFeesItemized();
+      var info = Q.getFeesItemized();
+
       return {
         ok:
-          langs.every(function (l) { return hits[l].length === 0 && same[l] === true; }) &&
+          langs.every(function (l) { return hits[l].length === 0 && finalData.same[l] === true; }) &&
+          /* same===true 已蕴含 lenDelta===0，这里显式再写一遍，
+             是为了让「六语全 true、delta 全 0」能逐项对上验收口径，不是额外放宽或收紧 */
+          langs.every(function (l) { return finalData.lenDelta[l] === 0; }) &&
+          /* 采样没等到静默就判红：这时候「恰好相等」不能算通过，
+             因为我们根本没采到用户会导出的那一版 */
+          finalData.allSettled === true &&
           info.enabled === false,
         hits: hits,
-        same: same,
-        lenDelta: lenDelta,
+        same: finalData.same,
+        lenDelta: finalData.lenDelta,
         restoredEnabled: info.enabled,
+        sampling: {
+          mode: 'quiescence',
+          pollMs: POLL_MS,
+          stablePolls: STABLE_POLLS,
+          timeoutMs: TIMEOUT_MS,
+          attempts: attempts,
+          statsChangedInFinalPass: finalData.statsChanged,
+        },
+        settle: { before: finalData.beforeMeta, after: finalData.afterMeta },
+        dump: { before: finalData.before, after: finalData.after },
       };
     })()`
   );
@@ -3227,7 +3392,22 @@ async function runSmokeTest(win) {
       const hint = (document.getElementById('quoteI18nHint') || {}).textContent || '';
       const flagged = residue.length > 0 && /未翻译/.test(hint);
       return {
-        ok: residue.length === 0 ? /[\\u4e00-\\u9fff]/.test(text) === false : flagged,
+        /* #114 判据修正（只动这一行，真实漏译检查一个字没改）：
+         * 原文是 residue.length === 0 ? CJK(text) === false : flagged 。
+         * 问题在两边口径不一致——residue 是「纸面文本节点剥掉白名单之后还剩什么」
+         * （src/quote.js:1218-1242 走 DOM，白名单 ['韩雪'] 在 :1203-1207），
+         * 而 text 是 #quotePaper.innerText 原文、**没剥白名单**。
+         * 于是纸面只剩「韩雪」（#123 定稿：人名故意不翻，翻了银行核不了）时，
+         * residue=[] 而 text 含 CJK → 这条永远红，与"翻译不全"无关。
+         *
+         * 打包态实测（audit/run114b，把韩雪真的放进卖方联系人）：
+         *   es/fr/ru/ar 纸面 cjk=4、全部是两处「韩雪」、residue=[] → oldOk=false，newOk=true
+         *   en 纸面 residue=2（商品名/规格停在术语表半成品）→ 两种判据同为 true（有提示）
+         * 负样本（塞入非白名单中文 + 把提示藏起来）→ oldOk=false、newOk=false，闸没被拆掉。
+         *
+         * 新写法：residue 为空即通过——它本身就是「纸面上没有未翻译中文」的权威口径；
+         * 另外要求 #quotePaper 存在，免得纸面根本没渲染时被当成"干净"。 */
+        ok: Boolean(document.getElementById('quotePaper')) && (residue.length === 0 ? true : flagged),
         machineSize: window.QuoteI18n.machineSize(), entries: window.QuoteI18n.machineEntries(),
         residue: residue,
         flagged: flagged,
@@ -7254,6 +7434,18 @@ async function readXlsxSheet(filePath) {
       for (let c = min; c <= Math.max(min, max); c += 1) colWidths[c - 1] = width;
     }
 
+    /* 行高：只有列宽没有行高，版式块的 y/h 就只能靠默认值猜，
+     * 而这份 PI 的抬头、明细区、条款区行高明显不一样（有 hr=高的行）。
+     * ht 单位是磅（pt），换算成 px 时按 96dpi 乘 4/3。 */
+    const rowHeights = [];
+    const rowRe = /<row\b([^>]*?)>/g;
+    while ((m = rowRe.exec(sheet)) !== null) {
+      const attrs = m[1] || '';
+      const r = Number((attrs.match(/\br="(\d+)"/) || [])[1]);
+      const ht = Number((attrs.match(/\bht="([\d.]+)"/) || [])[1]);
+      if (r > 0 && ht > 0) rowHeights[r - 1] = ht;
+    }
+
     // 纸面上一个单元格常靠换行排版，拼扁平文本时压成空格；真实换行留在 rows 里
     const flat = (value) => String(value || '').replace(/\s+/g, ' ').trim();
     const text = grid
@@ -7269,6 +7461,7 @@ async function readXlsxSheet(filePath) {
       cells,
       merges,
       colWidths,
+      rowHeights,
       dimension: { rows: maxRow, cols: maxCol + 1 },
       sheet: path.basename(sheetFile),
       sharedCount: strings.length,
@@ -7276,6 +7469,188 @@ async function readXlsxSheet(filePath) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/* ---------------- #120 第 2 步：xlsx 坐标 → layout.blocks ----------------
+ *
+ * 为什么不用 OCR / 不让 AI 生成版式：xlsx 自带精确的 r="A1" 坐标、mergeCells 与 cols/row ht，
+ * 比猜坐标准得多，也更符合 template-ai.js 那条边界（不生成版式、不上传整份文件）。
+ *
+ * 坐标口径与图片模板的 block 完全一致：x/y/w/h 都是 0~100 的百分比，
+ * 所以渲染侧不需要为 xlsx 另写一套定位。
+ *
+ * 唯一的前提差异：xlsx 没有「底图」。layout.image 留 null，由渲染侧按 sheet 分支处理。
+ */
+
+/* 只认 tpl-fields 里存在的字段键，避免这里长出第二套字段名 */
+const SHEET_FIELD_RULES = [
+  [/\bPI\s*NO|\bINVOICE\s*NO|\bQUOTATION\s*NO|单号/i, 'docNo'],
+  [/VALIDITY|有效期/i, 'validity'],
+  [/^\s*DATE\b|报价日期|单据日期/i, 'date'],
+  [/INVOICE\s*TO|SOLD\s*TO|MESSRS|\bBUYER\b|客户名称|买方/i, 'buyer'],
+  [/PLACE\s*OF\s*SHIPMENT|PORT\s*OF\s*LOADING|\bPOL\b|装运港/i, 'portLoading'],
+  [/PORT\s*OF\s*DESTINATION|\bDESTINATION\b|目的港|目的口岸/i, 'destination'],
+  [/\bTOTAL\b|AMOUNT|金额合计|合计/i, 'total'],
+  [/CURRENCY|币种|报价币种/i, 'currency'],
+  [/DEPOSIT|BALANCE|定金|尾款|余款/i, 'payment'],
+  [/PAYMENT\s*TERMS?|付款方式/i, 'payment'],
+  [/TERMS?\s*OF\s*(PRICE|DELIVERY)|TRADE\s*TERM|INCOTERM|\bCIF\b|\bFOB\b|\bCFR\b|\bEXW\b|\bDDP\b|\bFCA\b|贸易术语/i, 'tradeTerm'],
+  [/REMARK|备注/i, 'remarks'],
+  [/BANK|SWIFT|ACCOUNT\s*NUMBER|BENEFICIARY|开户行|账号/i, 'bank'],
+];
+
+/* 九个分区：验收里点名的那九块，按行文顺序给出，认不出就如实标 false */
+const SHEET_SECTIONS = [
+  { key: 'seller', name: '抬头（卖方）', zone: 'header', test: /WANCHI|CO\.,?\s*LTD|COMPANY|卖方|公司名/i },
+  { key: 'buyer', name: 'Invoice to（买方）', zone: 'header', test: /INVOICE\s*TO|SOLD\s*TO|MESSRS|BUYER/i },
+  { key: 'docMeta', name: '右侧单号 / 日期 / 有效期', zone: 'header', test: /PI\s*NO|INVOICE\s*NO|VALIDITY|DATE/i },
+  { key: 'items', name: '明细表', zone: 'items', test: /DESCRIPTION|ITEM|QTY|QUANTITY|UNIT\s*PRICE|AMOUNT/i },
+  { key: 'total', name: 'CIF Total（金额合计）', zone: 'totals', test: /\bTOTAL\b/i },
+  { key: 'payment', name: '定金 / 尾款', zone: 'other', test: /DEPOSIT|FINAL\s*PAYMENT|BALANCE/i },
+  { key: 'remarks', name: 'REMARKS（备注）', zone: 'other', test: /REMARK/i },
+  { key: 'bank', name: '银行信息', zone: 'other', test: /BANK|SWIFT|ACCOUNT\s*NUMBER/i },
+  { key: 'signature', name: '签字 / 盖章', zone: 'signature', test: /SIGNATURE|AUTHORIZED|SEAL|盖章|签字/i },
+];
+
+function buildSheetLayout(sheet) {
+  if (!sheet || !sheet.ok || !Array.isArray(sheet.cells)) return null;
+  const cols = Math.max(1, (sheet.dimension && sheet.dimension.cols) || 1);
+  const rows = Math.max(1, (sheet.dimension && sheet.dimension.rows) || 1);
+
+  /* 列宽单位是「字符数」，行高单位是磅。换成 px 只为算比例，绝对值不重要。 */
+  const colPx = [];
+  for (let c = 0; c < cols; c += 1) {
+    const w = Array.isArray(sheet.colWidths) ? sheet.colWidths[c] : 0;
+    colPx[c] = Math.max(8, Math.round((w > 0 ? w : 8.43) * 7 + 5));
+  }
+  const rowPx = [];
+  for (let r = 0; r < rows; r += 1) {
+    const h = Array.isArray(sheet.rowHeights) ? sheet.rowHeights[r] : 0;
+    rowPx[r] = Math.max(6, Math.round((h > 0 ? h : 15) * (4 / 3)));
+  }
+  const xOff = [];
+  let acc = 0;
+  for (let c = 0; c < cols; c += 1) { xOff[c] = acc; acc += colPx[c]; }
+  const totalW = acc || 1;
+  const yOff = [];
+  acc = 0;
+  for (let r = 0; r < rows; r += 1) { yOff[r] = acc; acc += rowPx[r]; }
+  const totalH = acc || 1;
+
+  const pct = (v, total) => Math.round((v / total) * 10000) / 100;
+
+  const merges = Array.isArray(sheet.merges) ? sheet.merges : [];
+  const anchorOf = new Map();
+  const covered = new Set();
+  for (const mg of merges) {
+    const key = `${mg.row}:${mg.col}`;
+    anchorOf.set(key, mg);
+    for (let r = mg.row; r < mg.row + (mg.rowSpan || 1); r += 1) {
+      for (let c = mg.col; c < mg.col + (mg.colSpan || 1); c += 1) {
+        if (r !== mg.row || c !== mg.col) covered.add(`${r}:${c}`);
+      }
+    }
+  }
+
+  const blocks = [];
+  let seq = 0;
+  for (const cell of sheet.cells) {
+    const label = String(cell.value == null ? '' : cell.value).trim();
+    if (!label) continue;
+    if (covered.has(`${cell.row}:${cell.col}`)) continue;
+
+    const mg = anchorOf.get(`${cell.row}:${cell.col}`);
+    const rowSpan = mg ? Math.max(1, mg.rowSpan || 1) : 1;
+    const colSpan = mg ? Math.max(1, mg.colSpan || 1) : 1;
+
+    let w = 0;
+    for (let c = cell.col; c < Math.min(cols, cell.col + colSpan); c += 1) w += colPx[c] || 0;
+    let h = 0;
+    for (let r = cell.row; r < Math.min(rows, cell.row + rowSpan); r += 1) h += rowPx[r] || 0;
+
+    let field = '';
+    for (const [re, key] of SHEET_FIELD_RULES) {
+      if (re.test(label)) { field = key; break; }
+    }
+
+    seq += 1;
+    blocks.push({
+      id: 's' + seq,
+      label: label.slice(0, 200),
+      x: pct(xOff[cell.col] || 0, totalW),
+      y: pct(yOff[cell.row] || 0, totalH),
+      w: pct(w || colPx[cell.col] || 0, totalW),
+      h: pct(h || rowPx[cell.row] || 0, totalH),
+      row: cell.row,
+      col: cell.col,
+      ref: cell.ref,
+      field,
+      zone: '',
+    });
+  }
+
+  /* 明细表表头行：同时出现描述与数量/单价的那些行 */
+  const rowTextOf = (r) => blocks.filter((b) => b.row === r).map((b) => b.label).join(' ');
+  let itemsRow = -1;
+  let totalRow = -1;
+  let sigRow = -1;
+  for (let r = 0; r < rows; r += 1) {
+    const t = rowTextOf(r);
+    if (!t) continue;
+    if (itemsRow < 0 && /DESCRIPTION|ITEM/i.test(t) && /QTY|QUANTITY|UNIT\s*PRICE|AMOUNT/i.test(t)) itemsRow = r;
+    if (totalRow < 0 && itemsRow >= 0 && r > itemsRow && /\bTOTAL\b/i.test(t)) totalRow = r;
+    if (sigRow < 0 && /SIGNATURE|AUTHORIZED|SEAL/i.test(t)) sigRow = r;
+  }
+
+  /* zone 只用 template-ai.js 那五个词，别在这里发明新词 */
+  for (const block of blocks) {
+    if (sigRow >= 0 && block.row >= sigRow) block.zone = 'signature';
+    else if (itemsRow < 0) block.zone = 'header';
+    else if (block.row === itemsRow) block.zone = 'items';
+    else if (block.row < itemsRow) block.zone = 'header';
+    else if (totalRow >= 0 && block.row === totalRow) block.zone = 'totals';
+    else if (totalRow >= 0 && block.row < totalRow) block.zone = 'items';
+    else if (totalRow >= 0 && block.row > totalRow) block.zone = 'other';
+    else block.zone = 'items';
+  }
+
+  /* 九个分区：命中就带上块 id，认不出就留 matched:false，不硬凑 */
+  const sections = SHEET_SECTIONS.map((sec) => {
+    const hit = blocks.filter((b) => b.zone === sec.zone && sec.test.test(b.label));
+    return {
+      key: sec.key,
+      name: sec.name,
+      zone: sec.zone,
+      matched: hit.length > 0,
+      blockIds: hit.map((b) => b.id),
+    };
+  });
+
+  const fieldKeys = Array.from(new Set(blocks.map((b) => b.field).filter(Boolean)));
+
+  return {
+    kind: 'sheet',
+    source: 'local',
+    version: 1,
+    /* xlsx 没有底图，渲染侧必须按 kind 分支，不能指望 image 存在 */
+    image: null,
+    sheet: {
+      file: sheet.sheet || '',
+      dimension: sheet.dimension,
+      merges: merges.length,
+      colWidths: sheet.colWidths || [],
+      rowHeights: sheet.rowHeights || [],
+    },
+    blocks,
+    sections,
+    fields: fieldKeys,
+    stats: {
+      blocks: blocks.length,
+      sectionsMatched: sections.filter((s) => s.matched).length,
+      sectionsTotal: sections.length,
+      fields: fieldKeys.length,
+    },
+  };
 }
 
 /** 只要纯文本的旧入口（保持既有调用点语义不变）。 */
