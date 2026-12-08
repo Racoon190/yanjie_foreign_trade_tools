@@ -1255,9 +1255,18 @@
     hint.textContent = `${residue.length} 处未翻译`;
     const blocked = window.QuoteI18n && window.QuoteI18n.blocked ? window.QuoteI18n.blocked() : [];
     const lang = quoteLang(previewLanguage);
-    if (lang !== 'en' && blocked.includes(lang)) {
-      /* 说明「不是没接，是通道没给译文」，否则用户会以为是漏翻 */
-      hint.title = `翻译通道未返回译文：${residue.join('、')}。请到「设置」确认翻译服务的 Key 可用。`;
+    /*
+     * #123③ blocked() 的语义已经改成「纸面上还有印成原文的东西」（通道级失败 ∪ 未解原文），
+     * 所以这里必须分清两种原因，否则把「刚提交、还在路上」也说成「Key 不可用」等于误诊：
+     *   threw / refused / empty / channel → 通道级，去查设置里的翻译服务；
+     *   空串                              → 只是这批原文还没回来，等即可。
+     */
+    const reason = window.QuoteI18n && window.QuoteI18n.blockedReason
+      ? window.QuoteI18n.blockedReason(lang)
+      : (blocked.includes(lang) ? 'channel' : '');
+    if (hint.dataset) hint.dataset.i18nState = lang === 'zh' ? 'zh' : (reason || 'pending');
+    if (lang !== 'en' && reason) {
+      hint.title = `翻译通道未返回译文（${reason}）：${residue.join('、')}。请到「设置」确认翻译服务的 Key 可用。`;
     } else if (lang === 'en') {
       hint.title = `术语表未收录：${residue.join('、')}。可在「设置 → 报价方信息」补英文名，或直接填写英文。`;
     } else {
@@ -1544,6 +1553,80 @@
     elementCache.items.innerHTML = quoteState.items.map(itemMarkup).join('');
   }
 
+  /* #128 货描/规格印英文时，必须单独为「英文」排一次队。
+   *
+   * 关闭「货描翻译」（默认）时，四语纸面的商品名与规格印**英文**，取词走 translate(raw,'en')。
+   * 但原来的预翻译只按**当前预览语种**排队（es/fr/ru/ar），英文桶一直是空的；
+   * translate 于是回落到「术语表逐词替换」的半成品。实测西班牙文纸面印出：
+   *   「加强货斗 6x4 Dump Truck」「液压举升系统, 带副Frame」
+   * 左半截还是中文——这就是「小语种翻译不全」在纸面上的样子。
+   * 这里补一次 target='en' 的排队；prefetch 内部按语种分批（batchTarget），混排不会串味。
+   */
+  function prefetchGoodsEnglish() {
+    const lang = quoteLang(previewLanguage);
+    if (lang === 'zh' || lang === 'en') return; // 中文档不翻；英文档本来排的就是 en
+    if (quoteState.itemDescTranslate) return; // 开关打开时印当地语，不需要英文
+    if (!window.QuoteI18n || typeof window.QuoteI18n.prefetch !== 'function') return;
+    const goods = [];
+    for (const item of quoteState.items || []) {
+      if (item.name) goods.push(item.name);
+      if (item.spec) goods.push(item.spec);
+    }
+    if (!goods.length) return;
+    window.QuoteI18n.prefetch(goods, () => renderComputed(), 'en');
+    scheduleGoodsSettle(goods);
+  }
+
+  /* #128 收敛兜底：光把英文排进队不够，**到手之后还得有人重画**。
+   *
+   * 实测（audit/q128g.js，es）：纸面确实重画了 4 次，但每一次重画的那一刻
+   * QuoteI18n.translate(raw,'en') 仍返回术语表半成品「加强货斗 6x4 Dump Truck」；
+   * 英文译文是这几拍之后才落地的，落地后 prefetch 的回调已不再触发，
+   * 于是纸面 14 秒不动（requested 17 / fromServer 17 / failed 0，译文其实都到了）。
+   * 用户在那一屏看到的就是「翻译不全」，导出也是这版半成品。
+   *
+   * 这里不依赖那次回调：排完队自己盯一小会儿，发现纸面印的还不是已到手的英文就重画一次。
+   * 有界——最多 15 拍（约 6 秒）就停，不会无限重绘；取不到英文的条目直接跳过，
+   * 交给「N 处未翻译」提示，不在这里假装成功。
+   */
+  let goodsSettleTimer = null;
+  let goodsSettleTicks = 0;
+
+  function scheduleGoodsSettle(goods) {
+    if (goodsSettleTimer) return; // 已经有观察在跑，不叠第二条
+    goodsSettleTicks = 0;
+    const tick = () => {
+      goodsSettleTicks += 1;
+      const paper = document.getElementById('quotePaper');
+      const shown = paper ? String(paper.innerText || '').replace(/\s+/g, ' ') : '';
+      let stale = false;
+      let ready = 0;
+      for (const raw of goods) {
+        const want = String(window.QuoteI18n.translate(raw, 'en') || '');
+        // 还没有可用英文（空或仍带中文）：这一拍不下判断，只等
+        if (!want || /[\u4e00-\u9fff]/.test(want)) continue;
+        ready += 1;
+        const probe = want.replace(/\s+/g, ' ').slice(0, 24);
+        if (probe && shown.indexOf(probe) < 0) {
+          stale = true;
+          break;
+        }
+      }
+      if (stale) renderComputed();
+      if (goodsSettleTicks >= 15) {
+        goodsSettleTimer = null;
+        return;
+      }
+      // 英文还没到齐就一直守着；到齐且纸面已对，也再多看两拍就收
+      if (stale || ready < goods.length) {
+        goodsSettleTimer = window.setTimeout(tick, 400);
+      } else {
+        goodsSettleTimer = null;
+      }
+    };
+    goodsSettleTimer = window.setTimeout(tick, 400);
+  }
+
   function renderComputed() {
     applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
@@ -1566,6 +1649,12 @@
           `按 1 ${fee.currency} = ${implied.toFixed(4)} ${quoteState.currency} 折算\uFF09`;
       }
     }
+    /* 顺序有意义，别对调：prefetch 内部每轮只处理**队列里第一个语种**、最多 6 条
+     * （quote-i18n.js 的 batchTarget = entries[0][1]）。货描英文要排在当前语种之前，
+     * 否则四语纸面第一屏必是「加强货斗 6x4 Dump Truck」这种半成品，
+     * 实测 fr/ru 到 5 秒还没轮到英文批（requested 17 / fromServer 17 却仍残留 2 处）。
+     * 放到前面后，第一轮就是英文批，纸面第一屏即全英文。 */
+    prefetchGoodsEnglish();
     window.QuoteI18n?.prefetch?.(
       [
         quoteState.customer,
@@ -2869,6 +2958,8 @@
         () => renderComputed(),
         quoteLang(previewLanguage)
       );
+      /* #128 定时补扫同样要补英文：否则隐藏页签切回来，货描还是「加强货斗 6x4 Dump Truck」 */
+      prefetchGoodsEnglish();
     }, 2000);
   }
 

@@ -731,8 +731,45 @@
   let prefetchTimer = null;
   /* 待翻池：key = 语言 原文，value = 语言 */
   let prefetchPending = new Map();
-  /* 通道打不通的语言记在这里，避免反复重试白烧额度 */
-  const blockedLangs = new Set();
+  /*
+   * #123③ blocked 判定重写。原来只有一个 blockedLangs 集合，加进去的条件是
+   * `failed && !changed`，两个方向都错：
+   *   · 漏报：整批返回空 translations（通道 ok:false / provider 静默空包）时
+   *     failed=0、changed=0，一个字都不加——纸面印着中文，blocked() 却返回 []。
+   *   · 误报且不可恢复：某批每条译文都不可用（原文本身没中文、或 provider 原样返回）
+   *     也会把整条语言钉死；钉死后 prefetch 里的 `if (blockedLangs.has(target)) continue`
+   *     让这条语言本会话内再也不会重试，用户把 Key 修好了也不自愈。
+   *
+   * 现在分两层，含义各自明确：
+   *   blockedAt  —— 通道级失败（抛错 / ok:false / 整批一条译文都没返回），带时间戳，
+   *                 冷却 BLOCK_RETRY_MS 后允许重探一次，不再永久拉黑。
+   *   unresolved —— 该语种「请求过、但至今没有可用译文」的原文集合。纸面此刻印的就是
+   *                 这些原文，所以它非空就等于「真的降级成原文了」，必须如实报出来；
+   *                 收到可用译文立刻移除，因此是自愈的，不是一次性快照。
+   */
+  const BLOCK_RETRY_MS = 30000;
+  const blockedAt = new Map();
+  const blockedReason = new Map();
+  const unresolved = new Map();
+
+  function unresolvedOf(lang) {
+    if (!unresolved.has(lang)) unresolved.set(lang, new Set());
+    return unresolved.get(lang);
+  }
+  function markBlocked(lang, reason) {
+    blockedAt.set(lang, Date.now());
+    blockedReason.set(lang, reason);
+  }
+  function inCooldown(lang) {
+    const at = blockedAt.get(lang);
+    return !!at && Date.now() - at < BLOCK_RETRY_MS;
+  }
+  /* 老调用点仍写 blockedLangs.has/.add/.delete，这里保持同名同义（has 改成冷却判定） */
+  const blockedLangs = {
+    has: (lang) => inCooldown(lang),
+    add: (lang) => markBlocked(lang, 'channel'),
+    delete: (lang) => { blockedAt.delete(lang); blockedReason.delete(lang); },
+  };
   let prefetchCallback = null;
   let prefetchRounds = 0;
   let prefetchRetryTimer = null;
@@ -783,9 +820,12 @@
         const glossary = translate(text, 'en');
         if (!CJK_RE.test(glossary)) continue;
       }
+      /* 冷却期内不再排队；过了冷却自动重探（原来一旦失败就永久拉黑，不自愈） */
       if (blockedLangs.has(target)) continue;
       const key = `${target}\u0000${text}`;
       if (!prefetchPending.has(key)) prefetchPending.set(key, target);
+      /* 一进队就记「未解」：纸面此刻印的就是这句原文，blocked() 必须如实报 */
+      unresolvedOf(target).add(text);
     }
     if (!prefetchPending.size) return Promise.resolve({ skipped: true });
     prefetchCallback = onUpdated || prefetchCallback;
@@ -818,11 +858,20 @@
           if (changed) saveMachine();
           if (changed && typeof prefetchCallback === 'function') prefetchCallback();
           /*
-           * 一条都没翻成说明这条语言的通道不通（无 Key / 断网 / 被限流 / 模型不支持该语种）：
-           * 把这条语言标成 blocked，不再排队重试，免得每 2 秒白烧一次额度；
-           * 纸面继续显示原文，残留计数照实报。
+           * 逐条记账，不再用 `failed && !changed` 一把判整条语言：
+           *   · 拿到可用译文的，从「未解」里删掉；
+           *   · 没拿到的留在里面——纸面此刻印的就是这句原文。
+           * 通道级失败只认「整批一条都没返回」（ok:false 或静默空包），那种才进冷却；
+           * 只要有译文落地就解除冷却，Key 修好后能自愈。
            */
-          if (failed && !changed) blockedLangs.add(batchTarget);
+          const pendingSet = unresolvedOf(batchTarget);
+          for (const source of batch) {
+            if (dict2[source]) pendingSet.delete(source);
+            else pendingSet.add(source);
+          }
+          const served = Object.keys(result?.translations || {}).length;
+          if (!served) markBlocked(batchTarget, (result && result.ok === false) ? 'refused' : 'empty');
+          if (changed) blockedLangs.delete(batchTarget);
           /* 还有别的语言在等，就接着跑下一批 */
           if (prefetchPending.size && prefetchRounds < 8 && !prefetchRetryTimer) {
             prefetchRounds += 1;
@@ -837,7 +886,9 @@
           }
           resolve({ translated: changed, failed, lang: batchTarget, error: result?.error || '' });
         } catch (error) {
-          blockedLangs.add(batchTarget);
+          /* 抛错 = 通道级失败；这批原文仍没译文，留在「未解」里照实报 */
+          for (const source of batch) unresolvedOf(batchTarget).add(source);
+          markBlocked(batchTarget, 'threw');
           resolve({ translated: false, lang: batchTarget, error: error && error.message });
         }
       }, 500);
@@ -852,7 +903,23 @@
     machineSize: (lang = 'en') => Object.keys(bucket(lang)).length,
     machineEntries: (lang = 'en') => ({ ...bucket(lang) }),
     cached: (text, lang) => (typeof text === 'string' && text.trim() ? bucket(lang || 'en')[text.trim()] || '' : ''),
-    blocked: () => Array.from(blockedLangs),
+    /*
+     * blocked()：这条语言此刻「纸面上是否还有印成原文的东西」。
+     * = 通道级失败（冷却中）∪ 仍未拿到可用译文的原文集合。
+     * 语义从「通道坏了」放宽成「纸面降级了」——宁可多报，不许静默。
+     */
+    blocked: () => {
+      const out = new Set();
+      for (const lang of LANGS) {
+        if (inCooldown(lang)) out.add(lang);
+        const set = unresolved.get(lang);
+        if (set && set.size) out.add(lang);
+      }
+      return Array.from(out);
+    },
+    /* 被报的原因：threw / refused / empty / channel；空串表示只是还差原文（未解） */
+    blockedReason: (lang) => blockedReason.get(lang) || '',
+    unresolvedTexts: (lang) => Array.from(unresolved.get(lang) || []),
     LANGS,
     hasCjk,
     untranslated,
