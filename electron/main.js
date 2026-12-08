@@ -3482,20 +3482,88 @@ async function runSmokeTest(win) {
     })()`
   );
 
-  // 真实 PI 的 xlsx 能被当成模板投喂（字段识别 + 文本抽取）
+  /* #130 tpl-parse-xlsx：判据从「有返回就算过」改成「验真值」。
+   *
+   * 旧判据两个毛病：
+   *   ① ok 只要求 parsed.ok && chars > 200——解析退化成半页也算过；
+   *   ② value.fields 写的是 Object.keys(fields)，而 detectDocFields（:7224）返回的是
+   *      **字符串数组**，Object.keys 拿到的是 ["0"…"9"] 下标，于是「10 个字段」恒成立、
+   *      与真实字段名无关。1.12.25 上这条断言就这样一路绿灯，属假通过。
+   *
+   * 期望值来自真机实测（2026-12-08，dist 打包态 = origin/main 2bcc158，
+   * 取证脚本 audit/run128-xlsx.js，结果 audit/run128-sample/xlsx-real.json）：
+   *   被测文件 = 包内资产 assets/templates/sample-pi-isuzu.xlsx（543,910 B，sha256 6DB61858…）
+   *   chars = 1672、fields = 10 条中文名、layout.blocks = 34 块
+   *
+   * 两处必须写清的口径：
+   *   · 桌面真件 PI_G20261125_LightCargoTruck_1Unit_CIF_Tanga.xlsx（544,064 B，sha256 62DACA44…）
+   *     与包内这份不是同一文件，真件 chars = 2096。断言只能读包内资产（audit/ 不进包），
+   *     所以期望值按包内那份定，不按真件定。
+   *   · 真字段数 10 与旧口径那 10 个下标数值相同，纯属巧合——只比条数拦不住假通过，
+   *     真正杀死它的是「每条必须是非空字符串且不是纯数字」。
+   *
+   * 阈值只对这份 fixture 成立；换样张则 chars / fields / blocks 都要重取。 */
+  const XLSX_EXPECT = { chars: 1672, fields: 10, blocks: 34 };
+  const judgeXlsxParse = (parsed) => {
+    const fields = parsed && parsed.fields;
+    const layout = parsed && parsed.layout;
+    const blocks = layout && Array.isArray(layout.blocks) ? layout.blocks : null;
+    const first = blocks && blocks.length ? blocks[0] : null;
+    const namesOk =
+      Array.isArray(fields) &&
+      fields.length === XLSX_EXPECT.fields &&
+      fields.every((f) => typeof f === 'string' && f.trim() !== '' && !/^\d+$/.test(f));
+    const charsOk = Boolean(parsed) && parsed.chars === XLSX_EXPECT.chars;
+    const geomOk =
+      Array.isArray(blocks) &&
+      blocks.length === XLSX_EXPECT.blocks &&
+      Boolean(first) &&
+      ['id', 'zone', 'x', 'y', 'w', 'h'].every((k) => Object.prototype.hasOwnProperty.call(first, k)) &&
+      ['x', 'y', 'w', 'h'].every((k) => typeof first[k] === 'number' && Number.isFinite(first[k]));
+    return {
+      ok: Boolean(parsed && parsed.ok && namesOk && charsOk && geomOk),
+      namesOk: namesOk,
+      charsOk: charsOk,
+      geomOk: geomOk,
+      fieldsLen: Array.isArray(fields) ? fields.length : -1,
+      blocksLen: Array.isArray(blocks) ? blocks.length : -1,
+    };
+  };
+  // 真实 PI 的 xlsx 能被当成模板投喂（字段识别 + 文本抽取 + 版式几何）
   {
     const sample = path.join(__dirname, '..', 'assets', 'templates', 'sample-pi-isuzu.xlsx');
     try {
       const parsed = await win.webContents.executeJavaScript(
         `window.desktop.parseTemplateFile(${JSON.stringify(sample)})`
       );
-      const fields = (parsed && parsed.fields) || {};
+      const judged = judgeXlsxParse(parsed);
       assertions.push({
         name: 'tpl-parse-xlsx',
-        ok: Boolean(parsed && parsed.ok && parsed.chars > 200),
-        value: { chars: parsed && parsed.chars, fields: Object.keys(fields) },
+        ok: judged.ok,
+        value: {
+          ok: Boolean(parsed && parsed.ok),
+          chars: parsed && parsed.chars,
+          fields: Array.isArray(parsed && parsed.fields) ? parsed.fields.slice() : null,
+          fieldsLen: judged.fieldsLen,
+          blocksLen: judged.blocksLen,
+          namesOk: judged.namesOk,
+          charsOk: judged.charsOk,
+          geomOk: judged.geomOk,
+          expect: XLSX_EXPECT,
+        },
       });
-      console.log('[smoke] check tpl-parse-xlsx: ' + JSON.stringify({ ok: parsed && parsed.ok, chars: parsed && parsed.chars }));
+      console.log(
+        '[smoke] check tpl-parse-xlsx: ' +
+          JSON.stringify({
+            ok: judged.ok,
+            chars: parsed && parsed.chars,
+            fieldsLen: judged.fieldsLen,
+            blocksLen: judged.blocksLen,
+            namesOk: judged.namesOk,
+            charsOk: judged.charsOk,
+            geomOk: judged.geomOk,
+          })
+      );
     } catch (error) {
       assertions.push({ name: 'tpl-parse-xlsx', ok: false, error: String(error && error.message) });
     }
