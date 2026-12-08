@@ -1627,6 +1627,111 @@
     goodsSettleTimer = window.setTimeout(tick, 400);
   }
 
+  /* #133 纸面自由文本的入队清单。
+   *
+   * 只收**真的经过 tr(raw, lang) 印到纸面上**的字段，按渲染路径逐个核过：
+   *   customer / contact / destination → :1973-1974 的客户行
+   *   destination 还会出现在目的港格与贸易术语后（:2073/:2079/:2182）
+   *   payment / delivery / notes → :2033/:2036/:2039 的条款块
+   * 商品名/规格走 itemText()，开关关闭时读的是 en 桶（#117 口径），由
+   * prefetchGoodsEnglish() 单独排 en，不在这里重复排；开关打开时才随本语种排。
+   *
+   * 英文档保持改动前的清单与顺序一字不差（#133 约束：en 行为不变），
+   * 所以 en 直接返回旧清单，连 presetText 过滤都不加。 */
+  function paperFreeTexts() {
+    const lang = quoteLang(previewLanguage);
+    if (lang === 'zh') return [];
+    const out = [];
+    const push = (value) => {
+      const raw = typeof value === 'string' ? value : String(value ?? '');
+      const text = raw.trim();
+      if (text) out.push(text);
+    };
+    if (lang === 'en') {
+      push(quoteState.customer);
+      push(quoteState.destination);
+      push(quoteState.payment);
+      push(quoteState.delivery);
+      push(quoteState.notes);
+      for (const item of quoteState.items || []) push(item.name);
+      for (const item of quoteState.items || []) push(item.spec);
+      return out;
+    }
+    push(quoteState.customer);
+    push(quoteState.contact);
+    push(quoteState.destination);
+    push(quoteState.payment);
+    push(quoteState.delivery);
+    push(quoteState.notes);
+    if (quoteState.itemDescTranslate) {
+      for (const item of quoteState.items || []) push(item.name);
+      for (const item of quoteState.items || []) push(item.spec);
+    }
+    /* 六语词表里有定稿词的（如付款方式句式），纸面根本不印原文，不必入队也不必记债——
+     * 否则 blocked() 又会把「排了个队」说成「纸面降级」（#129 修的正是这一类误报）。 */
+    return out.filter((raw) => !presetText(raw, lang));
+  }
+
+  /* #133 有界重画兜底（自由文本版）。
+   *
+   * 为什么不复用 scheduleGoodsSettle：那个函数查的是 translate(raw,'en')、只服务货描，
+   * 且英文档也在用；把四语塞进去会把 en 的行为一起改掉（#133 要求 en 一字不变）。
+   * 所以另起一个，只给四语用，规则一样：最多 15 拍（约 6 秒）就停，不无限重绘。
+   *
+   * 判据：这条原文的译文已经在桶里、且不含中文，但纸面上找不到它 —— 说明纸面是旧的，重画。
+   * 译文还没到（桶里空或仍含中文）的条目这一拍不下结论，只等；等不到就交给「N 处未翻译」。 */
+  let paperSettleTimer = null;
+  let paperSettleTicks = 0;
+  let paperSettleRepaints = 0;
+
+  /* 观察窗口 45 拍（约 18 秒）。
+   * 原来是 15 拍（6 秒）：实测出现过「译文 6.9 秒才入桶、观察已停」的慢通道情形，
+   * 纸面又等了 17 秒才重画。四语机翻本来就常在 4–8 秒回，6 秒窗口太窄。
+   * 重画次数**单独限 3 次**：每重画一次 renderComputed 都会重新给未解句子排队，
+   * 不设限的话慢通道下会把「观察」变成「请求放大器」（失败路径实测刷到 93 条）。 */
+  const PAPER_SETTLE_TICKS = 45;
+  const PAPER_SETTLE_REPAINTS = 3;
+
+  function schedulePaperSettle(texts, lang) {
+    if (!Array.isArray(texts) || !texts.length) return;
+    if (lang === 'zh' || lang === 'en') return; // en 维持改动前行为
+    if (paperSettleTimer) return; // 已有观察在跑，不叠第二条
+    paperSettleTicks = 0;
+    paperSettleRepaints = 0;
+    const tick = () => {
+      paperSettleTicks += 1;
+      const paper = document.getElementById('quotePaper');
+      const shown = paper ? String(paper.innerText || '').replace(/\s+/g, ' ') : '';
+      const I18n = window.QuoteI18n;
+      let ready = 0;
+      let stale = false;
+      for (const raw of texts) {
+        const want = String((I18n && I18n.cached ? I18n.cached(raw, lang) : '') || '');
+        if (!want || /[\u4e00-\u9fff]/.test(want)) continue; // 还没可用译文，等
+        ready += 1;
+        const probe = want.replace(/\s+/g, ' ').slice(0, 24);
+        if (probe && shown.indexOf(probe) < 0) {
+          stale = true;
+          break;
+        }
+      }
+      if (stale && paperSettleRepaints < PAPER_SETTLE_REPAINTS) {
+        paperSettleRepaints += 1;
+        renderComputed();
+      }
+      if (paperSettleTicks >= PAPER_SETTLE_TICKS || paperSettleRepaints >= PAPER_SETTLE_REPAINTS) {
+        paperSettleTimer = null;
+        return;
+      }
+      if (stale || ready < texts.length) {
+        paperSettleTimer = window.setTimeout(tick, 400);
+      } else {
+        paperSettleTimer = null;
+      }
+    };
+    paperSettleTimer = window.setTimeout(tick, 400);
+  }
+
   function renderComputed() {
     applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
@@ -1655,19 +1760,21 @@
      * 实测 fr/ru 到 5 秒还没轮到英文批（requested 17 / fromServer 17 却仍残留 2 处）。
      * 放到前面后，第一轮就是英文批，纸面第一屏即全英文。 */
     prefetchGoodsEnglish();
-    window.QuoteI18n?.prefetch?.(
-      [
-        quoteState.customer,
-        quoteState.destination,
-        quoteState.payment,
-        quoteState.delivery,
-        quoteState.notes,
-        ...quoteState.items.map((item) => item.name),
-        ...quoteState.items.map((item) => item.spec),
-      ],
-      () => renderComputed(),
-      quoteLang(previewLanguage)
-    );
+    /* #133 入队清单按语种分开取：英文档一字不动，四语只排真正印原文的字段。
+     * 打包态实测（1.12.25，audit/run133）暴露的是**回填**这一环：
+     *   es 纸面 9 秒后仍有 6 处中文，而 QuoteI18n.cached('拉各斯','es') 已经是 'Lagos'
+     *   —— 译文早就进桶了，纸面却没重画。原因是 prefetch 的 onUpdated 只有一个全局槽位
+     *   （quote-i18n.js 的 prefetchCallback），每次 renderComputed 都重新注册，
+     *   后注册的把前面的顶掉；四语那批落地时，唯一还在的回调往往已在译文到达之前跑过一次，
+     *   之后再没人重画。货描有 scheduleGoodsSettle 兜着，自由文本此前没有。
+     * 所以这里除了排队，还要挂一个**有界**的重画兜底（见 schedulePaperSettle）。 */
+    const paperTexts = paperFreeTexts();
+    if (paperTexts.length && window.QuoteI18n?.prefetch) {
+      window.QuoteI18n.prefetch(paperTexts, () => renderComputed(), quoteLang(previewLanguage), {
+        printsRaw: true,
+      });
+      schedulePaperSettle(paperTexts, quoteLang(previewLanguage));
+    }
     els.metricCost.textContent = formatMoney(model.totalCostQuote);
     els.metricTotal.textContent = formatMoney(model.total);
     els.metricProfit.textContent = formatMoney(model.grossProfit);
