@@ -1872,6 +1872,12 @@ async function runAccioTool() {
 let tplKind = 'quote';
 let tplSourceName = '';
 let pendingImageTpl = null;
+/*
+ * #127：表格类（xlsx/pdf）模板解析出来的版式与字段，选完文件到点保存之间先存这里。
+ * 之前解析结果拿到手只用 `res.fields` 拼了一句提示语，`res.layout` 整个丢掉了，
+ * 所以保存下来只剩配色 —— Racyn 说的「模板不是只有颜色样式」就是这一段断的。
+ */
+let pendingSheetTpl = null;
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|bmp|gif)$/i;
 
@@ -2119,6 +2125,7 @@ function openTplAdd(kind) {
   resolveTplDom();
   tplSourceName = '';
   pendingImageTpl = null;
+  pendingSheetTpl = null;
   if (elements.tplForm) elements.tplForm.hidden = true;
   if (elements.tplParseNote) elements.tplParseNote.textContent = '';
   if (elements.tplName) elements.tplName.value = '';
@@ -2160,8 +2167,22 @@ async function handleTplFile(file) {
     const res = await window.desktop?.parseTemplateFile?.(path);
     if (res && res.ok) {
       const fields = (res.fields || []).slice(0, 8);
+      /*
+       * #127：解析结果里真正值钱的是 layout（blocks 坐标 + 分区）与 fields，
+       * 必须在「选完文件 → 点保存」之间留住，否则保存时无处可取。
+       * 只认真实 block 数组：没有 blocks 的 layout 一律当没有，避免存一个空壳进去。
+       */
+      const layout = res.layout && Array.isArray(res.layout.blocks) && res.layout.blocks.length
+        ? res.layout
+        : null;
+      pendingSheetTpl = layout
+        ? { layout, fields: Array.isArray(res.fields) ? res.fields : [], kind: layout.kind || 'sheet' }
+        : null;
+      const blockCount = layout ? layout.blocks.length : 0;
       elements.tplParseNote.textContent = res.chars
-        ? `已读取 ${res.chars} 字${fields.length ? ' · 识别到：' + fields.join('、') : ''}`
+        ? `已读取 ${res.chars} 字${layout ? ` · 版式 ${blockCount} 块 / ${fields.length} 个字段` : ''}${
+            fields.length ? ' · 识别到：' + fields.join('、') : ''
+          }`
         : '文件里没抽到文字，可手工命名后保存';
       if (res.name) elements.tplName.value = res.name;
     } else {
@@ -2189,16 +2210,29 @@ function saveTplFromForm() {
     window.showYanjieToast?.('图片模板已保存并应用');
     return;
   }
+  /*
+   * #127：把解析出来的 layout 与 fields 一并交给模板库。
+   * 之前这里只传 name/accent/table/sourceName，记录里自然没有排版，
+   * 读回来就只剩 css（419 字符的 --tpl-accent / --tpl-soft / border 三类）。
+   */
+  const sheet = pendingSheetTpl;
   const id = lib.addTemplate({
     name: elements.tplName.value.trim() || '未命名模板',
     accent: elements.tplAccent.value,
     table: elements.tplTable.value,
     sourceName: tplSourceName,
+    fields: sheet ? sheet.fields : [],
+    layout: sheet ? sheet.layout : null,
   });
   lib.setActive(tplKind, id);
   rerenderDoc(tplKind);
   elements.tplAddModal.hidden = true;
-  window.showYanjieToast?.('模板已保存并应用');
+  pendingSheetTpl = null;
+  window.showYanjieToast?.(
+    sheet
+      ? `模板已保存并应用（版式 ${sheet.layout.blocks.length} 块 · 字段 ${sheet.fields.length} 项）`
+      : '模板已保存并应用'
+  );
 }
 
 window.YanJieTplUI = { open: (kind) => openTplModal(kind), add: (kind) => openTplAdd(kind), handleFile: (file) => handleTplFile(file) };
@@ -2838,3 +2872,4 @@ bootstrap().catch((error) => {
   console.error('[yanjie] bootstrap failed', error);
   showToast('应用初始化失败，请重启后重试', { error: true, duration: 5000 });
 });
+

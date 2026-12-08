@@ -73,9 +73,20 @@
     localStorage.setItem(KEY, JSON.stringify(list.slice(-40)));
   }
 
-  // 导出的单据（Quotation-… / PI-…）曾被当成模板混进来，这里排除掉
+  /*
+   * 导出的单据（Quotation-… / PI-…）曾被当成模板混进来，这里排除掉。
+   *
+   * #127：这条判据原来只看名字，于是**用户自己从文件导入的真模板被一起吃掉**——
+   * 选文件时名称是自动填的 `PI_G20261125_….xlsx`，一保存就命中 `^PI[-_ ]`，
+   * 记录确实写进了 localStorage，却从列表里消失、也不能被应用（byId 静默退回 classic）。
+   * 现在加一条：已经带版式 / 字段 / 结构的记录是模板资产，不再当导出垃圾过滤。
+   * 当年混进来的那批是「把导出的 PDF 当模板导入」，它们没有版式数据，仍会被挡住。
+   */
   function isExportedDoc(tpl) {
-    return Boolean(tpl && typeof tpl.name === 'string' && /^(Quotation|PI|报价单|形式发票)[-_ ]/i.test(tpl.name));
+    if (!tpl || typeof tpl.name !== 'string') return false;
+    if (!/^(Quotation|PI|报价单|形式发票)[-_ ]/i.test(tpl.name)) return false;
+    const hasAsset = Boolean(tpl.layout || tpl.structure || (Array.isArray(tpl.fields) && tpl.fields.length));
+    return !hasAsset;
   }
 
   /*
@@ -109,9 +120,17 @@
    * 谁负责把这个模板画到纸面上。
    *   structure → 结构渲染器   image → 原图覆盖   app → 单据模块自己的渲染器
    */
+  /*
+   * #127：`layout` 现在有两种载体，不能再一律当图片模板。
+   *   图片模板 → layout.image 有底图，交给 image-tpl 铺底 + 覆盖文字块；
+   *   表格模板 → layout.kind==='sheet'，没有底图，blocks 只是坐标与分区数据。
+   * 只判 `tpl.layout` 会把 sheet 记录也塞给 image-tpl，那边 build() 会拿
+   * url('undefined') 铺底并整块替换 paper.innerHTML —— 等于把单据纸面擦掉。
+   */
   function rendererOf(tpl) {
     if (tpl && tpl.structure) return 'structure';
-    if (tpl && tpl.layout) return 'image';
+    if (tpl && tpl.layout && tpl.layout.image) return 'image';
+    if (tpl && tpl.layout && tpl.layout.kind === 'sheet') return 'sheet';
     return 'app';
   }
 
@@ -181,7 +200,26 @@
      * 早先这里是 `if (tpl && tpl.layout) paint()`，于是从图片模板切回 classic 时 paint 不被调用，
      * 图片纸面**留在屏幕上不消失**。现在无条件调用，切回普通模板才会真的清干净。
      */
-    window.YanJieImageTpl?.paint?.(kind);
+    /* 图片模板：交给 image-tpl 铺底 + 覆盖文字块 */
+    if (mode === 'image') {
+      window.YanJieImageTpl?.paint?.(kind);
+      return id;
+    }
+
+    /*
+     * sheet / app：纸面仍由单据模块自己画（sheet 模板只承载版式数据，不接管绘制）。
+     * 但上一张可能是图片模板，得先把它的舞台收掉，否则图片纸面会留在屏幕上。
+     * 这里不能调 YanJieImageTpl.paint 去清：它的 activeTpl() 只判 `tpl.layout`，
+     * sheet 记录同样非空，会被它当成图片模板再画一次（且没有底图）。
+     */
+    if (paper.dataset && paper.dataset.imgtpl === '1') {
+      paper.dataset.imgtpl = '';
+      paper.classList.remove('is-imgtpl');
+      paper.innerHTML = '';
+      const App = kind === 'pi' ? window.PIApp : window.QuoteApp;
+      const lang = App && App.getPreviewLanguage ? App.getPreviewLanguage() : 'zh';
+      App?.setPreviewLanguage?.(lang);
+    }
     return id;
   }
 
@@ -212,25 +250,51 @@
             : `.quote-paper[data-tpl="${id}"] .paper-table thead th { background: ${accent}; color: #fff; }`
       }
     `;
+    /*
+     * #127：记录里必须同时带上 fields 与 layout。
+     * 原来只有 fields，layout 连收都没收 —— 读回来自然只剩 css（三类颜色变量），
+     * 这就是 Racyn 说的「模板不是只有颜色样式的格式，还有字段和排版」。
+     * 只认真实 block 数组：形状不对的 layout 一律不入库，避免存个空壳。
+     */
+    const layout = input.layout && Array.isArray(input.layout.blocks) && input.layout.blocks.length
+      ? input.layout
+      : null;
+    const fields = Array.isArray(input.fields) ? input.fields : [];
     const list = readCustom();
     list.push({
       id,
       name,
-      hint: input.hint || '由文件生成',
+      hint:
+        input.hint ||
+        (layout ? `表格版式 · ${layout.blocks.length} 块 · 字段 ${fields.length} 项` : '由文件生成'),
       css,
+      ...(layout ? { layout } : {}),
       source: input.source || 'file',
       sourceName: input.sourceName || '',
       createdAt: new Date().toISOString(),
-      fields: input.fields || [],
+      fields,
     });
     writeCustom(list);
     injectStyle();
     return id;
   }
 
+  /*
+   * #127：闸门按载体分开判。
+   *   图片模板（有底图）→ 仍然必须有 image 且 blocks 是数组，行为一字不变；
+   *   表格模板（kind==='sheet'）→ 允许没有 image，但 blocks 仍必须是数组：
+   *     没有 blocks 等于什么都没存，不能放过去（AC4 的另一半）。
+   */
   function addImageTemplate(input) {
     const layout = input.layout || {};
-    if (!layout.image || !Array.isArray(layout.blocks)) {
+    const isSheet = layout.kind === 'sheet';
+    if (isSheet && !(Array.isArray(layout.blocks) && layout.blocks.length)) {
+      throw new Error('表格模板缺少版式块');
+    }
+    if (!isSheet && !Array.isArray(layout.blocks)) {
+      throw new Error('图片模板缺少版式数据');
+    }
+    if (!isSheet && !layout.image) {
       throw new Error('图片模板缺少版式数据');
     }
     const list = readCustom();
@@ -240,11 +304,14 @@
     const id = existing ? existing.id : `tplimg-${Date.now().toString(36)}`;
     const record = {
       id,
-      name: String(input.name || '图片模板').trim() || '图片模板',
-      hint: `图片版式 · ${layout.blocks.length} 个文字块`,
+      name: String(input.name || (isSheet ? '表格模板' : '图片模板')).trim()
+        || (isSheet ? '表格模板' : '图片模板'),
+      hint: isSheet
+        ? `表格版式 · ${layout.blocks.length} 块`
+        : `图片版式 · ${layout.blocks.length} 个文字块`,
       css: '',
       layout,
-      source: 'image',
+      source: isSheet ? 'file' : 'image',
       sourceName: input.sourceName || '',
       createdAt: new Date().toISOString(),
     };
