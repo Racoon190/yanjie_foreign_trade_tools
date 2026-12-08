@@ -16,8 +16,10 @@
   "scripts": {
     "start": "electron .",
     "smoke": "electron . --smoke-test",
-    "build:win": "electron-builder --win portable nsis --x64 --publish never && node audit/asar-gate.js dist",
-    "verify:pack": "node audit/asar-gate.js dist"
+    "gate:check": "node -e \"const f='tools/asar-gate.js';if(!require('fs').existsSync(f)){console.error('[门禁] 缺少 '+f+'，发版中止：门禁脚本必须入库，不能被 .gitignore 吞掉');process.exit(1)}console.log('[门禁] 脚本就位: '+f)\"",
+    "build:win": "npm run gate:check && electron-builder --win portable nsis --x64 --publish never && node tools/asar-gate.js dist --ref HEAD",
+    "verify:pack": "npm run gate:check && node tools/asar-gate.js dist --ref HEAD",
+    "verify:pack:worktree": "node tools/asar-gate.js dist --worktree"
   },
   "build": {
     "appId": "com.yanjie.desk",
