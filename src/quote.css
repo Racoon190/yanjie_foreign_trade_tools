@@ -3547,7 +3547,13 @@ body[data-tab="quote"] .quote-preview-pane {
    正是它撑到 132px 的原因）并固定 88px；两者相加仍超格子宽（窗口窄于约 1320）时让下拉换行，
    任何宽度都不再裁字。栅格本身不动。 */
 .quote-other-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.quote-other-row > input { flex: 1 1 68px; min-width: 68px; }
+/*
+ * #121B：68px 只保证「不显示成 ?」，不保证数字看得全。
+ * 1366 宽下这一格只有 71px，填 12345.67 时内容宽 81、可视 69，末位被切掉。
+ * 改成 96px 基准：装得下 7 位整数 + 两位小数；装不下就让 flex-wrap 把币种下拉换到下一行，
+ * 不再靠压窄输入框换单行——被切掉的金额比多占一行严重得多。
+ */
+.quote-other-row > input { flex: 1 1 96px; min-width: 96px; }
 .quote-other-currency { flex: 0 0 auto; width: 88px; max-width: 88px; }
 .quote-other-hint { display: block; margin-top: 4px; font-size: 11px; line-height: 1.4; color: #6b7280; font-style: normal; }
 /* ---------- #108 卡车/工程机械部分层报价面板 ----------
