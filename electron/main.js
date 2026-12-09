@@ -166,6 +166,126 @@ function resolveUserDataDir() {
   return path.join(os.tmpdir(), 'YanJieData');
 }
 
+/* #144 冒烟隔离硬闸：把「靠人记得设环境变量」变成代码强制。
+ *
+ * 判定必须排在 mkdirSync(USER_DATA_DIR) 与 app.setPath('userData') **之前**：
+ * resolveUserDataDir() 的回落链会真去建目录、写探针文件，一旦先调它，
+ * 拒跑之前真实 profile 就已被创建，闸门等于没拦住。这里只用原始环境变量算。
+ *
+ * 判据缺一即拒：
+ *   a) YANJIE_USER_DATA 未设置，或它不在 os.tmpdir() 下；
+ *   b) YANJIE_TEST_EXPORT_DIR 未设置，或它不在 os.tmpdir() 下。
+ * YANJIE_SMOKE_DIR 未设置**不**构成拒跑理由（开发态默认落 repo/screenshots 是既有用途）。
+ *
+ * 路径比较不能直接比字符串：os.tmpdir() 在 Windows 上常返回 8.3 短名
+ * （C:\Users\ADMINI~1\AppData\Local\Temp），而环境变量里多是长名，直接 startsWith 会把
+ * 合法的隔离目录判成未隔离，反过来卡死正常冒烟。所以逐段向上找到第一个存在的祖先做
+ * realpath 归一，再把剩余段接回去。 */
+function canonicalPathLoose(target) {
+  const abs = path.resolve(String(target || ''));
+  let current = abs;
+  const tail = [];
+  for (let i = 0; i < 40; i += 1) {
+    try {
+      const real = fs.realpathSync.native(current);
+      return path.join(real, ...tail).toLowerCase();
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+  return abs.toLowerCase();
+}
+
+function isUnderTmpDir(target) {
+  try {
+    if (!target) return false;
+    const tmp = canonicalPathLoose(os.tmpdir());
+    const resolved = canonicalPathLoose(target);
+    if (!tmp || !resolved) return false;
+    return resolved === tmp || resolved.startsWith(tmp + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+const SMOKE_ISOLATION = (() => {
+  const userDataEnv = process.env.YANJIE_USER_DATA;
+  const testExportEnv = process.env.YANJIE_TEST_EXPORT_DIR;
+  const reasons = [];
+  if (!userDataEnv) {
+    reasons.push('YANJIE_USER_DATA 未设置（冒烟会读写真实 profile，可能污染真实草稿）');
+  } else if (!isUnderTmpDir(userDataEnv)) {
+    reasons.push('YANJIE_USER_DATA 不在系统临时目录下：' + path.resolve(userDataEnv));
+  }
+  if (!testExportEnv) {
+    reasons.push('YANJIE_TEST_EXPORT_DIR 未设置（测试 PDF 会落进真实单据目录）');
+  } else if (!isUnderTmpDir(testExportEnv)) {
+    reasons.push('YANJIE_TEST_EXPORT_DIR 不在系统临时目录下：' + path.resolve(testExportEnv));
+  }
+  return {
+    ok: reasons.length === 0,
+    reasons,
+    userDataDir: userDataEnv ? path.resolve(userDataEnv) : '',
+    testExportDir: testExportEnv ? path.resolve(testExportEnv) : '',
+  };
+})();
+
+/* 防伪绿：拒跑时先删掉上一轮留下的 smoke-assertions.json，
+ * 否则有人会把陈旧的绿当成本轮结果。再写 smoke-refused.json 说明为什么没跑。 */
+function refuseSmokeRun(reasons) {
+  try {
+    fs.mkdirSync(SMOKE_DIR, { recursive: true });
+  } catch (error) {
+    console.error('[smoke] 拒跑记录目录建不出来: ' + (error && error.message));
+  }
+  try {
+    const stale = path.join(SMOKE_DIR, 'smoke-assertions.json');
+    if (fs.existsSync(stale)) {
+      fs.unlinkSync(stale);
+      console.error('[smoke] 已删除上一轮陈旧结果: ' + stale);
+    }
+  } catch (error) {
+    console.error('[smoke] 删除陈旧结果失败: ' + (error && error.message));
+  }
+  try {
+    fs.writeFileSync(
+      path.join(SMOKE_DIR, 'smoke-refused.json'),
+      JSON.stringify(
+        {
+          refusedAt: new Date().toISOString(),
+          exitCode: 4,
+          reason: reasons,
+          userDataDir: SMOKE_ISOLATION.userDataDir,
+          testExportDir: SMOKE_ISOLATION.testExportDir,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  } catch (error) {
+    console.error('[smoke] 写 smoke-refused.json 失败: ' + (error && error.message));
+  }
+}
+
+if (IS_SMOKE_TEST && !SMOKE_ISOLATION.ok) {
+  const sampleRoot = path.join(os.tmpdir(), 'yanjie-smoke');
+  console.error('[smoke] 拒跑（退出码 4）：冒烟必须在隔离目录里跑，本次不满足以下条件 ——');
+  for (const reason of SMOKE_ISOLATION.reasons) {
+    console.error('  - ' + reason);
+  }
+  console.error('[smoke] 设好环境变量再重跑，可直接复制：');
+  console.error('  $env:YANJIE_USER_DATA = "' + path.join(sampleRoot, 'userdata') + '"');
+  console.error('  $env:YANJIE_TEST_EXPORT_DIR = "' + path.join(sampleRoot, 'export') + '"');
+  console.error('  $env:YANJIE_SMOKE_DIR = "' + sampleRoot + '"');
+  refuseSmokeRun(SMOKE_ISOLATION.reasons);
+  console.error('[smoke] 一个断言都不会执行，也不建窗口。');
+  app.exit(4);
+}
+
 // 冒烟/多开用：YANJIE_USER_DATA 指到独立目录，避免和正在运行的正式实例抢锁
 const USER_DATA_DIR = process.env.YANJIE_USER_DATA || resolveUserDataDir();
 try {
@@ -176,21 +296,8 @@ try {
 }
 app.setPath('userData', USER_DATA_DIR);
 
-/* 冒烟必须跑在隔离目录里：否则会写真实草稿、把测试 PDF 导到真实单据目录。
- * 这里只做判定与报警，不改路径 —— 路径选择仍是 YANJIE_USER_DATA 的责任。 */
-const USER_DATA_ISOLATED = (() => {
-  try {
-    return String(USER_DATA_DIR).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase());
-  } catch {
-    return false;
-  }
-})();
-if (IS_SMOKE_TEST && !USER_DATA_ISOLATED) {
-  console.error(
-    '[smoke] 警告：本次冒烟没有跑在隔离目录（' + USER_DATA_DIR + '）。' +
-      '请把 YANJIE_USER_DATA 指到 %TEMP% 下，否则会污染真实草稿与真实导出目录。'
-  );
-}
+/* 走到这里说明冒烟已通过隔离闸；非冒烟启动时该值只用于元数据记录，不参与任何分支。 */
+const USER_DATA_ISOLATED = SMOKE_ISOLATION.ok;
 
 const chromeVersion = process.versions.chrome || '156.0.0.0';
 const USER_AGENT =
@@ -640,6 +747,17 @@ async function chooseQuoteExportDirectory(title) {
     const directory = path.resolve(testDirectory);
     fs.mkdirSync(directory, { recursive: true });
     return directory;
+  }
+
+  /* #144 第二层：启动期闸门只保证「进程不是在没有隔离变量的情况下被启动」，
+   * 但冒烟过程中 export-docs-pdf 那类用例会临时改写/还原这个变量。还原后如果
+   * 再发生一次导出，就会一路回落到真实 Documents\言界单据 —— 这里直接抛错，
+   * 把「不该发生的导出」变成显式失败，而不是悄悄写进用户的真实目录。
+   * 非冒烟的正式运行不受影响。 */
+  if (IS_SMOKE_TEST) {
+    throw new Error(
+      '冒烟导出被拒：未设置 YANJIE_TEST_EXPORT_DIR；为避免污染真实单据目录，不回落到 Documents\\言界单据'
+    );
   }
 
   // 默认静默写固定目录；只有目录不可写时才退回系统选择框。
