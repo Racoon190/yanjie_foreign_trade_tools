@@ -514,6 +514,13 @@
       customer: '',
       contact: '',
       destination: '',
+      /* #137 买方公司地址 / 电话 / 邮箱（Racyn：报价与 PI 阶段客户不一定给全，故三项都可选）。
+       * 一律存空串、不存 null：空串走 trim() 判空，纸面整行不印，也不印「未填写」这类占位词。
+       * 键名与 PI 对齐（pi.js:593-597 的 buyerAddress / buyerPhone / buyerEmail），
+       * 将来「按报价单带入 PI」是一对一映射，不会再多一层改名。 */
+      buyerAddress: '',
+      buyerPhone: '',
+      buyerEmail: '',
       /* #101 装运港：报价单自己存一份，**不与 PI 共用**。
        * PI 是确认单、报价单是比较单，同一客户可能报不同装运港；共用一份会互相改写。
        * 默认沿用 PI 的 Qingdao, China，让检查器那条「装运港未填」不再永远亮着。 */
@@ -1296,6 +1303,9 @@
       customer: document.getElementById('quoteCustomer'),
       contact: document.getElementById('quoteContact'),
       destination: document.getElementById('quoteDestination'),
+      buyerAddress: document.getElementById('quoteBuyerAddress'),
+      buyerPhone: document.getElementById('quoteBuyerPhone'),
+      buyerEmail: document.getElementById('quoteBuyerEmail'),
       portLoading: document.getElementById('quotePortLoading'),
       country: document.getElementById('quoteCountry'),
       tradeTerm: document.getElementById('quoteTradeTerm'),
@@ -1363,6 +1373,10 @@
     els.customer.value = quoteState.customer;
     els.contact.value = quoteState.contact;
     els.destination.value = quoteState.destination;
+    /* #137 三个可选买方字段：老草稿没有这三键，hydrate() 已补空串，这里再兜一层 null。 */
+    if (els.buyerAddress) els.buyerAddress.value = quoteState.buyerAddress || '';
+    if (els.buyerPhone) els.buyerPhone.value = quoteState.buyerPhone || '';
+    if (els.buyerEmail) els.buyerEmail.value = quoteState.buyerEmail || '';
     if (els.portLoading) els.portLoading.value = quoteState.portLoading || '';
     els.tradeTerm.value = quoteState.tradeTerm;
     els.currency.value = quoteState.currency;
@@ -2078,9 +2092,52 @@
       console.warn('[seller-label] 词表缺键（已用英文兜底）:', gapSignature);
     }
     const customerName = tr(quoteState.customer, previewLanguage) || L.customerFallback;
-    const customerLine = [tr(quoteState.contact, previewLanguage), tr(quoteState.destination, previewLanguage)]
-      .filter(Boolean)
-      .join('  ·  ');
+    /* #137 买方区补「客户地址 / 客户联系人 / 客户电话 / 客户邮箱」（Racyn：三项可选，
+     * 报价与 PI 阶段客户不一定给全）。
+     *
+     * 三条硬约束：
+     *   1. 行序按口径 SPEC：客户 → 客户地址 → 客户联系人 → 客户电话 → 客户邮箱；
+     *   2. **每行独立判空**（trim()），空的整行不印——不留空标签行，也不印
+     *      「—」「N/A」「未填写」「Not specified」这些占位词。不许先拼成一串再统一加标签；
+     *   3. 顺带修掉这里的旧毛病：原先把「联系人 · 目的港」拼一行，
+     *      而目的港在下方港口矩阵已经单印一次，印两遍是重复 —— 联系人改独立行，destination 摘掉。
+     *
+     * 承运类只借用卖方区那套 .paper-seller-block/-row/-key/-val（paper-css.js 既有），
+     * 不新增类、不改共用骨架：max-content 标签列 + nowrap，标签不会被压成两行。
+     * 标签走 sellerLabel()，与左侧卖方区同为「标签：值」形态（冒号在渲染层拼，阿语 bidi 才不出错）。
+     *
+     * 地址 / 电话 / 邮箱**原样印、不过 tr()**：这三项是标识不是散文，
+     * 转 PI 作收款或开证依据后要与信用证申请人逐字一致（UCP600 不符点），机翻编不出正确地址。
+     * 客户名与联系人沿用既有 tr()，不在此扩大改动面。 */
+    /* 阿语 RTL 下，地址 / 电话 / 邮箱这类拉丁串若不加隔离，后面的标点与相邻词会被
+     * 双向算法重排（形如 "+234 801 ... (" 跑到行首）。口径要求：拉丁串前后包
+     * U+2066 LRI / U+2069 PDI。纯阿语/纯中文的值不包，避免改变其本身的排版方向。 */
+    const isolateLatin = (text) => {
+      const value = String(text);
+      if (previewLanguage !== 'ar') return value;
+      if (!/[A-Za-z0-9]/.test(value)) return value;
+      return '\u2066' + value + '\u2069';
+    };
+    const buyerRows = [
+      ['quoteBuyerAddress', 'Address', '客户地址', quoteState.buyerAddress],
+      ['quoteBuyerContact', 'Contact', '客户联系人', tr(quoteState.contact, previewLanguage)],
+      ['quoteBuyerPhone', 'Phone', '客户电话', quoteState.buyerPhone],
+      ['quoteBuyerEmail', 'Email', '客户邮箱', quoteState.buyerEmail],
+    ]
+      .map((row) => [row[0], row[1], row[2], String(row[3] == null ? '' : row[3]).trim()])
+      .filter((row) => row[3]);
+    const buyerHtml = buyerRows.length
+      ? `<div class="paper-seller-block">${buyerRows
+          .map(
+            (row) =>
+              `<div class="paper-seller-row"><span class="paper-seller-key">${escapeHtml(
+                sellerLabel(row[0], row[1], row[2])
+              )}</span><span class="paper-seller-val">${escapeHtml(
+                isolateLatin(row[3])
+              )}</span></div>`
+          )
+          .join('')}</div>`
+      : '';
     const itemsMarkup = model.items.length
       ? model.items
           .map(
@@ -2169,7 +2226,10 @@
             {
               left: {
                 label: paperLabel(['customer'], 'To', '客户'),
-                html: `<b>${escapeHtml(customerName)}</b>${customerLine ? `<br>${escapeHtml(customerLine)}` : ''}`,
+                /* 客户名仍独占首行（客户名空则印 customerFallback，导出闸在 validateExport 拦着），
+                 * 其后按口径逐行追加可选的地址 / 联系人 / 电话 / 邮箱；全空时这里就是空串，
+                 * 买方单元格只剩客户名，与改动前的观感一致。 */
+                html: `<b>${escapeHtml(customerName)}</b>${buyerHtml}`,
               },
               right: {
                 label: paperLabel(['quoteDate', 'piDateLabel'], 'Quotation Date', '报价日期'),
@@ -2326,6 +2386,12 @@
         customer: tr(quoteState.customer, language),
         contact: tr(quoteState.contact, language),
         destination: tr(quoteState.destination, language),
+        /* #137 三项可选买方信息随 payload 一起带出。原样传、不过 tr()：
+         * 地址/电话/邮箱是标识不是散文，转 PI 或开证时要与申请人逐字一致，
+         * 机翻过的地址在银行审单里就是不符点。 */
+        buyerAddress: String(quoteState.buyerAddress || ''),
+        buyerPhone: String(quoteState.buyerPhone || ''),
+        buyerEmail: String(quoteState.buyerEmail || ''),
         tradeTerm: quoteState.tradeTerm,
         currency: quoteState.currency,
       },
@@ -2786,6 +2852,9 @@
       [els.customer, 'customer'],
       [els.contact, 'contact'],
       [els.destination, 'destination'],
+      [els.buyerAddress, 'buyerAddress'],
+      [els.buyerPhone, 'buyerPhone'],
+      [els.buyerEmail, 'buyerEmail'],
       [els.portLoading, 'portLoading'],
       [els.country, 'country'],
       [els.quoteNo, 'quoteNo'],

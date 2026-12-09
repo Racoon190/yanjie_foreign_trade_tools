@@ -1505,6 +1505,38 @@
         "fr": "Date",
         "ru": "Дата",
         "ar": "التاريخ"
+      },
+      "quoteBuyerContact": {
+        "zh": "客户联系人",
+        "en": "Contact",
+        "es": "Contacto",
+        "fr": "Contact",
+        "ru": "Контактное лицо",
+        "ar": "جهة الاتصال"
+      },
+      "quoteBuyerAddress": {
+        "zh": "客户地址",
+        "en": "Address",
+        "es": "Dirección",
+        "fr": "Adresse",
+        "ru": "Адрес",
+        "ar": "العنوان"
+      },
+      "quoteBuyerPhone": {
+        "zh": "客户电话",
+        "en": "Phone",
+        "es": "Teléfono",
+        "fr": "Téléphone",
+        "ru": "Телефон",
+        "ar": "الهاتف"
+      },
+      "quoteBuyerEmail": {
+        "zh": "客户邮箱",
+        "en": "Email",
+        "es": "Correo electrónico",
+        "fr": "E-mail",
+        "ru": "Эл. почта",
+        "ar": "البريد الإلكتروني"
       }
     },
     "PI 短语": {
@@ -1975,6 +2007,10 @@
     "src/quote.js:PHRASES.sellerDate": "报价单字段.sellerDate",
     "src/quote.js:PHRASES.payment30": "默认文案.payment30",
     "src/quote.js:PHRASES.delivery30": "默认文案.delivery30",
-    "src/quote.js:PHRASES.remarksPort": "默认文案.remarksPort"
+    "src/quote.js:PHRASES.remarksPort": "默认文案.remarksPort",
+    "src/quote.js:PHRASES.quoteBuyerContact": "报价单字段.quoteBuyerContact",
+    "src/quote.js:PHRASES.quoteBuyerAddress": "报价单字段.quoteBuyerAddress",
+    "src/quote.js:PHRASES.quoteBuyerPhone": "报价单字段.quoteBuyerPhone",
+    "src/quote.js:PHRASES.quoteBuyerEmail": "报价单字段.quoteBuyerEmail"
   }
 }
