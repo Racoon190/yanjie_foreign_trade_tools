@@ -181,13 +181,24 @@ function dirtyFiles() {
 /* ---------------- ③ 读头：自己解析 pickle，不借库 ---------------- */
 
 /**
- * asar 头结构（实测 dist-t122，字节可对）：
+ * asar 头结构（Chromium Pickle，两层长度前缀，字节可对）：
  *   [0..4)   u32 = 4                       —— 下面那个 u32 字段自身的长度
- *   [4..8)   u32 = headerSize              —— 头部 pickle 总长（含它自己的长度前缀）
- *   [8..12)  u32 = headerSize - 4          —— 头部 pickle 的 payload 长度
+ *   [4..8)   u32 = headerSize              —— 头部 pickle 的 payload 长度
+ *   [8..12)  u32 = headerSize - 4          —— 内层 pickle 的 payload 长度
  *   [12..16) u32 = jsonLen                 —— JSON 字符串字节数
  *   [16..16+jsonLen)  JSON 清单
- *   文件数据区起点 base = 16 + jsonLen（实测 1261152，4 字节对齐）
+ *   [16+jsonLen .. 8+headerSize)  尾部填充（0~3 字节，把数据区抬到 4 字节对齐）
+ *   文件数据区起点 base = 8 + headerSize
+ *
+ * #161：此处原写 `base = 16 + jsonLen`，注释还标着「实测 1261152，4 字节对齐」——
+ * 那是把某一次「jsonLen 恰好是 4 的倍数、没有填充」的特例当成了通例。
+ * 两式只在 jsonLen % 4 === 0 时巧合相等；一旦 JSON 长度不是 4 的倍数，
+ * 16 + jsonLen 就落在填充区中间，于是「未 4 字节对齐」触发 exit 4，
+ * 把一个好包报成 PACKAGE_UNAVAILABLE。1.12.28 就是这样被误报的：
+ *   headerSize = 1261920、jsonLen = 1261909（%4 = 1）
+ *   16 + jsonLen  = 1261925（%4 = 1）← 落在 3 字节填充里
+ *   8  + headerSize = 1261928（%4 = 0）← 真实数据区起点
+ * 对齐检查本身保留（它是「包被截断/撕裂」的有效信号），只是起点必须算对。
  */
 function readArchiveHeader(asarPath) {
   let fd;
@@ -227,7 +238,9 @@ function readArchiveHeader(asarPath) {
       throw new Error('清单里没有 files 树');
     }
 
-    const base = 16 + jsonLen;
+    /* #161：起点由 pickle 长度算，不能用 16 + jsonLen（漏算 JSON 之后的尾部填充）。
+     * 对齐检查保留 —— 它查的是「包被截断/撕裂」，不是格式偏好。 */
+    const base = 8 + headerSize;
     if (base % 4 !== 0) throw new Error(`数据区起点 ${base} 未 4 字节对齐`);
     if (base >= total) throw new Error(`数据区起点 ${base} 已到归档尾 ${total}`);
 
