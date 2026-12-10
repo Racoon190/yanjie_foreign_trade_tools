@@ -290,13 +290,36 @@ class AccioChat {
         headers: this.headers(),
       });
       const text = await response.text();
+      /* #170：把原始响应留一张底。设 YANJIE_DEBUG_CREDIT=<目录> 才写，平时零开销。
+       * 这一条是给「0 是真消耗还是字段名不对」用的证据口——只 GET，不发消息、不花积分。 */
+      const dumpDir = process.env.YANJIE_DEBUG_CREDIT;
+      if (dumpDir) {
+        try {
+          fs.mkdirSync(dumpDir, { recursive: true });
+          fs.appendFileSync(path.join(dumpDir, "message-credit.jsonl"),
+            JSON.stringify({ at: new Date().toISOString(), status: response.status, url: response.url, raw: text }) + "\n", "utf8");
+        } catch { /* 留痕失败不影响主流程 */ }
+      }
       const parsed = JSON.parse(text);
       if (!parsed || !parsed.success || !parsed.data) return null;
       const data = parsed.data;
+      /* #170 P0：旧写法 Number(x) || 0 让「字段不存在」和「真的是 0」同形，
+       * 面板就会印「消耗 0 积分」——真实消耗 83,357 tokens 那两次就是实例。
+       * 现改为三态：null = 读不到；数字（含 0）= 读到了。上层三种状态分开显示，任何地方都不许用 0 冒充。 */
+      const num = (value) => {
+        if (value === undefined || value === null || value === "") return null;
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+      };
+      const consumed = num(data.consumedCredit);
+      const refunded = num(data.refundedCredit);
+      const net = num(data.netConsumedCredit);
+      /* 三个字段一个都没拿到 = 这次回读失败，返回 null（不是 0），让上层走「未能回读」。 */
+      if (consumed === null && refunded === null && net === null) return null;
       return {
-        consumed: Number(data.consumedCredit) || 0,
-        refunded: Number(data.refundedCredit) || 0,
-        net: Number(data.netConsumedCredit) || 0,
+        consumed,
+        refunded,
+        net: net === null ? (consumed === null ? null : consumed - (refunded || 0)) : net,
         finalized: Boolean(data.finalized),
       };
     } catch {

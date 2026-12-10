@@ -439,6 +439,23 @@
                         </div>
                       </div>
 
+                      <!-- #148 导入已有单据 + 修订态。
+                           入口只做两件事：选文件（或把文件拖进本面板）→ 打开确认面板；
+                           落表在 import-ui.js 里一律写表单控件并派发 input/change，
+                           不碰 quoteState，也不把带 -R 后缀的号写进单号框。 -->
+                      <div class="quote-import-bar">
+                        <button class="quote-import-entry" id="quoteImportOpen" type="button" title="从已有的报价单 / PI / Excel 认字段：点这里选文件，或直接把文件拖进本面板任意位置">
+                          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16.5V5m0 0L8.3 8.7M12 5l3.7 3.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 15v2.4A2.6 2.6 0 007.6 20h8.8A2.6 2.6 0 0019 17.4V15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+                          导入已有单据
+                          <em>PDF / Word / Excel / CSV</em>
+                        </button>
+                        <input id="quoteImportFile" type="file" accept=".pdf,.docx,.xlsx,.csv" hidden />
+                        <button class="quote-rev-chip" id="quoteRevChip" type="button" aria-pressed="false" title="标记为修订版：导出单号与文件名带 -R{n}，内容再改才递增；未修订时不带后缀">
+                          <span class="quote-rev-dot" aria-hidden="true"></span>
+                          <span id="quoteRevText">未修订</span>
+                        </button>
+                      </div>
+
                       <div class="quote-metrics">
                         <div class="quote-metric">
                           <span>总成本</span>
@@ -554,37 +571,52 @@
                       <section class="quote-section">
                         <div class="quote-section-head">
                           <span class="quote-section-index">02</span>
-                          <div>
+                          <div class="quote-section-title">
                             <h3>产品与成本</h3>
                             <p>成本按人民币录入，报价按汇率自动换算</p>
                           </div>
-                          <button class="quote-freight-toggle" id="quoteInsuranceToggle" type="button" aria-pressed="false" title="打开 / 关闭保险费计算器">
-                            <span class="quote-freight-switch" aria-hidden="true"></span>
-                            保险费计算器
-                          </button>
-                          <button class="quote-freight-toggle" id="quoteFreightToggle" type="button" aria-pressed="false" title="打开 / 关闭散杂船运费计算器">
-                            <span class="quote-freight-switch" aria-hidden="true"></span>
-                            运费计算器
-                          </button>
-                          <button class="quote-freight-toggle" id="quoteFeesItemized" type="button" aria-pressed="false" title="费用单独列行（运费 / 保险 / 内陆等）：开启后货物表下方逐项列出未计入货值的费用，合计仍含这些费用">
-                            <span class="quote-freight-switch" aria-hidden="true"></span>
-                            费用单独列行
-                          </button>
-                          <!-- #123 货描与规格的语种开关（Racyn 裁决，默认关闭）。
-                               关闭＝四语纸面也印英文：报关按英文 HS 走、UCP600 三单一致、型号一翻就错。
-                               打开＝机翻当地语，纸面标「未审定」——机翻稿没有价格效力，不能当终稿。 -->
-                          <button class="quote-freight-toggle" id="quoteItemDescTranslate" type="button" aria-pressed="false" title="货描与规格是否翻成客户语言：关闭（默认）时四语纸面也印英文，保证报关、三单一致与型号不被误译；打开时翻成当地语言，纸面标注「未审定」">
-                            <span class="quote-freight-switch" aria-hidden="true"></span>
-                            货描翻成当地语言
-                          </button>
-                          <button class="quote-freight-toggle" id="quoteTruckToggle" type="button" aria-pressed="false" hidden title="卡车/工程机械部分层报价：EXW → FCA → FOB → CIF → CFR → DDP">
-                            <span class="quote-freight-switch" aria-hidden="true"></span>
-                            <span id="quoteTruckToggleLabel">分层报价</span>
-                          </button>
-                          <button class="quote-add-btn" id="quoteAddItem" type="button">
-                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
-                            添加产品
-                          </button>
+                          <!-- #151：5 个开关与「添加产品」收进同一个工具条容器，整组同进同退。
+                               以前它们是 .quote-section-head 的同层子元素，宽度差一点点时
+                               「添加产品」靠自身 margin-left:auto 钉在上一行最右，被挤到第二行的
+                               反而是最后一个开关，于是出现「第二行孤零零一个按钮」。
+                               收成一组后右靠交给容器，按钮自己不再带 auto 外边距。
+                               容器内再分两小组：前 3 个费用类开关 / 后 3 个（含「添加产品」）。
+                               原因是纯单容器换行在 1440 与 1280 两档实测会落成「5 个 + 添加产品独占一行」，
+                               那正好是「单个按钮孤立」；分组后同样宽度落成 3+3（卡车版）或 3+2（通用版）。
+                               实测见 audit/run151/。 -->
+                          <div class="quote-section-tools">
+                            <div class="quote-section-tools-group">
+                              <button class="quote-freight-toggle" id="quoteInsuranceToggle" type="button" aria-pressed="false" title="打开 / 关闭保险费计算器">
+                                <span class="quote-freight-switch" aria-hidden="true"></span>
+                                保险费计算器
+                              </button>
+                              <button class="quote-freight-toggle" id="quoteFreightToggle" type="button" aria-pressed="false" title="打开 / 关闭散杂船运费计算器">
+                                <span class="quote-freight-switch" aria-hidden="true"></span>
+                                运费计算器
+                              </button>
+                              <button class="quote-freight-toggle" id="quoteFeesItemized" type="button" aria-pressed="false" title="费用单独列行（运费 / 保险 / 内陆等）：开启后货物表下方逐项列出未计入货值的费用，合计仍含这些费用">
+                                <span class="quote-freight-switch" aria-hidden="true"></span>
+                                费用单独列行
+                              </button>
+                            </div>
+                            <div class="quote-section-tools-group">
+                              <!-- #123 货描与规格的语种开关（Racyn 裁决，默认关闭）。
+                                   关闭＝四语纸面也印英文：报关按英文 HS 走、UCP600 三单一致、型号一翻就错。
+                                   打开＝机翻当地语，纸面标「未审定」——机翻稿没有价格效力，不能当终稿。 -->
+                              <button class="quote-freight-toggle" id="quoteItemDescTranslate" type="button" aria-pressed="false" title="货描与规格是否翻成客户语言：关闭（默认）时四语纸面也印英文，保证报关、三单一致与型号不被误译；打开时翻成当地语言，纸面标注「未审定」">
+                                <span class="quote-freight-switch" aria-hidden="true"></span>
+                                货描翻成当地语言
+                              </button>
+                              <button class="quote-freight-toggle" id="quoteTruckToggle" type="button" aria-pressed="false" hidden title="卡车/工程机械部分层报价：EXW → FCA → FOB → CIF → CFR → DDP">
+                                <span class="quote-freight-switch" aria-hidden="true"></span>
+                                <span id="quoteTruckToggleLabel">分层报价</span>
+                              </button>
+                              <button class="quote-add-btn" id="quoteAddItem" type="button">
+                                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+                                添加产品
+                              </button>
+                            </div>
+                          </div>
                         </div>
                         <p class="quote-fee-lines-note" id="quoteFeeLinesNote" hidden></p>
                         <p class="quote-fee-lines-note" id="quoteItemDescNote" hidden></p>
@@ -956,13 +988,28 @@
                            <h2>PI 制作</h2>
                            <p>按成交价直接开立形式发票：买方资料、贸易条款、定金与尾款、收款账户一次成文。</p>
                          </div>
-                         <div class="quote-save-state" id="piSaveState">
-                           <span></span>
-                           已自动保存
-                         </div>
-                       </div>
+                          <div class="quote-save-state" id="piSaveState">
+                            <span></span>
+                            已自动保存
+                          </div>
+                        </div>
 
-                       <div class="quote-metrics">
+                        <!-- #148 同报价单：导入入口 + 修订态。落表映射见 import-ui.js 的 DOCS.pi，
+                             纸面与文件名用的是 revision.js 的 displayNo，这里只显示、不改号。 -->
+                        <div class="quote-import-bar">
+                          <button class="quote-import-entry" id="piImportOpen" type="button" title="从已有的 PI / 报价单 / Excel 认字段：点这里选文件，或直接把文件拖进本面板任意位置">
+                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16.5V5m0 0L8.3 8.7M12 5l3.7 3.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 15v2.4A2.6 2.6 0 007.6 20h8.8A2.6 2.6 0 0019 17.4V15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+                            导入已有单据
+                            <em>PDF / Word / Excel / CSV</em>
+                          </button>
+                          <input id="piImportFile" type="file" accept=".pdf,.docx,.xlsx,.csv" hidden />
+                          <button class="quote-rev-chip" id="piRevChip" type="button" aria-pressed="false" title="标记为修订版：导出单号与文件名带 -R{n}，内容再改才递增；未修订时不带后缀">
+                            <span class="quote-rev-dot" aria-hidden="true"></span>
+                            <span id="piRevText">未修订</span>
+                          </button>
+                        </div>
+
+                        <div class="quote-metrics">
                          <div class="quote-metric">
                            <span>PI 总额</span>
                            <strong id="piMetricTotal">$0.00</strong>
@@ -1352,7 +1399,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.27</span>
+            <span id="appVersion">v1.12.29</span>
           </div>
         </footer>
       </main>
@@ -1853,6 +1900,8 @@
     <script src="./paper-css.js"></script>
     <script src="./company-store.js"></script>
     <script src="./docno.js"></script>
+    <!-- #146 修订态：必须排在 quote.js / pi.js 之前，两者导出与纸面都要用它的派生号 -->
+    <script src="./revision.js"></script>
     <script src="./data-geo.js"></script>
     <script src="./combo.js"></script>
     <script src="./doc-sections.js"></script>
@@ -1878,6 +1927,9 @@
     <script src="./doc-check.js"></script>
     <script src="./app.js"></script>
     <script src="./settings-ext.js"></script>
+    <!-- #148 导入入口与确认面板。必须排在 quote.js / pi.js 之后：
+         它调 QuoteApp/PIApp 的 getRevision/setRevision，并在 DOMContentLoaded 时挂事件。 -->
+    <script src="./import-ui.js"></script>
 
     <!-- #92 窗口边框：无边框窗口（frame:false）的四边缩放热区。
          顶栏是 -webkit-app-region:drag（拖动窗口），它一直铺到窗口上边缘，

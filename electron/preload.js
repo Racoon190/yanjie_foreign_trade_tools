@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('desktop', {
   mcpProbe: (url) => ipcRenderer.invoke('mcp:probe', url),
   translateTexts: (texts, target) => ipcRenderer.invoke('translate:texts', texts, target),
   parseTemplateFile: (filePath) => ipcRenderer.invoke('template:parse', filePath),
+  // 导入来件 → 候选字段（#147）。与 parseTemplateFile 是两条通道：
+  // 那条产「版面模板」，这条产「可编辑字段」。入参 docType 为目标单据类型 'quote' | 'pi'。
+  parseImportFile: (filePath, docType) => ipcRenderer.invoke('import:parse', { filePath, docType }),
   // Electron 32 起 File.path 被移除，只能由主进程侧 webUtils 换回真实路径
   // 草稿镜像给外部 MCP 用；失败不抛，避免影响保存
   syncDraft: (kind, data) => ipcRenderer.invoke('draft:sync', { kind, data }).catch(() => ({ ok: false })),

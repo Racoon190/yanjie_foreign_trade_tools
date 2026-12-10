@@ -25,6 +25,7 @@ const { buildPrompt: buildReviewPrompt, normalizeIssues } = require('./ai-review
 const templateAi = require('./template-ai');
 const { translateTexts, configureTranslation } = require('./translate');
 const externLayer = require('./extern'); // 港口拥堵 / 特殊事件 / HS / 船期估算，契约见 EXTERN-CONTRACT.md
+const importParse = require('./import-parse'); // 导入来件 → 候选字段（#147），口径见 audit/caliber-rev-import/CALIBER.md
 const fs = require('node:fs');
 const os = require('node:os');
 
@@ -741,12 +742,28 @@ function setExportDirectory(dir) {
   return exportDirectory;
 }
 
-async function chooseQuoteExportDirectory(title) {
+/* 导出目录解析：**只解析，不弹窗**（#162）
+ *
+ * 这里是从 chooseQuoteExportDirectory() 抽出来的，唯一目的就是让 pack:save 这类
+ * 「非 PDF 导出」的落盘点也走同一道隔离闸 —— 之前它直接调 loadExportDirectory()，
+ * 那个函数只认设置文件和默认目录、**从不读 YANJIE_TEST_EXPORT_DIR**，于是冒烟探针
+ * 把 smoke-template-pack.json 写进了用户真实的 Documents\言界单据（1.12.28 打包态
+ * 冒烟的 tpl-pack-save 记的 path 就是这个真实路径，不是模拟）。
+ *
+ * 约定：全进程只有这一个地方读 YANJIE_TEST_EXPORT_DIR。新增落盘点请调本函数，
+ * 不要再自己读环境变量，否则就又会漏一个口子。
+ *
+ * 返回 { dir, source, usable }：
+ *   source = 'test'     冒烟隔离目录（YANJIE_TEST_EXPORT_DIR）
+ *   source = 'settings' 正式运行的设置目录
+ *   usable = false      设置目录不可写 —— 由调用方决定弹窗（选目录）还是直接失败
+ * 不返回 null：路径永远给一个，弹不弹窗是调用方的事。 */
+function resolveExportDirectory() {
   const testDirectory = process.env.YANJIE_TEST_EXPORT_DIR;
   if (testDirectory) {
     const directory = path.resolve(testDirectory);
     fs.mkdirSync(directory, { recursive: true });
-    return directory;
+    return { dir: directory, source: 'test', usable: true };
   }
 
   /* #144 第二层：启动期闸门只保证「进程不是在没有隔离变量的情况下被启动」，
@@ -760,19 +777,25 @@ async function chooseQuoteExportDirectory(title) {
     );
   }
 
-  // 默认静默写固定目录；只有目录不可写时才退回系统选择框。
+  const directory = loadExportDirectory();
   try {
-    const directory = loadExportDirectory();
     fs.mkdirSync(directory, { recursive: true });
     fs.accessSync(directory, fs.constants.W_OK);
-    return directory;
+    return { dir: directory, source: 'settings', usable: true };
   } catch (error) {
     console.error('[export] default directory unusable:', error && error.message);
+    return { dir: directory, source: 'settings', usable: false };
   }
+}
+
+async function chooseQuoteExportDirectory(title) {
+  const resolved = resolveExportDirectory();
+  // 隔离目录与可写的设置目录都直接静默使用；只有目录不可写时才退回系统选择框。
+  if (resolved.usable) return resolved.dir;
 
   const result = await dialog.showOpenDialog(mainWindow, {
     title,
-    defaultPath: loadExportDirectory() || app.getPath('documents'),
+    defaultPath: resolved.dir || app.getPath('documents'),
     properties: ['openDirectory', 'createDirectory'],
     buttonLabel: '保存到此文件夹',
   });
@@ -2239,6 +2262,91 @@ function registerIpc() {
     }
   });
 
+  /* 导入来件解析通道（#147）。与 template:parse **并列且独立**：
+   * template:parse 产「版面模板」（背景图 + 文字块 + 字段绑定，模板面板在用），
+   * 本通道产「可编辑字段候选」（{ok, kind, fields, confidence, warnings, ignored, source}）。
+   * 不共享状态、不改对方契约。
+   * 异常隔离两层：import-parse.js 内部已兜住所有解析器异常；这里再兜一层，
+   * 保证无论传进来什么，IPC 都不把异常冒到主进程顶层。 */
+  /* #168 导入的 AI 结构化调用器。
+   * 与 ai:ask（:1812）走**同一条**通道，但这里要拿到「通道名 + 积分 + 原始错误」三者，
+   * 所以单独收一次，而不是复用 ai:ask 的返回值形状（它把 credit 塞在同一个对象里，
+   * 且 DeepSeek 分支没有 credit 键——正好符合 H3，直接透传即可）。
+   * 两条硬边界：
+   *   - 冒烟测试不烧额度：IS_SMOKE_TEST 时直接回 ok:false，让上层降级为本地，并标 smoke-test；
+   *   - 自费兜底只看设置里现有的「允许 DeepSeek 兜底」，不为导入新开开关、不默认打开。 */
+  async function callImportAi(question) {
+    if (IS_SMOKE_TEST) return { ok: false, error: '冒烟测试不调用 AI（不烧额度）', engine: 'none' };
+    try {
+      const bridge = accioBridge.status();
+      if (bridge.configured) {
+        /* #168 实测（真实 PI，Accio 通道，prompt 78,828 tokens / 77,568 命中缓存）：
+         * 一次导入抽取耗时 **33.29 s**。沿用模板那条的 20 s 会让每次真实导入都超时降级，
+         * 功能等于没接上。故导入这条默认放到 60 s；仍可用 YANJIE_AI_IMPORT_TIMEOUT 收窄或放宽。
+         * 注意：超时也是**显式降级**（degraded + 原因原文），不会静默只解析半份。 */
+        const timeout = Number(process.env.YANJIE_AI_IMPORT_TIMEOUT) > 0
+          ? Number(process.env.YANJIE_AI_IMPORT_TIMEOUT)
+          : 60000;
+        const accio = await withTimeout(askAccio(question, {}), timeout, 'AI 超时');
+        if (accio && accio.ok && String(accio.text || '').trim()) {
+          return { ok: true, text: accio.text, engine: 'Accio', credit: accio.credit || null, usage: accio.usage || null };
+        }
+        if (accio && accio.error && !/超时/.test(String(accio.error))) {
+          return { ok: false, error: String(accio.error), engine: 'none' };
+        }
+        if (accio && accio.error) return { ok: false, error: String(accio.error), engine: 'none' };
+      }
+      const config = readDeepseekConfig();
+      if (!config.fallbackToDeepseek) {
+        return {
+          ok: false,
+          engine: 'none',
+          error: 'Accio 通道没有返回结果，且未允许 DeepSeek 自费兜底（可在设置里打开「允许 DeepSeek 兜底」）',
+        };
+      }
+      if (config.disconnected) return { ok: false, engine: 'none', error: '已断开 DeepSeek 连接' };
+      const apiKey = decryptSecret(config.apiKey);
+      if (!apiKey) return { ok: false, engine: 'none', error: '已允许 DeepSeek 兜底，但本机还没保存 Key' };
+      /* 导入要**完整 JSON**，2048 tokens 会把多行明细截断成半截对象，
+       * 这里给到接口上限 4096（callDeepseekText 内部还会再夹一次）。 */
+      const text = await callDeepseekText([{ role: 'user', content: question }], { maxTokens: 4096, temperature: 0.1 });
+      /* H3：DeepSeek 没有 credit，这里**不造** credit，交由上层让面板印「不适用（自费通道）」 */
+      return { ok: true, text, engine: 'DeepSeek' };
+    } catch (error) {
+      return { ok: false, engine: 'none', error: String((error && error.message) || error) };
+    }
+  }
+
+  ipcMain.handle('import:parse', async (_event, payload) => {
+    const req = typeof payload === 'string' ? { filePath: payload } : payload || {};
+    const filePath = typeof req.filePath === 'string' ? req.filePath : '';
+    const docType = req.docType === 'pi' ? 'pi' : 'quote';
+    try {
+      /* #168：本地抽文本 → AI 结构化 → 置信度本地算 → 任何一步失败都降级为本地。
+       * parseImportFileWithAi 内部已兜住所有异常并保留 #147 的老字段，面板不必改。 */
+      return await importParse.parseImportFileWithAi(filePath, docType, callImportAi);
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'IPC_ERROR',
+        reason: '解析失败',
+        message: `解析通道出错：${String((error && error.message) || error)}`,
+        docType,
+        fields: {},
+        confidence: {},
+        sources: {},
+        warnings: [],
+        ignored: [],
+        unmapped: [],
+        channel: 'local',
+        channelLabel: '本地解析',
+        credit: null,
+        degraded: true,
+        degradeReason: 'IPC 出错，已退回本地结果',
+      };
+    }
+  });
+
   ipcMain.handle('template:parse', async (_event, filePath) => {
     try {
       if (!filePath || !fs.existsSync(filePath)) return { ok: false, message: '文件不存在' };
@@ -2345,7 +2453,11 @@ function registerIpc() {
   ipcMain.handle('pack:save', async (_event, payload) => {
     try {
       const name = String((payload && payload.name) || '言界模板包.json').replace(/[\\/:*?"<>|]/g, '_');
-      const dir = loadExportDirectory();
+      /* #162：改走 resolveExportDirectory()，与 PDF 导出共用同一道隔离闸。
+       * 原来直接调 loadExportDirectory()，那个函数不读 YANJIE_TEST_EXPORT_DIR，
+       * 冒烟就会把模板包写进用户真实的 Documents\言界单据。正常运行时两者等价
+       * （都返回设置目录），所以保存行为不变。 */
+      const dir = resolveExportDirectory().dir;
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, name);
       fs.writeFileSync(file, String((payload && payload.text) || ''), 'utf8');
@@ -3820,20 +3932,60 @@ async function runSmokeTest(win) {
 
   // 模板包必须能落盘（同事之间互传用）
   {
-    const packName = 'smoke-template-pack.json';
+    /* #162：文件名带 pid + 时间戳，不再用固定名 smoke-template-pack.json。
+     * 两个原因：① 固定名的崩溃残留会顶着用户可能真存的同名文件；② 旧代码清理是
+     * unlinkSync 盲删 —— 用户真存过同名模板包，冒烟就会把它删掉，这是数据丢失。
+     * 现在只删「读回内容确实是本轮写的」那一份，其余一律不碰。 */
+    const stamp = `${process.pid}-${Date.now()}`;
+    const packName = `smoke-template-pack-${stamp}.json`;
+    const packBody = JSON.stringify({
+      app: 'YanJieDesk',
+      kind: 'template-pack',
+      version: 1,
+      templates: [],
+      smoke: stamp,
+    });
     try {
       const res = await win.webContents.executeJavaScript(
-        `window.desktop.savePack({ name: ${JSON.stringify(packName)}, text: JSON.stringify({ app: 'YanJieDesk', kind: 'template-pack', version: 1, templates: [] }) })`
+        `window.desktop.savePack({ name: ${JSON.stringify(packName)}, text: ${JSON.stringify(packBody)} })`
       );
       let ok = false;
       let size = 0;
+      let owned = false; // 读回校验：确认是本轮写的那一份，才允许删
+      let removed = false;
       if (res && res.ok && res.path) {
         ok = fs.existsSync(res.path);
-        size = ok ? fs.statSync(res.path).size : 0;
-        if (ok) fs.unlinkSync(res.path);
+        if (ok) {
+          size = fs.statSync(res.path).size;
+          let back = '';
+          try {
+            back = fs.readFileSync(res.path, 'utf8');
+          } catch {
+            back = '';
+          }
+          owned = path.basename(res.path) === packName && back === packBody;
+          if (owned) {
+            try {
+              fs.unlinkSync(res.path);
+              removed = !fs.existsSync(res.path);
+            } catch {
+              removed = false;
+            }
+          }
+        }
       }
-      assertions.push({ name: 'tpl-pack-save', ok: Boolean(ok && size > 20), value: { path: res && res.path, size } });
-      console.log('[smoke] check tpl-pack-save: ' + JSON.stringify({ ok, size }));
+      const testRoot = process.env.YANJIE_TEST_EXPORT_DIR
+        ? path.resolve(process.env.YANJIE_TEST_EXPORT_DIR)
+        : '';
+      const inTestDir = Boolean(
+        testRoot && res && res.path && path.resolve(res.path).startsWith(testRoot + path.sep)
+      );
+      assertions.push({
+        name: 'tpl-pack-save',
+        ok: Boolean(ok && size > 20),
+        value: { path: res && res.path, size, owned, removed, inTestDir },
+      });
+      console.log('[smoke] check tpl-pack-save: ' + JSON.stringify({ ok, size, owned, removed, inTestDir }));
     } catch (error) {
       assertions.push({ name: 'tpl-pack-save', ok: false, error: String(error && error.message) });
     }
@@ -6585,9 +6737,14 @@ async function runSmokeTest(win) {
           date: ${JSON.stringify(LEGACY_DAY)},
           customer: 'SMOKE LEGACY DRAFT',
         });
-        delete legacy.docNoSig;
-        delete legacy.docNoSerial;
-        delete legacy.docNoManual;
+         delete legacy.docNoSig;
+         delete legacy.docNoSerial;
+         delete legacy.docNoManual;
+         /* #160 补：1.12.19 及更早的存档没有 docNoIssued 这个键，但本装配流程前面的
+          * 导出类断言（deposit-export-pages / quote-export-files ...）已经把导出快照写进
+          * 那份草稿了。不删就不是「老草稿」而是「已导出的单」，冻结分支会按设计把号钉死，
+          * 这条断言会假红。夹具必须构造出它声称要测的形状。 */
+         delete legacy.docNoIssued;
         window.localStorage.setItem(KEY, JSON.stringify(legacy));
         return { seeded: true, legacyNo: legacy.quoteNo, day: day, counterBefore: Number(window.localStorage.getItem(counterKey) || 0) };
       })()`);
