@@ -5737,10 +5737,15 @@ async function runSmokeTest(win) {
         fxHintHidden: fxHint.hidden,
         fxHintText: fxHint.textContent,
         hintText: auto.textContent,
+        /* #165：币种标签的选择器要跟着产品走。产品侧是「金额一律改用币种代码」(#111)
+         * 之后的写法 —— `[data-fx-code]`（src/index.html:678），由 src/quote.js:800
+         * updateFxLabels() 按「录入币种」或报价币种回填。旧断言找的 `.quote-currency-code`
+         * 这个 class 已经不存在，于是 label 恒为空、本项恒红 —— 是断言过时，不是产品缺陷。
+         * 用 data 属性定位，不绑 class 名，下次改名不会再假红。 */
         label: (function () {
           const el = document.getElementById('quoteFreightField');
-          const code = el ? el.querySelector('.quote-currency-code') : null;
-          return code ? code.textContent : '';
+          const code = el ? el.querySelector('[data-fx-code]') : null;
+          return code ? code.textContent.trim() : '';
         })(),
       };
 

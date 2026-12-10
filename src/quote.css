@@ -3,6 +3,15 @@ body[data-tab="quote"] {
   --accent-rgb: 180, 99, 63;
   --accent-deep: #8f4b2e;
   --accent-soft: #f7ece6;
+
+  /* #166 三色折算标识。
+   * 取值不是新造主题：这三个十六进制就是卡片状态徽标用的那三个
+   * （`.doc-check-badge.is-ok` / `.is-error` / `.is-warn`，见本文件 2279/2269/2274 行），
+   * 这里只是把既有色值收成变量，供下方 `[data-fx-state]` 三条规则引用。
+   * 状态由 #165 写入，本层只上色、不判断折算是否成功。 */
+  --fx-ok: #22714f;
+  --fx-fail: #b23b3b;
+  --fx-warn: #96701c;
 }
 
 .native-pill {
@@ -234,12 +243,60 @@ body[data-tab="quote"] .status-light {
   font-size: 8.5px;
 }
 
+/* #151：02 区的 5 个开关与「添加产品」收进一个工具条容器，整组同进同退。
+   容器负责右靠（margin-left:auto）与换行；宽度不够时整组落到下一行，
+   不会再出现「添加产品留在上一行最右、第二行只孤零零一个开关」。
+   间距沿用 .quote-section-head 的 10px / 8px，视觉上与原来一致。 */
+.quote-section-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  row-gap: 8px;
+  /* flex:0 0 auto + max-width:100% 一起用，才是「整组换行」而不是「组内拆开」：
+     不收缩 → 容器宽取 max-content，装不进当前行就作为一个整体落到下一行；
+     封顶 100% → 万一整组宽过整个头部，才允许组内换行（兜底，不横向溢出）。 */
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* 容器内的两个小组，各自是一个不可拆的整体：装不下就整组换行，不在组内拆。
+   为什么还要分组：单容器纯换行在 1440（卡车版，需 609 / 可用 558）与
+   1280（通用版，需 518 / 可用 473）两档实测都落成「5 个（或 4 个）+ 添加产品独占一行」，
+   「添加产品」被孤零零留在末行——宽度只差 40~50px，flex 做不到均衡折行。
+   分成 3 + 3 两组后，同样宽度落成 3+3（卡车版 6 个控件）与 3+2（通用版 5 个控件），
+   末行至少 2 个控件，「添加产品」永远和开关同排。 */
+.quote-section-tools-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  row-gap: 8px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 容器内的开关一律不许再靠自身 auto 外边距抢空间。
+   `.quote-freight-toggle` 自带 margin-left:auto（quote.css:2529 附近），放在换行容器里
+   每个开关都把自己那行的自由空间吃掉，第二行就会出现「开关浮在中间、添加产品贴最右」。 */
+.quote-section-tools .quote-freight-toggle {
+  margin-left: 0;
+}
+
+.quote-section-title {
+  min-width: 0;
+}
+
 .quote-add-btn {
   display: flex;
   align-items: center;
   gap: 4px;
   height: 26px;
-  margin-left: auto;
   padding: 0 9px;
   border: 1px solid rgba(var(--accent-rgb), 0.22);
   border-radius: 7px;
@@ -250,6 +307,13 @@ body[data-tab="quote"] .status-light {
   white-space: nowrap;
   cursor: pointer;
   transition: background 150ms ease;
+}
+
+/* 只有「直接作为 .quote-section-head 子元素」的添加按钮才靠自身 auto 外边距右靠——
+   现在只剩 PI 02 区（index.html 的 #piAddItem）这一处，保持原样零回归。
+   报价单 02 区的按钮已收进 .quote-section-tools，右靠交给容器。 */
+.quote-section-head > .quote-add-btn {
+  margin-left: auto;
 }
 
 .quote-add-btn:hover {
@@ -339,6 +403,78 @@ body[data-tab="quote"] .status-light {
 .quote-field input:disabled {
   background: #f0f1ec;
   color: #8d9891;
+}
+
+/* #166 费用与价格字段的三色折算标识：只有颜色。
+ *
+ * 与 #165 的接口：状态写在 input 自身的 data-fx-state 上——
+ *   ok   = 已按最新实时汇率折算成报价币种并显示
+ *   fail = 折算未成功
+ *   warn = 其他意外（手填/过期汇率、已导出冻结、录入币种不明、被计算器覆盖）
+ *   none 或属性不存在 = 不显色（不默认绿、不默认红）
+ * 空值与 0 由 #165 判为 none：CSS 读不到 input 的值，本层不猜、也不判断折算成败。
+ *
+ * 只动 color 与 border-color（#164 §6.3 允许的最小改动）：两者都不改变盒模型，
+ * 不加边框宽度、不加元素、不改字号，所以不会把「产品与成本」工具条顶换行（#151 那个坑）。
+ * 不进纸面/PDF：导出文档只注入 YANJIE_PAPER_CSS（src/quote.js:2743），不加载本文件。
+ */
+.quote-field input[data-fx-state="ok"] {
+  border-color: var(--fx-ok, #22714f);
+  color: var(--fx-ok, #22714f);
+}
+
+.quote-field input[data-fx-state="fail"] {
+  border-color: var(--fx-fail, #b23b3b);
+  color: var(--fx-fail, #b23b3b);
+}
+
+.quote-field input[data-fx-state="warn"] {
+  border-color: var(--fx-warn, #96701c);
+  color: var(--fx-warn, #96701c);
+}
+
+/* #166 实测缺陷：`is-excluded` 的灰字会把三态色整条吞掉。
+ *
+ * 「这笔费用不计入本报价」（quote.js:1007 按 Incoterms 加的 is-excluded）与
+ * 「这笔钱换算成功了没有」是两件事，但 1768 行 `.quote-field.is-excluded input { color:#9aa6a0 }`
+ * 与上面三条三态规则**同权重、且在文件后面**，同权重后写的赢 —— 于是：
+ * 关税按 EUR 录入、牌价里没有 EUR，状态判 fail，边框确实红了，数字却仍是灰的 #9aa6a0。
+ * 实测值见 audit/run166/probe.json（修前 color=rgb(154,166,160)）。
+ *
+ * 这里把权重提到 0,3,1 让三态色赢回来；opacity 与背景不动（淡化另见下面 #172 那条，
+ * 它只对带三态属性的框让开 opacity，其余 is-excluded 框照旧）。
+ */
+.quote-field.is-excluded input[data-fx-state="ok"] {
+  color: var(--fx-ok, #22714f);
+}
+
+.quote-field.is-excluded input[data-fx-state="fail"] {
+  color: var(--fx-fail, #b23b3b);
+}
+
+.quote-field.is-excluded input[data-fx-state="warn"] {
+  color: var(--fx-warn, #96701c);
+}
+
+/* #172 实测：is-excluded 的 opacity:.5 会把三态色连同文字一起与底板合成，
+ * 合成后的对比度三个态全部低于 3:1（WCAG 非文本）——
+ *   ok #22714f → 合成 #8eb5a2 / 2.11:1
+ *   fail #b23b3b → 合成 #d69a98 / 2.19:1
+ *   warn #96701c → 合成 #c8b589 / 1.87:1   （对照：不计入以外的同色字段 5.93:1）
+ * 这不是「淡一点」的问题，是**看不清**：CIF 下关税框恰恰就是 is-excluded，
+ * 最该一眼看见「这笔钱没换成功」的地方反而最浅。
+ *
+ * 因此：只对「带三态属性的框」解除整体淡化。child 的 opacity 不能超过祖先，
+ * 唯一办法是把祖先这层的 opacity 让开（:has 只认带 data-fx-state 的 input，
+ * 而 data-fx-state 只由 quote.js 写，PI 与本文件其他 is-excluded 框完全不受影响）。
+ * 「不计入本报价」的语义仍在：标签字仍是 #9aa6a0、输入框底仍是 #f3f5f4、
+ * 下面那行「CIF 不计关税与目的港费用」照旧（金额也确实不进合计）。
+ * 代价说清楚：opacity 作用在整棵子树上，让开这一层后，同一个框里的标签与说明行也一并
+ * 回到不透明 —— 它们不再被额外淡化一档，但色值本身不变（标签 #9aa6a0 / 框底 #f3f5f4）。
+ * 这是 CSS 里唯一能做的：子元素的 opacity 不可能超过祖先。
+ * 不支持 :has 的环境下本规则被忽略，回落到原来的淡化，不产生新问题。 */
+.quote-field.is-excluded:has(input[data-fx-state]) {
+  opacity: 1;
 }
 
 .quote-readonly {
@@ -3604,3 +3740,842 @@ body[data-tab="quote"] .quote-preview-pane {
   .quote-truck .truck-row { row-gap:6px; }
 }
 
+
+/* ============================================================================
+ * #148 导入已有单据 + 修订态（报价单 / PI 共用一套）
+ *
+ * 位置纪律：
+ *   - 入口条插在 .quote-intro 与 .quote-metrics 之间，是独立一行，不改动 .quote-intro
+ *     的既有两列结构（那里是 flex space-between，塞第三个子元素会把保存态挤到中间）。
+ *   - 修订芯片只显示、只开关；R 号来自 revision.js 的 displayNo，这里绝不拼号。
+ *   - 弹窗沿用 styles.css 的 .modal-backdrop / .modal，不新造遮罩与圆角体系。
+ * ========================================================================== */
+
+.quote-import-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -8px 0 16px;
+}
+
+.quote-import-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px dashed rgba(var(--accent-rgb), 0.42);
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.05);
+  color: var(--accent-deep);
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.quote-import-entry svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+.quote-import-entry em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 8px;
+  letter-spacing: 0.02em;
+  color: #a4ada7;
+}
+
+.quote-import-entry:hover {
+  border-color: rgba(var(--accent-rgb), 0.72);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.quote-import-entry:active {
+  transform: translateY(0.5px);
+}
+
+.quote-rev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid #e3e6df;
+  border-radius: 999px;
+  background: #fff;
+  color: #7a857f;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.quote-rev-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c3cbc5;
+  flex: 0 0 auto;
+}
+
+.quote-rev-chip:hover {
+  border-color: #d3d9d2;
+  color: #55635b;
+}
+
+.quote-rev-chip.is-on {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.quote-rev-chip.is-on .quote-rev-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14);
+}
+
+/* 拖拽蒙层：pointer-events:none，否则它自己会变成 drop 目标、面板收不到 drop */
+.quote-import-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: none;
+  place-items: center;
+  background: rgba(20, 40, 32, 0.26);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+.quote-import-drop.is-on {
+  display: grid;
+}
+
+.quote-import-drop-card {
+  padding: 22px 28px;
+  border: 2px dashed rgba(var(--accent-rgb), 0.62);
+  border-radius: 16px;
+  background: #fbfcf9;
+  text-align: center;
+  box-shadow: 0 18px 50px rgba(3, 17, 12, 0.2);
+}
+
+.quote-import-drop-card strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c2b24;
+}
+
+.quote-import-drop-card p {
+  margin: 6px 0 0;
+  font-size: 9.5px;
+  color: #8a958f;
+}
+
+.quote-import-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  z-index: 130;
+  max-width: min(680px, 86vw);
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: #1c2b24;
+  color: #f2f5f2;
+  font-size: 10.5px;
+  line-height: 1.55;
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.quote-import-toast.is-on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.quote-import-toast.is-warn {
+  background: #8c3a26;
+}
+
+/* ---------- 弹窗 ---------- */
+
+.quote-import-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 94vw);
+  max-height: 84vh;
+}
+
+.quote-import-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #d2d8d1 transparent;
+}
+
+.quote-import-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-import-action {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid #e0e4de;
+  border-radius: 9px;
+  background: #fff;
+  color: #41524a;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.quote-import-action:hover {
+  border-color: #ccd3cb;
+  background: #fbfcf9;
+}
+
+.quote-import-action.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.quote-import-action.is-primary:hover {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+}
+
+.quote-import-action:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ---------- 解析中 / 失败 ---------- */
+
+.qi-loading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px 2px 4px;
+}
+
+.qi-spinner {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid rgba(var(--accent-rgb), 0.22);
+  border-top-color: var(--accent);
+  animation: qiSpin 700ms linear infinite;
+}
+
+@keyframes qiSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.qi-loading strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1c2b24;
+  word-break: break-all;
+}
+
+.qi-loading p {
+  margin: 3px 0 0;
+  font-size: 9.5px;
+  color: #8a958f;
+}
+
+.qi-loading em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-deep);
+}
+
+.qi-error {
+  padding: 12px 14px;
+  border: 1px solid #f0ddd3;
+  border-radius: 11px;
+  background: #fdf7f3;
+}
+
+.qi-error-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.qi-error-head strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: #8f4b2e;
+}
+
+.qi-code {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(var(--accent-rgb), 0.13);
+  color: #8f4b2e;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.qi-error p {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.65;
+  color: #55635b;
+}
+
+.qi-meta {
+  margin-top: 5px !important;
+  color: #9aa49e !important;
+  font-size: 9px !important;
+}
+
+/* ---------- 确认面板：逐行 ---------- */
+
+.qi-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.qi-row {
+  display: grid;
+  grid-template-columns: 16px 100px minmax(0, 1fr) 32px 116px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e8ebe5;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.qi-row.is-off {
+  opacity: 0.45;
+}
+
+.qi-label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: #22332b;
+}
+
+.qi-label em {
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: #a8b1ab;
+}
+
+.qi-value {
+  min-width: 0;
+}
+
+.qi-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #e0e4de;
+  border-radius: 6px;
+  background: #fdfefc;
+  color: #1c2b24;
+  font-family: inherit;
+  font-size: 10px;
+}
+
+.qi-input:focus {
+  outline: none;
+  border-color: rgba(var(--accent-rgb), 0.6);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.12);
+}
+
+.qi-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 8px;
+  font-style: normal;
+  color: #a2aca6;
+}
+
+.qi-conf {
+  justify-self: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.qi-conf.is-high {
+  background: rgba(90, 160, 130, 0.15);
+  color: #35755a;
+}
+
+.qi-conf.is-medium {
+  background: rgba(206, 160, 70, 0.17);
+  color: #8a6a24;
+}
+
+.qi-conf.is-low {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: #a04f2c;
+}
+
+/* 「未判」= 解析层没给置信度。灰，不带任何语义色：
+ * 绿会被读成「判过高」，红会被读成「错了」——两者都不成立（契约 §3.4：低/未判 ≠ 错）。 */
+.qi-conf.is-unjudged {
+  background: #eef1ec;
+  color: #8d9891;
+  font-weight: 600;
+}
+
+.qi-src {
+  overflow: hidden;
+  font-size: 8px;
+  color: #a8b1ab;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 明细行 ---------- */
+
+.qi-items {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.qi-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 10px;
+  color: #22332b;
+}
+
+.qi-items-mode {
+  display: flex;
+  gap: 10px;
+  font-size: 9px;
+  color: #7a857f;
+}
+
+.qi-items-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+/* #169 明细行表格：勾选 / 品名 / 规格 / 数量 / 单位 / 单价 / 金额 / 币种 / 备注 / 删除。
+ *
+ * 金额、币种、备注三列是只读 span 而**不是** input，这是契约 §2 的直接结论：
+ *   金额 amount —— 两侧都现算（quote.js:1129-1132 / pi.js:965），写进表单就等于把
+ *                  「算出来的数」变成「填进去的数」，所以只显示、不落表、不可编辑；
+ *   币种        —— 现模型整单一个币种，明细行没有币种槽位，给了输入框就是在暗示能分行用不同币；
+ *   备注        —— 明细行无备注槽位，来件的行级备注走 unmapped + 文档级补录，不在这里冒充。
+ *
+ * 列多：窄窗时横向滚动，宁可滚也不把品名列压成一条线（品名被压扁＝看不清写的是什么货）。 */
+.qi-items-table {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d8ded8 transparent;
+}
+
+.qi-item {
+  display: grid;
+  grid-template-columns:
+    14px minmax(0, 1.5fr) minmax(0, 1.1fr) 44px 40px 64px 64px 34px 56px minmax(0, 0.9fr) 18px;
+  align-items: center;
+  gap: 4px;
+  min-width: 590px;
+  padding: 4px 0;
+  border-bottom: 1px dashed #eaede8;
+}
+
+.qi-item.is-off {
+  opacity: 0.45;
+}
+
+/* 未勾选又要看差额时，整行不能一起变淡：淡到看不清「差多少」就等于没提示。
+ * 这一行只把可编辑控件压暗，金额对不上的提示条保持原色。 */
+.qi-item.is-off.is-mismatch {
+  opacity: 1;
+}
+
+.qi-item.is-off.is-mismatch > .qi-input,
+.qi-item.is-off.is-mismatch > .qi-item-ro {
+  opacity: 0.5;
+}
+
+/* 明细行的列宽是固定 px，输入框必须按 border-box 算宽：
+ * 内容盒 + padding 7×2 + border 1×2 = 比格子宽 16px，每格向右压到下一列上（样张实测：
+ * 数量列 44px，输入框实际 60px）。只作用于明细行，不动上面字段行的既有效果。 */
+.qi-item .qi-input {
+  box-sizing: border-box;
+  padding: 0 5px;
+}
+
+/* 表头：与数据行同一套 grid，列宽才对得上；只是换了字色与线型 */
+.qi-item.qi-item-head {
+  padding: 0 0 5px;
+  border-bottom: 1px solid #e3e6df;
+  color: #8d9891;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.qi-item.qi-item-head span:nth-child(n + 4):nth-child(-n + 7),
+.qi-item.qi-item-head span:nth-child(9) {
+  text-align: right;
+}
+
+.qi-item.qi-item-head i {
+  margin-left: 2px;
+  font-style: normal;
+  font-weight: 400;
+  color: #b3bcb6;
+}
+
+.qi-item-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.qi-item-ro {
+  overflow: hidden;
+  padding: 0 2px;
+  color: #55655c;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qi-item-cur {
+  color: #7b8781;
+  font-size: 8.5px;
+}
+
+.qi-item-remark {
+  color: #7b8781;
+  font-size: 8.5px;
+  text-align: left;
+}
+
+.qi-item-del {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #a9b2ac;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.qi-item-del:hover {
+  background: #fbece8;
+  color: #b45a43;
+}
+
+/* 金额对不上：这不是「置信度低」，是真的一行三个数互相矛盾，所以要看得见。
+ * 用既有的琥珀色（与 .qi-conf.is-medium 同族），不用红——红留给「折算失败」。 */
+.qi-item.is-mismatch {
+  border-bottom-color: #efe2c8;
+  background: #fffdf7;
+}
+
+.qi-item-mismatch {
+  grid-column: 1 / -1;
+  margin: 2px 0 3px;
+  padding: 4px 7px;
+  border-left: 2px solid #d8b25e;
+  border-radius: 0 6px 6px 0;
+  background: rgba(206, 160, 70, 0.08);
+  color: #7a5f1c;
+  font-size: 8.5px;
+  line-height: 1.6;
+}
+
+.qi-item-mismatch b {
+  font-variant-numeric: tabular-nums;
+  color: #6a4f13;
+}
+
+.qi-item-mismatch u {
+  text-decoration: none;
+  font-weight: 700;
+}
+
+/* 顶栏：已截断 / 已降级。两者都必须显式出现——
+ * 截断能让人明白「为什么后半段的字段一个都没认到」；
+ * 降级只写「通道=本地」而不给原因，等于把「为什么没走 AI」藏起来（CALIBER §5.2）。 */
+.qi-trunc {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(206, 160, 70, 0.18);
+  color: #8a6a24;
+  font-size: 8px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.qi-degrade {
+  color: #8a6a24;
+  font-size: 9px;
+}
+
+.qi-mismatch-mark {
+  color: #8a6a24;
+}
+
+/* ---------- 认到了但落不下去 ---------- */
+
+.qi-unlandable {
+  margin-top: 12px;
+  border: 1px solid #f0e0d5;
+  border-radius: 10px;
+  background: #fdf8f4;
+}
+
+.qi-unlandable summary {
+  padding: 8px 10px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #8f4b2e;
+  cursor: pointer;
+}
+
+.qi-unlandable ul {
+  margin: 0;
+  padding: 0 10px 9px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qi-unlandable li {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 3px 8px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: #fff;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.qi-unlandable li b {
+  color: #22332b;
+}
+
+.qi-unlandable li em {
+  font-style: normal;
+  font-size: 8px;
+  color: #a8b1ab;
+  text-align: right;
+}
+
+.qi-unlandable .qi-val {
+  color: #41524a;
+  word-break: break-all;
+}
+
+.qi-unlandable .qi-why {
+  grid-column: 1 / -1;
+  color: #9a6a4e;
+  font-size: 8.5px;
+}
+
+.qi-source-no {
+  margin: 10px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f4f6f3;
+  font-size: 9px;
+  line-height: 1.6;
+  color: #6f7a74;
+}
+
+.qi-source-no b {
+  color: #41524a;
+}
+
+.qi-rev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid #e8ebe5;
+  border-radius: 10px;
+  background: #fbfcf9;
+  font-size: 9.5px;
+  color: #41524a;
+}
+
+.qi-rev b {
+  color: var(--accent-deep);
+}
+
+.qi-rev em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 9px;
+  color: #9aa49e;
+  white-space: nowrap;
+}
+
+.qi-empty {
+  padding: 14px;
+  border: 1px dashed #dfe3dc;
+  border-radius: 10px;
+  background: #fbfcf9;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #8a958f;
+}
+
+.qi-hint {
+  margin: 6px 0 0;
+  font-size: 9px;
+  line-height: 1.6;
+  color: #8a958f;
+}
+
+.qi-warn {
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fdf3ee;
+  font-size: 9.5px;
+  line-height: 1.6;
+  color: #8f4b2e;
+}
+
+/* ---------- 二次确认 ---------- */
+
+.qi-confirm-line {
+  margin: 0 0 9px;
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: #22332b;
+}
+
+.qi-danger {
+  color: #a1331f;
+}
+
+.qi-diff {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qi-diff li {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid #e8ebe5;
+  border-radius: 8px;
+  font-size: 9.5px;
+}
+
+.qi-old {
+  color: #a8b1ab;
+  text-decoration: line-through;
+  word-break: break-all;
+}
+
+.qi-arrow {
+  color: #b6beb9;
+  text-align: center;
+}
+
+.qi-new {
+  color: #1c2b24;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.qi-fills summary {
+  font-size: 9px;
+  color: #7a857f;
+  cursor: pointer;
+}
+
+.qi-fills ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 9px;
+  line-height: 1.65;
+  color: #6f7a74;
+}
+
+@media (max-width: 1100px) {
+  .qi-row {
+    grid-template-columns: 16px 88px minmax(0, 1fr) 30px;
+  }
+
+  .qi-src {
+    display: none;
+  }
+
+  /* #169：这里原本是明细行的 6 列窄版模板。新表格改成「固定档位列 + 横向滚动」后
+   * （.qi-items-table overflow-x），再在窄窗换一套列数就会把 11 个子元素塞进 6 列、
+   * 整行错位。窄窗不做列数变化，交给横向滚动。 */
+}

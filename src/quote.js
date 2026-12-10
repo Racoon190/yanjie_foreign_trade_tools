@@ -202,6 +202,12 @@
   let updateTimer = null;
   let quoteState = null;
   let elementCache = null;
+  /* #146 本次导出动作定下的修订号。只在导出期间有值，结束后清空：
+   * bump 的写回要等导出成功（取消或失败不能烧号），而纸面与文件名必须先拿到同一个号。 */
+  let exportRevNo = null;
+  /* #149 本次导出要印在修订行上的日期。与 exportRevNo 同寿命，理由同 PI 侧：
+   * commitExport 在导出成功之后才写 revisionDate，纸面先生成，等不到它。 */
+  let exportRevDate = '';
 
   const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   const numberOr = (value, fallback = 0) => {
@@ -315,7 +321,17 @@
     const active = calc.enabled && rule.freight;
     const conv = freightToQuoted(calc.total, quoteState.rates, quoteState.currency);
     const decision = freightWriteDecision(conv.totalQuoted, quoteState.fees.freight, active, conv.ok);
-    if (decision.write) quoteState.fees.freight = decision.value;
+    if (decision.write) {
+      quoteState.fees.freight = decision.value;
+      /* #165：计算器按报价币种出结果，回写时反算成「海运费」框的录入币种并标 auto。 */
+      const fx = (quoteState.feesInput.freight = quoteState.feesInput.freight || { amount: 0, currency: '', rate: 0, auto: false });
+      const outR = rateOfIn(frozenRates(), quoteState.currency);
+      const inR = rateOfIn(frozenRates(), fx.currency || quoteState.currency);
+      fx.amount = fx.currency && fx.currency !== quoteState.currency && inR > 0
+        ? round2((decision.value * outR) / inR)
+        : decision.value;
+      fx.auto = true;
+    }
     return { ...calc, active, ...conv, rowWarn: decision.warn };
   }
   // <<< freight-apply
@@ -446,6 +462,15 @@
       return quoteState.quoteNo;
     }
     if (quoteState.docNoManual && quoteState.quoteNo) return quoteState.quoteNo;
+    /* #160（R-1b 选 C）：导出成功过一次就冻结。
+     * 号已经开到客户手里，之后改日期、改单号规则都不许再动它 —— 与「单号一旦发出
+     * 就不能变」同一条铁律。手改号仍优先（上一行已返回），那是人工决定，不算自动重排。
+     * 老草稿没有 docNoIssued 这个键 → 空串 → 视为「未导出」，走原来的重排逻辑。 */
+    const issued = String(quoteState.docNoIssued || '').trim();
+    if (issued) {
+      if (quoteState.quoteNo !== issued) quoteState.quoteNo = issued;
+      return quoteState.quoteNo;
+    }
     const sig = D.signature();
     // 升级上来的老草稿只有号、没有指纹：先把当前规则认下来，打开时不能悄悄改名
     if (!force && quoteState.quoteNo && !quoteState.docNoSig) {
@@ -459,6 +484,31 @@
     quoteState.quoteNo = D.build('Q', quoteState.date, quoteState.docNoSerial);
     quoteState.docNoSig = sig;
     return quoteState.quoteNo;
+  }
+
+  /* #146 纸面用的显示号。只读 quoteState，绝不把带后缀的号写回 quoteNo：
+   * 一旦写回，ensureQuoteNo() 的 docNoManual 分支会原样返回它、
+   * 规则变更分支又会被 build() 覆盖，同一字段两种行为（CALIBER §1.5 第三条）。 */
+  function paperQuoteNo() {
+    const base = quoteState.quoteNo || '';
+    if (exportRevNo != null) return `${base}-R${exportRevNo}`;
+    const R = window.YanJieRevision;
+    if (!R) return base;
+    return R.displayNo(base, quoteState);
+  }
+
+  /* #149 纸面修订行要印的两项。未开启修订 → null，调用方整行不渲染（口径 §2.4 零痕迹：
+   * 不输出空 tr、不印「—」、不印「未修订」，与未改动前的纸面逐字一致）。 */
+  function paperRevision() {
+    const state = quoteState;
+    if (!state || state.revisionEnabled !== true) return null;
+    const R = window.YanJieRevision;
+    const no = exportRevNo != null ? exportRevNo : R ? R.activeNo(state) : 0;
+    if (!(no > 0)) return null;
+    const stored = String(state.revisionDate || '').trim();
+    const iso = R && typeof R.localDateISO === 'function' ? R.localDateISO() : '';
+    const date = exportRevDate || stored || iso;
+    return { no: Math.floor(no), date };
   }
 
   // >>> quote-item
@@ -504,11 +554,15 @@
       // 单号规则指纹 + 流水号：设置改前缀/位数/连字符后，未定稿的单号按新规则重排
       docNoSig: '',
       docNoSerial: 0,
+      docNoIssued: '',
       docNoManual: false,
       date: localDateISO(),
       validityDays: 30,
       currency: 'USD',
-      rates: { ...DEFAULT_RATES },
+      /* #165（B1）：预设牌价不能当初始汇率。CURRENCIES 里的 rate 只是展示参考值，
+       * 灌进 rates 就会被 fxConvert 当成真牌价算出 ok 并标绿。初始一律为空 ——
+       * 没点过刷新就是「从未拿到有效汇率」，判红，不许绿。 */
+      rates: {},
       ratesUpdatedAt: 0,
       ratesSource: '',
       customer: '',
@@ -564,6 +618,16 @@
        * 存的是「原值 + 原始币种 + 折算当时的汇率快照」，
        * 汇率后来变了也不许改写历史单据（快照优先于实时汇率）。 */
       otherInput: { amount: 0, currency: '', rate: 0 },
+    /* #165 各费用字段的「录入币种」。'' = 跟随报价币种（老草稿语义，一分不改）。
+     * 新单按 #164 §1 矩阵：海运费/保险费/关税 USD，报价单价 CNY。
+     * rate 只留给历史快照读取，草稿不再用它（刷新即从原值重算）。 */
+    feesInput: {
+      freight: { amount: 0, currency: 'USD', rate: 0, auto: false },
+      insurance: { amount: 0, currency: 'USD', rate: 0, auto: false },
+      duty: { amount: 0, currency: 'USD', rate: 0, auto: false },
+    },
+    priceInput: { currency: '', rate: 0 },
+    fxSnapshot: null,
       /* #94 卡车机械部分层价格引擎的输入。只在「卡车机械部专用版」里读写；
        * 外贸通用版不读它，行为与界面逐字不变（口径见 plan：formula='layered'）。 */
       truckPricing: makeTruckPricing(),
@@ -571,6 +635,44 @@
       delivery: '收到定金后 30 天内',
       notes: '',
       items: [newItem({ qty: 1, unit: '件' })],
+      /* #146 修订态：基号 quoteNo 逐字不动，后缀由 YanJieRevision.displayNo() 派生。
+       * 老草稿没有这五个键 → 取这里的默认值，打开不报错、不换号、不带后缀。 */
+      revisionEnabled: false,
+      revisionNo: 0,
+      revisionDate: '',
+      revisionIssued: null,
+      revisionSourceNo: '',
+    };
+  }
+
+  /* #165 老草稿：库里 fees.* 是「报价币种已折算值」。播种时 currency 记空 = 跟随报价币种，
+   * 直通、一分不改；颜色判黄（录入币种未确定）。人点一次币种或刷新才转绿。 */
+  function normalizeFeesInput(saved, feeLegacy) {
+    const out = {};
+    ['freight', 'insurance', 'duty'].forEach((field) => {
+      const raw = saved && typeof saved === 'object' ? saved[field] : null;
+      const legacy = Math.max(0, numberOr((feeLegacy || {})[field], 0));
+      if (raw && typeof raw === 'object') {
+        out[field] = {
+          amount: Math.max(0, numberOr(raw.amount, legacy)),
+          currency: typeof raw.currency === 'string' ? raw.currency : '',
+          rate: Math.max(0, numberOr(raw.rate, 0)),
+          auto: raw.auto === true,
+          /* #165（B4）：conflict = 计算器覆盖过手填值。原来这里不收，导致重开单据后
+           * 「被覆盖」这条黄标凭空消失，手填被覆盖这件事就无痕了。 */
+          conflict: raw.conflict === true,
+        };
+      } else {
+        out[field] = { amount: legacy, currency: '', rate: 0, auto: false };
+      }
+    });
+    return out;
+  }
+  function normalizePriceInput(saved) {
+    if (!saved || typeof saved !== 'object') return { currency: '', rate: 0 };
+    return {
+      currency: typeof saved.currency === 'string' ? saved.currency : '',
+      rate: Math.max(0, numberOr(saved.rate, 0)),
     };
   }
 
@@ -592,7 +694,10 @@
     return {
       ...base,
       ...clean,
-      rates: { ...DEFAULT_RATES, ...(saved.rates || {}) },
+      /* #165（B1 真因）：只认存盘里真有的牌价。原来是 { ...DEFAULT_RATES, ...saved }，
+       * 于是接口没返回 / 用户删掉的币种在每次载入时又被硬编码预设价补回来（EUR 7.8…），
+       * 且照样标绿。缺就是缺，交给 fxStatusOf 判缺汇率。 */
+      rates: { ...(saved.rates || {}) },
       seller: { ...base.seller, ...(saved.seller || {}) },
       fees: { ...base.fees, ...(saved.fees || {}) },
       // 老草稿没有这个字段：补默认值，已填过的行照旧保留，不清空
@@ -606,8 +711,21 @@
         ? normalizeTruckPricing(saved.truckPricing)
         : base.truckPricing,
       otherInput: normalizeOtherInput(saved.otherInput, saved.fees || base.fees, saved['otherInput.amount']),
+      feesInput: normalizeFeesInput(saved.feesInput, saved.fees || base.fees),
+      priceInput: normalizePriceInput(saved.priceInput),
       items,
       validityDays: Math.max(1, numberOr(saved.validityDays, 30)),
+      /* #146 老草稿补齐修订字段：{...base} 已给出默认值，这里再收一次类型，
+       * 防止历史草稿里躺着手改过的字符串/负数把 R 号变成 NaN。 */
+      ...(window.YanJieRevision
+        ? {
+            revisionEnabled: clean.revisionEnabled === true,
+            revisionNo: Math.max(0, numberOr(clean.revisionNo, 0)),
+            revisionDate: typeof clean.revisionDate === 'string' ? clean.revisionDate : '',
+            revisionIssued: window.YanJieRevision.normalizeIssued(clean.revisionIssued),
+            revisionSourceNo: typeof clean.revisionSourceNo === 'string' ? clean.revisionSourceNo : '',
+          }
+        : {}),
       // 语种白名单跟着 I18N.LANGS 走：写死 zh/en 会让西/法/俄/阿 的选择存不住（#76）
       exportScope: exportScopeCodes().includes(saved.exportScope) ? saved.exportScope : 'both',
     };
@@ -623,9 +741,179 @@
     }
   }
 
+  /* ===== #165 折算：全篇唯一入口 =====
+   * rates[X] = 1 单位 X = 多少 CNY（X 为 CNY 时取 1）。
+   * factor(录入 → 报价) = rates[录入] ÷ rates[报价]；纸面金额 = round2(原值 × factor)。
+   * 禁止第二套汇率源，禁止各字段各自拉接口。 */
+  function frozenRates() {
+    const snap = quoteState.fxSnapshot;
+    if (quoteState.docNoIssued && snap && snap.rates && typeof snap.rates === 'object') return snap.rates;
+    return quoteState.rates;
+  }
+  function rateOfIn(map, code) {
+    if (code === 'CNY') return 1;
+    return Math.max(0, numberOr((map || {})[code], 0));
+  }
+  function fxConvert(amount, curIn) {
+    const curOut = quoteState.currency;
+    const input = Math.max(0, numberOr(amount, 0));
+    const declared = typeof curIn === 'string' ? curIn : '';
+    const codeIn = declared || curOut;
+    const map = frozenRates();
+    const outRate = rateOfIn(map, curOut);
+    const inRate = rateOfIn(map, codeIn);
+    const needConvert = codeIn !== curOut;
+    const usable = inRate > 0 && outRate > 0;
+    const factor = usable ? inRate / outRate : 0;
+    const ok = usable && Number.isFinite(factor) && factor > 0;
+    return {
+      amount: input,
+      declared,
+      codeIn,
+      codeOut: curOut,
+      needConvert,
+      ok,
+      factor,
+      quoted: needConvert ? (ok ? round2((input * inRate) / outRate) : 0) : round2(input),
+      missingRate: needConvert && !ok,
+    };
+  }
+  function fxIsLive() {
+    return numberOr(quoteState.ratesUpdatedAt, 0) > 0 && quoteState.ratesSource !== 'manual';
+  }
+  function fxFrozen() {
+    return Boolean(String(quoteState.docNoIssued || '').trim());
+  }
+  /* 判序：空 → 红 → 黄 → 绿，命中即停（#164 §2.1）。任何一条不满足都不许绿。 */
+  function fxStatusOf(amount, curIn, opts) {
+    const conv = fxConvert(amount, curIn);
+    const base = {
+      state: 'none', amount: conv.amount, codeIn: conv.codeIn, codeOut: conv.codeOut,
+      factor: conv.factor, quoted: conv.quoted, needConvert: conv.needConvert,
+    };
+    if (!(conv.amount > 0)) return base;
+    if (conv.missingRate || !conv.ok) return { ...base, state: 'fail', reason: 'missing-rate' };
+    /* #165（D3 判序）：录入币种不明要先于「从未拿到有效汇率」。老草稿只有金额、
+     * 没有录入币种，那笔钱是不是报价币种都还不知道 —— 判红会把人引去重刷汇率，
+     * 实际要补的是币种（#164：录入币种不明 → 黄）。声明了币种但从未取到汇率的
+     * 情形（B2）仍走下面的红。 */
+    if (conv.declared === '') return { ...base, state: 'warn', reason: 'currency-unset' };
+    /* #164 §2.2：从来没拿到过有效汇率（ratesUpdatedAt===0）时无法证明显示值可信 → 红，
+     * 不是「算得出只是不新」的黄。 */
+    if (numberOr(quoteState.ratesUpdatedAt, 0) === 0) {
+      return { ...base, state: 'fail', reason: 'no-live-rate-ever' };
+    }
+    if (fxFrozen()) return { ...base, state: 'warn', reason: 'frozen' };
+    if (!fxIsLive()) return { ...base, state: 'warn', reason: 'rate-not-live' };
+    if (opts && opts.manualConflict) return { ...base, state: 'warn', reason: 'auto-overwrote' };
+    return { ...base, state: 'ok', reason: '' };
+  }
+  /* #165 币种标签跟着「录入币种」走：框里按什么币种录，标签就印什么。
+   * 空串 = 跟随报价币种。纯文本替换，不加元素、不改字号，不会触发 #151 的换行。 */
+  function updateFxLabels() {
+    document.querySelectorAll('[data-fx-code]').forEach((element) => {
+      const field = element.dataset.fxCode;
+      let code = '';
+      if (field === 'other') code = (quoteState.otherInput || {}).currency || '';
+      else if (field === 'price') code = (quoteState.priceInput || {}).currency || '';
+      else if (quoteState.feesInput && quoteState.feesInput[field]) code = quoteState.feesInput[field].currency || '';
+      element.textContent = code || quoteState.currency;
+    });
+    document.querySelectorAll('[data-price-label] small').forEach((element) => {
+      element.textContent = (quoteState.priceInput || {}).currency || quoteState.currency;
+    });
+  }
+  const FX_RANK = { none: 0, ok: 1, warn: 2, fail: 3 };
+  function fxWorst(list) {
+    let worst = null;
+    list.forEach((item) => {
+      if (!worst || FX_RANK[item.state] > FX_RANK[worst.state]) worst = item;
+    });
+    return worst || { state: 'none' };
+  }
+  function fxStateOf(field) {
+    if (field === 'price') {
+      return fxWorst(
+        (quoteState.items || [])
+          .filter((item) => item.mode === 'price')
+          .map((item) => fxStatusOf(item.price, (quoteState.priceInput || {}).currency))
+      );
+    }
+    if (field === 'domestic') return fxStatusOf(quoteState.fees.domestic, 'CNY');
+    if (field === 'other') {
+      const input = quoteState.otherInput || { amount: 0, currency: '' };
+      return fxStatusOf(input.amount, input.currency);
+    }
+    const input = (quoteState.feesInput || {})[field];
+    if (!input) return { state: 'none' };
+    return fxStatusOf(input.amount, input.currency, { manualConflict: input.conflict === true });
+  }
+  function fxAllStates() {
+    return {
+      price: fxStateOf('price').state,
+      domestic: fxStateOf('domestic').state,
+      freight: fxStateOf('freight').state,
+      insurance: fxStateOf('insurance').state,
+      duty: fxStateOf('duty').state,
+      other: fxStateOf('other').state,
+    };
+  }
+  /* #166 三色标识落地：把上面判出的 state 写到 input 的 data-fx-state 上，让 quote.css:421-434 生效。
+   * 三档含义（与 #164 §2.2 一一对应，本函数不另立判据）：
+   *   ok   = 已按最新实时汇率折算并显示报价币种 —— 只有 fxStatusOf 全部条件都过才为 ok；
+   *   fail = 折算没成功（缺汇率 / 从未拿到过实时汇率）；
+   *   warn = 其他意外（录入币种不明、汇率已过期、单据已导出冻结、被计算器覆盖）。
+   * none（空值/0）→ 删除属性，不显色：没填钱就没有「换算成功」这回事，不能染绿。 */
+  function paintFxState(element, state) {
+    if (!element || !element.dataset) return;
+    if (!state || state === 'none') delete element.dataset.fxState;
+    else element.dataset.fxState = state;
+  }
+  const FX_FEE_FIELDS = [
+    ['domestic', 'domesticFee'],
+    ['freight', 'freight'],
+    ['insurance', 'insurance'],
+    ['duty', 'duty'],
+    ['other', 'other'],
+  ];
+  function applyFxStates() {
+    const els = elementCache || {};
+    FX_FEE_FIELDS.forEach(([field, key]) => {
+      paintFxState(els[key], fxStateOf(field).state);
+    });
+    /* 报价单价是**逐行**的：一行绿一行红必须看得出来，所以按行判，
+     * 不拿 fxStateOf('price') 那个「取最差」的汇总值一次刷满。 */
+    if (els.items) {
+      const code = (quoteState.priceInput || {}).currency;
+      els.items.querySelectorAll('[data-item-field="price"]').forEach((input) => {
+        const row = input.closest('[data-id]');
+        const id = row ? String(row.dataset.id) : '';
+        const item = (quoteState.items || []).find((entry) => String(entry.id) === id);
+        if (!item) return;
+        paintFxState(input, fxStatusOf(item.price, code).state);
+      });
+    }
+  }
+
+  /* 切录入币种：金额（原值）不动，语义按新币种重算 —— #164 §4「变化由用户动作触发」 */
+  function setInputCurrency(field, code) {
+    const value = typeof code === 'string' ? code : '';
+    if (field === 'price') {
+      quoteState.priceInput = { currency: value, rate: 0 };
+    } else if (field === 'other') {
+      quoteState.otherInput = { ...(quoteState.otherInput || { amount: 0 }), currency: value, rate: 0 };
+    } else if (field === 'freight' || field === 'insurance' || field === 'duty') {
+      const cur = quoteState.feesInput[field] || { amount: 0, rate: 0, auto: false };
+      quoteState.feesInput[field] = { ...cur, currency: value, rate: 0, auto: false };
+    } else {
+      return null;
+    }
+    if (typeof updateFxLabels === 'function') updateFxLabels();
+    if (typeof renderComputed === 'function') renderComputed();
+    return fxStateOf(field);
+  }
   function currentRate() {
-    if (quoteState.currency === 'CNY') return 1;
-    return numberOr(quoteState.rates[quoteState.currency], 0);
+    return rateOfIn(frozenRates(), quoteState.currency);
   }
 
   function currencySymbol() {
@@ -774,8 +1062,29 @@
       items.reduce((total, item) => total + item.lineCostCny, 0)
     );
     const domestic = Math.max(0, numberOr(quoteState.fees.domestic, 0));
-    const freight = Math.max(0, numberOr(quoteState.fees.freight, 0));
-    let insurance = Math.max(0, numberOr(quoteState.fees.insurance, 0));
+    /* #165 海运费/保险费/关税：按各自录入币种折算成报价币种。
+     * fees.* 仍是「折算后的报价币种金额」（纸面/检查器/费用行读的都是它，语义不变），
+     * 录入原值留在 feesInput.*.amount —— 刷新后从原值重算，不会在已折算值上再乘一次。 */
+    /* #165 P0：缺录入档就**迁移**，不要拿空值覆盖。
+     * 老单据（#165 之前）只有 fees.freight=13500，没有 feesInput；直接 fxConvert(undefined)
+     * 返回 quoted=0，下一行就把 13500 覆盖成 0 —— 用户打开旧单运费凭空消失。
+     * 迁移成「金额=原值、币种留空（跟随报价币种）」，金额一分不动；
+     * 币种留空会按 #164 判黄（录入币种不明），提示用户补币种，而不是假装绿。 */
+    const feeInputOf = (field) => {
+      const current = (quoteState.feesInput || {})[field];
+      if (current && typeof current === 'object') return current;
+      const legacyAmount = Math.max(0, numberOr((quoteState.fees || {})[field], 0));
+      const migrated = { amount: legacyAmount, currency: '', rate: 0, auto: false };
+      quoteState.feesInput = quoteState.feesInput || {};
+      quoteState.feesInput[field] = migrated;
+      return migrated;
+    };
+    const fxFreightConv = fxConvert(feeInputOf('freight').amount, feeInputOf('freight').currency);
+    const freight = Math.max(0, fxFreightConv.quoted);
+    if (quoteState.fees.freight !== freight) quoteState.fees.freight = freight;
+    const fxInsuranceConv = fxConvert(feeInputOf('insurance').amount, feeInputOf('insurance').currency);
+    let insurance = Math.max(0, fxInsuranceConv.quoted);
+    if (quoteState.fees.insurance !== insurance) quoteState.fees.insurance = insurance;
     /* #107 其他费用折算：录入币种 = 报价币种时原值即结果；否则按「快照汇率优先、实时汇率兜底」折算。
      * 汇率缺失或为 0 时**不许当 1**：折算值取 0 并置 missingRate，由界面提示「未计入」，
      * 手填的原值仍然保留在 otherInput.amount 里，不会丢。 */
@@ -786,9 +1095,10 @@
       if (code === quoteState.currency) {
         return { amount: round2(amount), currency: code, rateUsed: 0, value: round2(amount), converted: false, missingRate: false };
       }
-      const snapshot = Math.max(0, numberOr(input.rate, 0));
-      const current = numberOr(quoteState.rates[code], 0);
-      const rateUsed = snapshot > 0 ? snapshot : current;
+      /* #165：草稿不再「快照汇率优先」——点刷新必须从录入原值重算。
+       * 已导出的单走 frozenRates()（导出时写下的汇率快照），金额才不会随刷新漂移。 */
+      const current = rateOfIn(frozenRates(), code);
+      const rateUsed = current;
       if (!(rateUsed > 0) || !(rate > 0)) {
         return { amount: round2(amount), currency: code, rateUsed: 0, value: 0, converted: true, missingRate: true };
       }
@@ -805,7 +1115,9 @@
     const other = otherFee.value;
     // fees.other 始终保存折算后的报价币种金额：纸面、检查器、费用行读的都是它，语义不变
     if (quoteState.fees.other !== other) quoteState.fees.other = other;
-    const duty = Math.max(0, numberOr(quoteState.fees.duty, 0));
+    const fxDutyConv = fxConvert((quoteState.feesInput.duty || {}).amount, (quoteState.feesInput.duty || {}).currency);
+    const duty = Math.max(0, fxDutyConv.quoted);
+    if (quoteState.fees.duty !== duty) quoteState.fees.duty = duty;
 
     // 只有条款覆盖的费用才进成本；未覆盖的仍保留在表单里，换条款即恢复。
     const domesticIncluded = rule.domestic ? domestic : 0;
@@ -829,7 +1141,10 @@
      * 要么根本不含，加一遍就是重复。
      * 成本加成单据 priceItems 为空 → 这一项为 0，基数逐字不变（#91 口径不动）。 */
     const fixedSubtotalQuote = round2(
-      priceItems.reduce((total, item) => total + round2(item.price) * item.qty, 0)
+      priceItems.reduce(
+        (total, item) => total + round2(fxConvert(item.price, (quoteState.priceInput || {}).currency).quoted) * item.qty,
+        0
+      )
     );
 
     const insuranceCalc = normalizeInsuranceCalc(quoteState.insuranceCalc);
@@ -845,6 +1160,24 @@
           fixedSubtotalQuote
       );
       const computed = computeInsurance(insuranceBaseQuote, insuranceCalc);
+      /* #165：计算器在报价币种里算，回写必须反算成「保险费」框的录入币种，
+       * 否则框里按 USD 录、计算器按报价币种写，同一个字段两种币种打架。 */
+      const insInput = quoteState.feesInput.insurance || { currency: '', rate: 0, auto: false };
+      const prevAuto = insInput.auto === true;
+      const prevAmount = Math.max(0, numberOr(insInput.amount, 0));
+      const outR = rateOfIn(frozenRates(), quoteState.currency);
+      const inR = rateOfIn(frozenRates(), insInput.currency || quoteState.currency);
+      let nextAmount;
+      if (insInput.currency && insInput.currency !== quoteState.currency && inR > 0) {
+        nextAmount = round2((computed * outR) / inR);
+      } else {
+        nextAmount = computed;
+      }
+      // 人手填过、且这次被系统换成另一个数 → 必须让人看见（黄）
+      insInput.conflict = !prevAuto && prevAmount > 0 && round2(prevAmount) !== round2(nextAmount);
+      insInput.amount = nextAmount;
+      insInput.auto = true;
+      quoteState.feesInput.insurance = insInput;
       if (computed !== insurance) quoteState.fees.insurance = computed;
       insurance = computed;
     }
@@ -855,8 +1188,10 @@
     const costInQuote = rate > 0 ? totalCostCny / rate : 0;
     const totalCostQuote = round2(costInQuote + extraQuote);
 
+    /* #165 报价单价：按 priceInput.currency 折算成报价币种。
+     * 「单价 × 数量 = 金额」这条算式本身不改（只换单价的来源）。 */
     for (const item of priceItems) {
-      item.unitPrice = round2(item.price);
+      item.unitPrice = round2(fxConvert(item.price, (quoteState.priceInput || {}).currency).quoted);
       item.amount = round2(item.unitPrice * item.qty);
     }
 
@@ -1387,8 +1722,8 @@
     if (els.country) els.country.value = quoteState.country || '';
     els.domesticFee.value = quoteState.fees.domestic;
     // 运费计算器开启时这里是被回填的只读值；用户正在输入就别抢焦点和光标
-    if (document.activeElement !== els.freight) els.freight.value = quoteState.fees.freight;
-    els.insurance.value = quoteState.fees.insurance;
+    if (document.activeElement !== els.freight) els.freight.value = (quoteState.feesInput.freight || {}).amount || 0;
+    els.insurance.value = (quoteState.feesInput.insurance || {}).amount || 0;
     // #107：输入框显示的是「原值」（可能是人民币），不是折算后的报价币种金额
     if (document.activeElement !== els.other) {
       els.other.value = (quoteState.otherInput || {}).amount != null
@@ -1399,7 +1734,7 @@
       const code = (quoteState.otherInput || {}).currency || quoteState.currency;
       if (els.otherCurrency.value !== code) els.otherCurrency.value = code;
     }
-    if (els.duty) els.duty.value = quoteState.fees.duty;
+    if (els.duty) els.duty.value = (quoteState.feesInput.duty || {}).amount || 0;
     els.profit.value = quoteState.profitRate;
     els.discount.value = quoteState.discountRate;
     els.sellerCompany.value = quoteState.seller.company;
@@ -1430,6 +1765,7 @@
     document.querySelectorAll('[data-price-label] small').forEach((element) => {
       element.textContent = quoteState.currency;
     });
+    updateFxLabels();
     if (els.exportScope) els.exportScope.value = quoteState.exportScope || 'both';
     if (els.refreshRate) els.refreshRate.disabled = isCny;
     renderLanguageControls();
@@ -1470,19 +1806,27 @@
         return false;
       }
 
+      /* #165（B1 同源）：刷新必须整表重建，不能旧表逐键覆盖。
+       * 旧写法下接口没返回的币种会保留预设参考价，却带着新的 ratesUpdatedAt 被判成
+       * 「已按最新实时汇率折算」标绿。现在只留接口真给到的牌价，其余一律缺汇率。
+       * CNY 的 1 是定义不是牌价，显式保留。 */
+      const liveRates = { CNY: 1 };
       let updated = 0;
       for (const code of Object.keys(CURRENCIES)) {
         const value = Number(result.rates?.[code]);
         if (Number.isFinite(value) && value > 0) {
-          quoteState.rates[code] = Math.round(value * 10000) / 10000;
+          liveRates[code] = Math.round(value * 10000) / 10000;
           updated += 1;
         }
       }
+      quoteState.rates = liveRates;
       quoteState.ratesUpdatedAt = result.at || Date.now();
       quoteState.ratesSource = result.source || '公开汇率接口';
 
+      /* 报价币种这次没取到牌价时不能把 undefined 写进输入框（会显示 "undefined"）。 */
       if (quoteState.currency !== 'CNY') {
-        els.rate.value = quoteState.rates[quoteState.currency];
+        const own = quoteState.rates[quoteState.currency];
+        els.rate.value = Number.isFinite(own) && own > 0 ? own : '';
       }
       updateRateHint();
       scheduleUpdate();
@@ -1490,7 +1834,7 @@
 
       if (!silent) {
         notify(
-          `已更新 ${updated} 种货币汇率（${result.source}）· 1 USD ≈ ${quoteState.rates.USD} CNY`,
+          `已更新 ${updated} 种货币汇率（${result.source}）· 1 USD ≈ ${quoteState.rates.USD ?? '—'} CNY`,
           { duration: 4200 }
         );
       }
@@ -1565,6 +1909,15 @@
 
   function renderItems() {
     elementCache.items.innerHTML = quoteState.items.map(itemMarkup).join('');
+    /* innerHTML 一换，data-fx-state 全部丢失，必须补刷；
+     * 只调 renderItems 不调 renderComputed 的路径（增删行）也靠这一句兜住。 */
+    if (typeof applyFxStates === 'function') applyFxStates();
+    /* #171（C4 真缺陷）：itemMarkup 里单价标签的币种是渲染时拿 quoteState.currency 拼进去的，
+     * 而 updateFxLabels() 只挂在「切币种」「刷新汇率」「切录入币种」这几个动作上，
+     * **载入草稿时没人调它** —— 于是单价按 CNY 录入的单子，重开后面上标 CAD、
+     * 算术按 CNY（factor 0.196），正是「界面标一个币种、算术按另一个」的老病。
+     * 每次重渲染后补一次标签刷新，标签与算术同源。 */
+    if (typeof updateFxLabels === 'function') updateFxLabels();
   }
 
   /* #128 货描/规格印英文时，必须单独为「英文」排一次队。
@@ -1814,6 +2167,9 @@
         hint.textContent = item.mode === 'price' ? '成本' : '成本小计';
       }
     });
+
+    /* #166：每次重算都重刷三色。放在 items 循环之后，因为行内单价要被逐行判。 */
+    applyFxStates();
 
     if (els.previewLabel) els.previewLabel.textContent = labelsFor(previewLanguage).preview;
     document.querySelectorAll('[data-quote-lang]').forEach((button) => {
@@ -2221,7 +2577,8 @@
                 label: paperLabel(['sellerSign', 'seller'], 'From', '报价方'),
                 html: sellerHtml,
               },
-              right: { label: paperLabel(['quoteNo'], 'Reference No.', '报价单号'), html: escapeHtml(quoteState.quoteNo || '—') },
+              // #146 纸面单号走派生函数；未开启修订时原样返回基号，纸面逐字不变
+    right: { label: paperLabel(['quoteNo'], 'Reference No.', '报价单号'), html: escapeHtml(paperQuoteNo() || '—') },
             },
             {
               left: {
@@ -2247,6 +2604,24 @@
               },
               right: { label: paperLabel(['currency'], 'Currency', '币种'), html: escapeHtml(quoteState.currency) },
             },
+            /* #149 第 5 行：左修订号 / 右修订日期（口径 §2.3）。不插在 4 行中间——
+             * ①②③④ 是语义配对（卖方/买方、目的港/目的国、条款/币种），插一行会把配对拆散。
+             * 未修订时这里是 null，grid 内部的 .filter(Boolean) 直接去掉，不留空行。
+             * 值：修订号印 `R1`（与单号后缀 -R1 逐字一致），日期印 ISO（六语同形）。 */
+            (() => {
+              const rev = paperRevision();
+              if (!rev) return null;
+              return {
+                left: {
+                  label: paperLabel(['revisionNoLabel'], 'Revision No.', '修订号'),
+                  html: escapeHtml(`R${rev.no}`),
+                },
+                right: {
+                  label: paperLabel(['revisionDateLabel'], 'Revision Date', '修订日期'),
+                  html: escapeHtml(rev.date || '—'),
+                },
+              };
+            })(),
           ])
         : '';
 
@@ -2448,7 +2823,7 @@
 <html lang="${labelsFor(language).htmlLang}" dir="${I18N ? I18N.dirOf(language) : 'ltr'}">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(quoteState.quoteNo || 'Quotation')} · ${labelsFor(language).docTitle}</title>
+<title>${escapeHtml(paperQuoteNo() || 'Quotation')} · ${labelsFor(language).docTitle}</title>
 <style>${window.YANJIE_PAPER_CSS || ''}${printCss}</style>
 </head>
 <body>
@@ -2462,11 +2837,23 @@
       .replace(/[\\/:*?"<>|]/g, '')
       .slice(0, 40);
     const date = quoteState.date || localDateISO();
+    /* #146 报价单文件名里身份段是「客户 + 日期」（既有形态不含单号），
+     * 所以 -R{n} 紧随日期，语言标记在其后（CALIBER §1.3）。
+     * 未开启修订时 revision 为空串，文件名与改动前逐字一致。 */
+    const revision = revisionTag();
     // 中文/en 的导出名保持原样（改动前后必须逐字一致）
-    if (lang === 'zh') return `报价单-${customer}-${date}`;
+    if (lang === 'zh') return `报价单-${customer}-${date}${revision}`;
     // en 与其余语种共用同一基名：语言后缀统一由 exportDocuments 加，
     // 否则会出现 -ES-EN 这种双尾巴
-    return `Quotation-${customer}-${date}`;
+    return `Quotation-${customer}-${date}${revision}`;
+  }
+
+  /* 文件名用的修订标记，与纸面同源：导出期间取本次定下的号，平时取当前态。 */
+  function revisionTag() {
+    if (exportRevNo != null) return `-R${exportRevNo}`;
+    const R = window.YanJieRevision;
+    const no = R ? R.activeNo(quoteState) : 0;
+    return no > 0 ? `-R${no}` : '';
   }
 
   function exportDocuments(extension) {
@@ -2521,12 +2908,44 @@
     try {
       applyFreightCalc(); // 回填必须在读 fees.freight 之前
       const model = computeQuote();
+      /* #146 定版只算一次：指纹在**动作开始时**取样，中英两份共用同一个号
+       * （逐份算会让两份拿到不同 R 号，CALIBER §1.4 第 2 条）。
+       * 写回放在导出成功之后：取消或失败不烧号。 */
+      const Revision = window.YanJieRevision;
+      const prepared = Revision ? Revision.prepareExport(quoteState) : null;
+      exportRevNo = prepared && prepared.enabled ? prepared.no : null;
+      exportRevDate =
+        prepared && prepared.enabled
+          ? prepared.mode === 'keep'
+            ? String(quoteState.revisionDate || '') || (Revision.localDateISO ? Revision.localDateISO() : '')
+            : Revision.localDateISO
+              ? Revision.localDateISO()
+              : ''
+          : '';
       const documents = exportDocuments('pdf').map((document) => ({
         fileName: document.fileName,
         html: buildPdfHtml(model, document.language),
       }));
       const result = await window.desktop.exportQuotePdf({ documents });
       if (result && result.ok) {
+        if (prepared) {
+          Revision.commitExport(quoteState, prepared);
+          saveNow();
+        }
+        /* #160：PDF 导出成功提交 = 这个号已经发出去了，写快照冻结它。
+         * 不复用 revisionIssued：那个只在开修订时写，普通导出是 null，挡不住
+         * 「已发出仍改日期」。失败/取消进不到这里（只有 result.ok 才进）。 */
+        if (quoteState.quoteNo && quoteState.docNoIssued !== quoteState.quoteNo) {
+          quoteState.docNoIssued = quoteState.quoteNo;
+      /* #165 导出即冻结汇率：之后刷新只换颜色，不动这张单的金额。 */
+      quoteState.fxSnapshot = {
+        rates: { ...quoteState.rates },
+        ratesUpdatedAt: numberOr(quoteState.ratesUpdatedAt, 0),
+        ratesSource: quoteState.ratesSource || '',
+        at: Date.now(),
+      };
+          saveNow();
+        }
         const scope = exportScopeLabel(true);
         notify(`已导出${scope} PDF（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
@@ -2540,6 +2959,8 @@
         duration: 5000,
       });
     } finally {
+      exportRevNo = null;
+      exportRevDate = '';
       setExportBusy(false);
     }
   }
@@ -2554,12 +2975,21 @@
     try {
       applyFreightCalc(); // 回填必须在读 fees.freight 之前
     const model = computeQuote();
+      // #146 Excel 与 PDF 同规矩：动作内只定版一次，成功后写回
+      const Revision = window.YanJieRevision;
+      const prepared = Revision ? Revision.prepareExport(quoteState) : null;
+      exportRevNo = prepared && prepared.enabled ? prepared.no : null;
+      exportRevDate = '';
       const documents = exportDocuments('xlsx').map((document) => ({
         fileName: document.fileName,
         data: modelToExcel(model, document.language),
       }));
       const result = await window.desktop.exportQuoteExcel({ documents });
       if (result && result.ok) {
+        if (prepared) {
+          Revision.commitExport(quoteState, prepared);
+          saveNow();
+        }
         const scope = exportScopeLabel(true);
         notify(`已导出${scope} Excel（${result.files.length} 个文件${exportFolderHint(result.files)}）`, {
           duration: 4600,
@@ -2573,6 +3003,8 @@
         duration: 5000,
       });
     } finally {
+      exportRevNo = null;
+      exportRevDate = '';
       setExportBusy(false);
     }
   }
@@ -2873,11 +3305,12 @@
     const numberBindings = [
       [els.validity, 'validityDays', 1],
       [els.domesticFee, 'fees.domestic', 0],
-      [els.freight, 'fees.freight', 0],
-      [els.insurance, 'fees.insurance', 0],
+      // #165：这三个框写的是「录入原值」，fees.* 由 computeQuote 折算后写回
+      [els.freight, 'feesInput.freight.amount', 0],
+      [els.insurance, 'feesInput.insurance.amount', 0],
       // #107：输入框写的是原值；fees.other 由 computeQuote 折算后写回，不再直接绑输入
       [els.other, 'otherInput.amount', 0],
-      [els.duty, 'fees.duty', 0],
+      [els.duty, 'feesInput.duty.amount', 0],
       [els.profit, 'profitRate', 0],
       [els.discount, 'discountRate', 0],
     ];
@@ -2885,6 +3318,15 @@
     const setPath = (path, value) => {
       if (path === 'seller.company' || path.startsWith('seller.')) {
         quoteState.seller[path.split('.')[1]] = value;
+        return;
+      }
+      if (path.startsWith('feesInput.')) {
+        const field = path.split('.')[1];
+        quoteState.feesInput[field] = quoteState.feesInput[field] || { amount: 0, currency: '', rate: 0, auto: false };
+        quoteState.feesInput[field].amount = Math.max(0, numberOr(value, 0));
+        // 人一改这个框，就不再是计算器自动值
+        quoteState.feesInput[field].auto = false;
+        quoteState.feesInput[field].conflict = false;
         return;
       }
       if (path.startsWith('fees.')) {
@@ -2927,10 +3369,41 @@
       element.addEventListener('input', () => {
         setPath(path, element.value);
         if (path === 'quoteNo') quoteState.docNoManual = true;
+        /* #160（R-1b 选 C）：改开立日期不再烧号。
+         *   已导出（docNoIssued 有值）→ 号完全冻结，只换日期；
+         *   未导出且已有流水        → 沿用同一流水，只换日期段，同时把新日期那天的
+         *                           计数器占位到该流水（否则同日新单会撞号）；
+         *   未导出且没有流水（老草稿只有号）→ 维持原行为：按新日期领新号。 */
         if (path === 'date' && !quoteState.docNoManual) {
-          quoteState.docNoSerial = 0;
           element.value = quoteState.date;
-          if (els.quoteNo) els.quoteNo.value = ensureQuoteNo(true);
+          const D0 = window.YanJieDocNo;
+          const frozen = String(quoteState.docNoIssued || '').trim();
+          if (frozen) {
+            quoteState.quoteNo = frozen;
+            if (els.quoteNo) els.quoteNo.value = frozen;
+          } else if (D0 && quoteState.docNoSerial) {
+            /* 借号前先问那天占没占：占位是「只抬不降」的高水位，
+             * 如果目标日的计数器已经到了我这个流水号（或更高），说明这个号在那天
+             * 已经有主了（例如另一张单先改到同一天），此时必须领新号，
+             * 否则两张单会出现同一天同一个流水号 —— 撞号比多烧一个号严重得多。
+             * 例外：`already` —— 当前单号本来就已经是这个日期 + 这个流水（说明占位是我
+             * 自己上一遍写的）。date 控件选一次日期会同时抛 input 和 change，处理器跑两遍，
+             * 不加这个判断第二遍就会把自己的占位误判成别人占用的号，白烧一个流水。 */
+            const day = D0.dateKey(quoteState.date);
+            const want = Number(quoteState.docNoSerial) || 0;
+            const cand = want > 0 ? D0.build('Q', quoteState.date, want) : '';
+            const already = Boolean(cand) && String(quoteState.quoteNo || '') === cand;
+            const taken = typeof D0.peekSerial === 'function' ? D0.peekSerial('Q', day) : 0;
+            const serial = want > 0 && (already || taken < want) ? want : D0.nextSerial('Q', day);
+            quoteState.docNoSerial = serial;
+            D0.reserveSerial('Q', day, serial);
+            quoteState.quoteNo = D0.build('Q', quoteState.date, serial);
+            quoteState.docNoSig = D0.signature();
+            if (els.quoteNo) els.quoteNo.value = quoteState.quoteNo;
+          } else {
+            quoteState.docNoSerial = 0;
+            if (els.quoteNo) els.quoteNo.value = ensureQuoteNo(true);
+          }
         }
         scheduleUpdate();
       });
@@ -3010,6 +3483,10 @@
 
     els.rate.addEventListener('input', () => {
       quoteState.rates[quoteState.currency] = Math.max(0, numberOr(els.rate.value, 0));
+      /* #165：手填汇率必须留痕，否则「手填」与「刷新来的」在状态里长得一样，
+       * 会把人工汇率误判成实时汇率、误标绿（正是 Racyn 说的「不能错的也标绿色」）。 */
+      quoteState.ratesSource = 'manual';
+      updateFxLabels();
       scheduleUpdate();
     });
 
@@ -3156,7 +3633,9 @@
     // Refresh stored rates once a day so quotes do not drift on stale numbers.
     const staleAfter = 24 * 60 * 60 * 1000;
     if (!quoteState.ratesUpdatedAt || Date.now() - quoteState.ratesUpdatedAt > staleAfter) {
-      window.setTimeout(() => refreshFxRates({ silent: true }), 1200);
+      /* #165：已导出的单不许隔天自己改金额。取汇率可以，但冻结单据不重算、不改纸面
+       * （frozenRates() 已把金额锁在导出时的快照上），这里干脆不触发静默刷新。 */
+      if (!fxFrozen()) window.setTimeout(() => refreshFxRates({ silent: true }), 1200);
     }
     if (elementCache.saveState) {
       elementCache.saveState.innerHTML = '<span></span>已加载本地草稿';
@@ -3175,6 +3654,13 @@
     copySummary,
     buildSummaryText,
     refreshFxRates,
+    // #165 供 #166 上色与自测取数：单个字段 / 全部字段的状态值与折算结果
+    fxStateOf: (field) => JSON.parse(JSON.stringify(fxStateOf(field))),
+    /* #166：断言要能确认三色真的落到 DOM 上，而不是只有 CSS 规则 */
+    applyFxStates: () => { applyFxStates(); return true; },
+    fxAllStates: () => fxAllStates(),
+    fxConvert: (amount, curIn) => fxConvert(amount, curIn),
+    setInputCurrency,
     saveToLibrary,
     applySellerProfile,
     getSellerProfile,
@@ -3191,6 +3677,30 @@
       return previewLanguage;
     },
     getPreviewText: () => elementCache?.paper?.innerText || '',
+    /* #146 修订态的业务入口（#148 的开关最终调这里，不自己改 state）：
+     * patch = { enabled: true|false, sourceNo?: string, reset?: true } */
+    getRevision: () => ({
+      enabled: quoteState.revisionEnabled === true,
+      no: quoteState.revisionNo || 0,
+      date: quoteState.revisionDate || '',
+      display: paperQuoteNo(),
+    }),
+    setRevision: (patch = {}) => {
+      const R = window.YanJieRevision;
+      if (!R) return null;
+      if (patch.reset === true) R.reset(quoteState);
+      if (patch.enabled === true) R.enable(quoteState, { sourceNo: patch.sourceNo });
+      else if (patch.enabled === false) R.disable(quoteState);
+      R.normalize(quoteState);
+      renderComputed();
+      saveNow();
+      return {
+        enabled: quoteState.revisionEnabled === true,
+        no: quoteState.revisionNo || 0,
+        date: quoteState.revisionDate || '',
+        display: paperQuoteNo(),
+      };
+    },
     getI18nResidue: () => i18nResidue(previewLanguage),
     /* 运费计算器的写入口：界面只提交「开关 / 计费方式 / 某一行的数值」，
      * 计算与回填海运费仍在 computeQuote 里，避免 UI 与公式各算一遍。 */
