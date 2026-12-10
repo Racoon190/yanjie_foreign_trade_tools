@@ -67,6 +67,37 @@
     }
   }
 
+  /* #160 占位：把某天的计数器抬到「至少 serial」。
+   * 背景：R-1b 选 C 之后，改日期会把同一个流水号借到新日期那天复用
+   * （build(kind, 新日期, serial) 不消耗流水）。如果那天已经有别的单领到同号，
+   * 两张单就会撞号。所以借号的同时必须占位。
+   * 只抬不降：max(当前值, serial)，已经更大的计数器绝不回退（回退=给当天新单发旧号）。 */
+  function reserveSerial(kind, day, serial) {
+    const want = Number(serial);
+    if (!Number.isFinite(want) || want <= 0) return 0;
+    const key = window.YanJieMode.key(`docno:seq:${kind}:${day}`);
+    try {
+      const current = Number(window.localStorage.getItem(key) || '0');
+      const next = Math.max(current, want);
+      window.localStorage.setItem(key, String(next));
+      return next;
+    } catch {
+      return 0;
+    }
+  }
+
+  /* #160 只读：某天已经被占到哪个流水号。不写、不消耗、不推进。
+   * 用途：改日期借号之前先问一句「我这个流水号在那天是不是已经有人用了」，
+   * 用过了就不能借，否则两张单同一天同号（真撞号，不是占位问题）。 */
+  function peekSerial(kind, day) {
+    const key = window.YanJieMode.key(`docno:seq:${kind}:${day}`);
+    try {
+      return Number(window.localStorage.getItem(key) || '0') || 0;
+    } catch {
+      return 0;
+    }
+  }
+
   /** kind: 'Q' 报价单 / 'PI' 形式发票；serial 传了就用它重排，不传才消耗新流水号 */
   function build(kind, date, serial) {
     const conf = read();
@@ -91,5 +122,5 @@
     } catch {}
   }
 
-  window.YanJieDocNo = { read, save, build, signature, nextSerial, announce, dateKey };
+  window.YanJieDocNo = { read, save, build, signature, nextSerial, reserveSerial, peekSerial, announce, dateKey };
 })();
