@@ -70,10 +70,14 @@
       kind: 'quote',
       label: '报价单',
       buyer: data.customer || '',
-      buyerAddress: '',
+      /* #153：这三项此前写死空串（#101 的同型遗留——那次只修了装运港）。
+       * 表单能填、纸面能印（quote.js:2154-2157），但检查器恒读到空，
+       * 于是 AI 复核如实报「买方地址为空」，Racyn 的原话是「这里都有啊」。
+       * 联系人一项本来就是真值（data.contact），它报「联系人误填邮箱」是对的，不动。 */
+      buyerAddress: data.buyerAddress || '',
       buyerContact: data.contact || '',
-      buyerPhone: '',
-      buyerEmail: '',
+      buyerPhone: data.buyerPhone || '',
+      buyerEmail: data.buyerEmail || '',
       items,
       currency: data.currency || 'USD',
       subtotal: round2(computed.subtotal),
@@ -100,6 +104,14 @@
       date: data.date || '',
       validityDays: num(data.validityDays),
       validUntil: computed.validUntil || '',
+      /* #153：compact():505-506 要发付款与交期，但报价单模型此前没有这两个键，
+       * 于是 AI 收到 undefined，报「缺付款条款」。纸面与表单都有值（quote.js:584-585）。 */
+      payment: data.payment || '',
+      delivery: data.delivery || '',
+      /* #153：卖方五项此前只有 piModel() 读（:58-59），报价单模型没有，
+       * compact() 也就无从发送，AI 无法判断公司名/地址有没有落下。
+       * 与 piModel 同构，直接复用同一个 getSellerProfile()。 */
+      seller: window.QuoteApp?.getSellerProfile?.() || {},
       rate: num(computed.rate),
       grossProfit: computed.grossProfit,
       grossMargin: computed.grossMargin,
@@ -292,12 +304,12 @@
       if (blank(model.portDestination)) {
         out.push(issue('warn', '目的港未填', 'CIF/CFR 的价格构成依赖目的港', '#quoteDestination'));
       }
-      /* #101：这里原来直接 return，导致下面那段「装运港未填」对报价单**从不执行**——
-       * 这就是「界面上没有装运港控件」之外的第二层原因：即便加了控件、填了值，
-       * 告警也不会出现/消失，因为规则根本没跑到。判据与第 317 行完全一致，不是新规则。 */
-      if (blank(model.portLoading)) {
-        out.push(issue('warn', '装运港未填', '提单与报关都要用', '#quotePortLoading'));
-      }
+      /* #153：此处原有「装运港未填」规则（#101 加进来让它对报价单生效），已按
+       * Racyn 2026-12-09 的裁定删除。理由是他裁定报价单**不印**装运港：
+       * 纸面港口只有 Port of Destination（quote.js:2273），装运港真正上纸面是在 PI。
+       * 该规则的文案「提单与报关都要用」对报价单本身也不成立——报价单不参与报关。
+       * 装运港字段、草稿持久化、FOB 条款提示都保留（另有用途），只是不再因它告警。
+       * PI 侧的同类规则（下方 portLoading 分支）不动。 */
       return;
     }
     const email = model.buyerEmail || '';
@@ -353,20 +365,96 @@
     if (!num(model.measurement)) out.push(issue('warn', '体积未填', '散杂货与拼箱按体积计费', '[data-doc-field="measurement"]'));
   }
 
+  /* ---------------- 单号判据：由生成器口径构造，不写死 ---------------- */
+
+  /* #156：旧判据把格式写死成 `WANCHI-Q-YYYYMMDD-NNN`（`:371`/`:379`），
+   * 于是设置里前缀留空、关掉分隔符、流水 2 位时，`docno.build()` 造出的合法号
+   * `Q2026120906` 被判「不是标准格式」。生成器没错，是判据写死了。
+   *
+   * 现按 YanJieDocNo.read() 的前缀/分隔符/流水位数构造判据，让
+   * 「检查器认可的格式」与「build() 实际产出的格式」由构造保证一致，
+   * 不再靠人肉同步两处。依据：Racyn 2026-12-10 裁定——配置说了算，放宽检查器；
+   * 接受空前缀、无分隔符、2–4 位流水，只拦完全空号（外加日期段、流水号两条实质缺陷）。
+   *
+   * 两条边界写清楚，免得以后被「顺手收紧」改回去：
+   *   1. 流水位数**下界取 2、上界不设**。build() 自己也没有上界（serial 过 9999 就是 5 位）；
+   *      给判据加一个生成器没有的上界，就又造出「造得出、判不过」的组合。
+   *   2. 前缀按字面转义，用户把前缀设成 `.` 或 `(` 不会把正则撑破。
+   */
+  function docNoRule(kind) {
+    let conf = {};
+    try {
+      conf = (window.YanJieDocNo && typeof window.YanJieDocNo.read === 'function' && window.YanJieDocNo.read()) || {};
+    } catch {
+      conf = {};
+    }
+    const prefix = String(conf.prefix == null ? '' : conf.prefix).trim();
+    // 与 build() 同一判据：conf.dash 为真才加分隔符；read() 缺失时按默认 true
+    const dash = conf.dash === undefined ? true : Boolean(conf.dash);
+    const sep = dash ? '-' : '';
+    const pad = Math.max(2, Math.min(4, Number(conf.padding) || 3));
+    const esc = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const head = prefix ? `${esc(prefix)}${sep}` : '';
+    return {
+      sep,
+      prefix,
+      // 示例串只用于告警文案，与 build() 同构：prefix + kind + 日期 + 流水
+      sample: [prefix, kind, '20261209', '6'.padStart(pad, '0')].filter(Boolean).join(sep),
+      exact: new RegExp(`^${head}${esc(kind)}${sep}\\d{8}${sep}\\d{2,}$`, 'i'),
+    };
+  }
+
+  /* 取「类型标记之后的纯数字」。用 lastIndexOf：前缀里万一含 Q/PI 也不会取错段。 */
+  function docNoDigits(no, kind) {
+    const text = String(no || '').toUpperCase();
+    const mark = String(kind).toUpperCase();
+    const at = text.lastIndexOf(mark);
+    if (at < 0) return '';
+    return text.slice(at + mark.length).replace(/[^0-9]/g, '');
+  }
+
+  /* 不合规时的诊断。三条必须仍然拦：日期段不是 8 位、日期不成立、流水为 0。
+   * 标题保持「<X>单号不是标准格式」不变——打包态断言 `doc-check-quote`
+   * （electron/main.js:4949-4950）按这个标题字符串判定，标题一改门禁就假红。 */
+  function docNoIssues(no, kind, label, target) {
+    const rule = docNoRule(kind);
+    if (rule.exact.test(no)) return [];
+
+    const digits = docNoDigits(no, kind);
+    const day = digits.length >= 8 ? digits.slice(0, 8) : '';
+    const serial = digits.length > 8 ? digits.slice(8) : '';
+    const why = [];
+
+    if (!day) {
+      why.push(`日期段不是 8 位 YYYYMMDD（当前只有 ${digits.length} 位数字）`);
+    } else {
+      const hit = /^(\d{4})(\d{2})(\d{2})$/.exec(day);
+      const valid = hit && Number(hit[2]) >= 1 && Number(hit[2]) <= 12 && Number(hit[3]) >= 1 && Number(hit[3]) <= 31;
+      if (!valid) why.push(`日期段 ${day} 不是合法日期`);
+    }
+    if (!serial) why.push('缺流水号');
+    else if (/^0+$/.test(serial)) why.push(`流水号为 0（${serial}）`);
+
+    if (rule.prefix && String(no).toUpperCase().indexOf(rule.prefix.toUpperCase()) !== 0) {
+      why.push(`前缀应为「${rule.prefix}」`);
+    }
+    if (!why.length) {
+      // 号本身念得通，剩下的只能是分隔符/段数跟当前规则不符
+      why.push(`与当前规则的分隔符不一致（当前分隔符「${rule.sep || '无'}」）`);
+    }
+    return [issue('warn', `${label}不是标准格式`, `${why.join('；')}。按当前设置的示例：${rule.sample}；实际「${no}」`, target)];
+  }
+
   function checkDocNumbers(model, out) {
     if (model.kind === 'pi') {
       if (blank(model.piNo)) out.push(issue('error', 'PI 单号未生成', '导出文件按单号命名，便于检索', '#piNo'));
-      else if (!/^(WANCHI-?)?PI-?\d{8}-?\d{3}$/i.test(model.piNo)) {
-        out.push(issue('warn', 'PI 单号不是标准格式', '建议 WANCHI-PI-YYYYMMDD-NNN，客户回头查附件时好认', '#piNo'));
-      }
+      else docNoIssues(model.piNo, 'PI', 'PI 单号', '#piNo').forEach((row) => out.push(row));
       return;
     }
     if (model.kind === 'quote') {
       const no = model.quoteNo || '';
       if (blank(no)) out.push(issue('error', '报价单号未生成', '导出与回查都靠这个号', '#quoteNo'));
-      else if (!/^(WANCHI-?)?Q-?\d{8}-?\d{3}$/i.test(no)) {
-        out.push(issue('warn', '报价单号不是标准格式', '建议 WANCHI-Q-YYYYMMDD-NNN', '#quoteNo'));
-      }
+      else docNoIssues(no, 'Q', '报价单号', '#quoteNo').forEach((row) => out.push(row));
       return;
     }
     if (blank(model.invoiceNo)) out.push(issue('error', '发票号未填', '发票、装箱单、汇票都要引用同一个发票号', '[data-doc-field="invoiceNo"]'));
@@ -478,6 +566,13 @@
   /* ---------------- AI ---------------- */
 
   function compact(model) {
+    /* #153 卖方五项：compact() 此前一个卖方字段都没发，AI 看不到公司名/地址，
+     * 也就无从判断「该有的字段有没有落下」。三张单的 seller 来源不同
+     * （quoteModel / piModel 取 getSellerProfile，出口单据取 snapshot），统一在这里读。 */
+    const seller = model.seller || {};
+    const sellerName = seller.company || seller.companyEn || '';
+    const sellerAddr = seller.address || seller.addressEn || '';
+    const sellerFilled = Boolean(sellerName || sellerAddr || seller.contact || seller.phone || seller.email);
     return {
       单据类型: model.label,
       单号: model.piNo || model.invoiceNo || '',
@@ -499,7 +594,26 @@
         折扣: round2(model.discount),
       },
       ...(model.rate ? { 汇率: `${model.currency} 1 = ${model.rate} CNY` } : {}),
+      /* #153 有效期：三张单的模型都算了有效期（quoteModel:101-102 / piModel:57），
+       * 但 compact() 一个字段都没发，于是「有效期填了 7 天」在 AI 眼里是空的，
+       * Racyn 看到的就是「缺有效期」。出口单据没有这个概念，空则整组不发。 */
+      ...(Number(model.validityDays) > 0 || model.validUntil
+        ? { 有效期: num(model.validityDays), 有效期至: model.validUntil || '' }
+        : {}),
       买方: { 名称: model.buyer, 地址: model.buyerAddress, 联系人: model.buyerContact, 电话: model.buyerPhone, 邮箱: model.buyerEmail },
+      /* 卖方空则整块不发：出口单据的 snapshot 未必带 seller，
+       * 无条件发空串会让 AI 凭空多报一条「卖方未填」。 */
+      ...(sellerFilled
+        ? {
+            卖方: {
+              名称: sellerName,
+              地址: sellerAddr,
+              联系人: seller.contact || '',
+              电话: seller.phone || '',
+              邮箱: seller.email || '',
+            },
+          }
+        : {}),
       装运港: model.portLoading,
       目的港: model.portDestination,
       付款: model.payment,
