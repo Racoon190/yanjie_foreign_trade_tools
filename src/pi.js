@@ -141,6 +141,10 @@
       placeOfShipmentLabel: '装运地',
       destinationLabel: '目的地',
       piCommentLabel: 'PI 备注',
+      /* #149 纸面修订行。中英两版原样印这两句，四语从 terms.json「PI 字段」取
+       *（同键同值不另存一份，口径 §2.5）。 */
+      revisionNoLabel: '修订号',
+      revisionDateLabel: '修订日期',
       depositRow: '定金',
       balanceRow: '尾款',
       bookingRow: '订金',
@@ -232,6 +236,8 @@
       placeOfShipmentLabel: 'Place of Shipment',
       destinationLabel: 'Destination',
       piCommentLabel: 'PI COMMENT',
+      revisionNoLabel: 'Revision No.',
+      revisionDateLabel: 'Revision Date',
       depositRow: 'DEPOSIT',
       balanceRow: 'FINAL PAYMENT',
       bookingRow: 'PREPAYMENT',
@@ -429,6 +435,16 @@
   let previewLanguage = 'en';
   let itemCounter = 0;
   let saveTimer = null;
+  /* #146 本次导出动作定下的修订号。
+   * 只在 buildPdfHtml → paperPiNo / exportBaseName 期间有值，动作结束后立刻清空：
+   * 放在 state 之外，是因为 bump 的写回必须等导出成功（失败或取消不能烧号），
+   * 而纸面与文件名又必须提前拿到同一个号。 */
+  let exportRevNo = null;
+  /* #149 本次导出要印在修订行上的日期。与 exportRevNo 同寿命：
+   * commitExport 要等导出成功才写 revisionDate，纸面不能等它，所以日期也在这里定一次。
+   * keep（内容没变）沿用已有修订日；init / bump 就是今天——否则同一张单会印出
+   * 「R2 + 上一版的日期」，客户按日期追溯就错一位。 */
+  let exportRevDate = '';
 
   /* ---------------- 基础工具 ---------------- */
 
@@ -579,6 +595,7 @@
       // 单号规则指纹与流水号：设置里改前缀/位数/连字符后，未定稿的单号按新规则重排
       docNoSig: '',
       docNoSerial: 0,
+      docNoIssued: '',
       docNoManual: false,
       date: today(),
       validityDays: 15,
@@ -628,6 +645,14 @@
       documents: defaultDocuments('FOB'),
       warranty: '12 个月或 20,000 公里，以先到为准',
       remarks: '',
+      /* #146 修订态：基号 piNo 逐字不动，后缀由 YanJieRevision.displayNo() 派生。
+       * 老草稿没有这五个键 → 取这里的默认值（false / 0 / '' / null / ''），
+       * 打开不报错、不换号、不带后缀。 */
+      revisionEnabled: false,
+      revisionNo: 0,
+      revisionDate: '',
+      revisionIssued: null,
+      revisionSourceNo: '',
     };
   }
 
@@ -644,6 +669,9 @@
       merged.items = Array.isArray(raw.items) && raw.items.length
         ? raw.items.map((item) => newItem(item))
         : base.items;
+      // #146 老草稿补齐修订字段：{...base} 已给出默认值，这里再做一次类型收口，
+      // 防止历史草稿里躺着手改过的字符串/负数导致 R 号变 NaN。
+      if (window.YanJieRevision) window.YanJieRevision.normalize(merged);
       return merged;
     } catch {
       return base;
@@ -693,6 +721,13 @@
       return piState.piNo;
     }
     if (piState.docNoManual && piState.piNo) return piState.piNo;
+    /* #160（R-1b 选 C）：导出成功过一次就冻结 —— 号已开到客户手里，改日期、改规则
+     * 都不许再动它。手改号仍优先（上一行）。老草稿无 docNoIssued → 空串 → 未导出。 */
+    const issued = String(piState.docNoIssued || '').trim();
+    if (issued) {
+      if (piState.piNo !== issued) piState.piNo = issued;
+      return piState.piNo;
+    }
     const sig = D.signature();
     // 升级上来的老草稿只有号、没有指纹：先把当前规则认下来，打开时不能悄悄改名
     if (!force && piState.piNo && !piState.docNoSig) {
@@ -707,6 +742,34 @@
     piState.piNo = D.build('PI', piState.date, piState.docNoSerial);
     piState.docNoSig = sig;
     return piState.piNo;
+  }
+
+  /* #146 纸面用的显示号。
+   * 只读 piState，不改它；且**只在本单据的 state 上派生**（#101 先例：三张单不共享 state）。
+   * 注意不要写成 piState.piNo = displayNo(...)：基号一旦带后缀存回去，
+   * ensurePiNo() 命中 docNoManual 分支就永远原样返回，而规则变更分支又会被 build() 覆盖，
+   * 同一个字段两种行为会打架（CALIBER §1.5 第三条）。 */
+  function paperPiNo() {
+    const base = piState.piNo || '';
+    if (exportRevNo != null) return `${base}-R${exportRevNo}`;
+    const R = window.YanJieRevision;
+    if (!R) return base;
+    return R.displayNo(base, piState);
+  }
+
+  /* #149 纸面修订行要印的两项（口径 §2.1：只印修订号与修订日期）。
+   * 未开启修订 → 返回 null，调用方整行不渲染（口径 §2.4 零痕迹）：
+   * 不输出空 tr、不印「—」、不印「未修订」。 */
+  function paperRevision() {
+    const state = piState;
+    if (!state || state.revisionEnabled !== true) return null;
+    const R = window.YanJieRevision;
+    const no = exportRevNo != null ? exportRevNo : R ? R.activeNo(state) : 0;
+    if (!(no > 0)) return null;
+    const stored = String(state.revisionDate || '').trim();
+    const iso = R && typeof R.localDateISO === 'function' ? R.localDateISO() : '';
+    const date = exportRevDate || stored || iso;
+    return { no: Math.floor(no), date };
   }
 
   /* ---------------- 计算 ---------------- */
@@ -1419,7 +1482,9 @@
       piState.countryDestination ||
       '';
 
-    const piNoHtml = escapeHtml(piState.piNo || '—');
+    /* #146 纸面单号与导出文件名同源：都走 YanJieRevision.displayNo()。
+     * 未开启修订时它原样返回基号，纸面逐字不变。 */
+    const piNoHtml = escapeHtml(paperPiNo() || '—');
 
     const sellerBlock =
       `<b>${escapeHtml(seller.company)}</b>` +
@@ -1553,6 +1618,23 @@
           })
         : '';
 
+    /* #149 修订行：口径 §2.3 定的位置是「paper-idbox 之后、sections.grid 之前，单独一行 grid」。
+     * 不改 idbox 的 rowspan=6（右列 PI NO./DATE/VALIDITY 已占满 r2-r4，塞第 4 个 key 要重排整个
+     * 身份箱），单独一行还有个附带好处：未修订时就是一个 null，整行连 tr 都不会生成。
+     *
+     * 值：修订号印 `R1`（与单号后缀 -R1 逐字一致），日期印 ISO（六语同形，不本地化——
+     * 09/12 与 12/09 在英美客户之间必然读反）。 */
+    const revision = paperRevision();
+    const revisionGrid =
+      revision && window.YanJieSections && window.YanJieSections.grid
+        ? window.YanJieSections.grid([
+            {
+              left: { label: L.revisionNoLabel, html: escapeHtml(`R${revision.no}`) },
+              right: { label: L.revisionDateLabel, html: escapeHtml(revision.date || '—') },
+            },
+          ])
+        : '';
+
     return `
       <header class="paper-header">
         <div class="paper-brand">
@@ -1574,6 +1656,8 @@
       </p>
 
       ${buyerIdentity}
+
+      ${revisionGrid}
 
       ${piState.showRemarks !== false && piState.remarks
         ? `<p class="paper-band">${escapeHtml(L.piCommentLabel)}</p><p class="paper-band-body">${escapeHtml(tr(piState.remarks, language))}</p>`
@@ -1946,7 +2030,7 @@
   <html lang="${L.htmlLang}" dir="${I18N ? I18N.dirOf(language) : 'ltr'}">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(piState.piNo || 'PI')} · ${escapeHtml(L.title)}</title>
+<title>${escapeHtml(paperPiNo() || 'PI')} · ${escapeHtml(L.title)}</title>
 <style>${pdfStyles()}${window.YANJIE_PAPER_CSS || ''}
       </style>
 </head>
@@ -1956,7 +2040,10 @@ ${buildPaperHtml(language)}
 </html>`;
   }
 
-  function exportBaseName(language) {
+  /* 文件名里的单号段用「本次导出动作定下的显示号」。
+   * 不直接读 piState 派生：bump 要等到导出**成功后**才写回 state，
+   * 若这里读 state，文件名会拿到旧号而纸面拿到新号。 */
+  function exportBaseName(language, displayNo) {
     const buyer = (tr(piState.buyer, language) || L.buyerShort)
       .replace(/[\\/:*?"<>|]/g, ' ')
       .trim();
@@ -1964,7 +2051,9 @@ ${buildPaperHtml(language)}
     // 定金/订金两种性质的 PI 必须能区分文件名：否则先后导出会互相覆盖，
     // 客户拿到的可能是另一套法律条款的那一版。
     const modeTag = piState.depositRefundable === true ? 'PRE' : 'DEP';
-    return `${piState.piNo || 'PI'}-${buyer}-${suffix}-${modeTag}.pdf`;
+    // -R{n} 紧跟身份段（单号段）之后，买方才在其后（CALIBER §1.3）
+    const noSegment = displayNo || paperPiNo();
+    return `${noSegment || 'PI'}-${buyer}-${suffix}-${modeTag}.pdf`;
   }
 
   function validateForExport() {
@@ -2009,13 +2098,40 @@ ${buildPaperHtml(language)}
       notify(`该语言词表未完成（${detail}），已阻止导出以免中英混排`);
       return { ok: false, reason: 'I18N_INCOMPLETE', blocked };
     }
-    const documents = languages.map((language) => ({
-      html: buildPdfHtml(language),
-      fileName: exportBaseName(language),
-    }));
+    /* #146 定版只算一次：prepareExport 在**动作开始时**取样内容指纹，
+     * 本次动作内所有语种复用同一个号（中英同号，CALIBER §1.4 第 2 条）。
+     * 写回放在导出成功之后：取消或失败不烧号。 */
+    const Revision = window.YanJieRevision;
+    const prepared = Revision ? Revision.prepareExport(piState) : null;
+    exportRevNo = prepared && prepared.enabled ? prepared.no : null;
+    /* 纸面修订日期与号同源同寿命：keep 沿用已有修订日，init / bump 是今天。
+     * 不能等 commitExport——它在导出成功之后才写，纸面先生成。 */
+    exportRevDate =
+      prepared && prepared.enabled
+        ? prepared.mode === 'keep'
+          ? String(piState.revisionDate || '') || (Revision.localDateISO ? Revision.localDateISO() : '')
+          : Revision.localDateISO
+            ? Revision.localDateISO()
+            : ''
+        : '';
     try {
+      const documents = languages.map((language) => ({
+        html: buildPdfHtml(language),
+        fileName: exportBaseName(language, paperPiNo()),
+      }));
       const result = await window.desktop.exportQuotePdf({ documents });
       if (result?.canceled) return result;
+      if (prepared && result && result.canceled !== true && result.ok !== false) {
+        Revision.commitExport(piState, prepared);
+        saveNow();
+      }
+      /* #160：PI 导出成功提交 = 号已发出，写快照冻结（取消/失败进不到这里）。 */
+      if (result && result.canceled !== true && result.ok !== false && piState.piNo) {
+        if (piState.docNoIssued !== piState.piNo) {
+          piState.docNoIssued = piState.piNo;
+          saveNow();
+        }
+      }
       const folder = String(result.files?.[0]?.path || '').replace(/[\\/][^\\/]+$/, '');
       const folderName = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : '';
       notify(`已导出 PI PDF（${result.files?.length || 0} 个文件${folderName ? ' → ' + folderName : ''}）`, {
@@ -2025,6 +2141,10 @@ ${buildPaperHtml(language)}
     } catch (error) {
       notify(error.message || '导出失败');
       return { ok: false, error: String(error && error.message) };
+    } finally {
+      // 动作结束必须清空：否则屏幕上的纸面会一直停在「本次导出的号」上
+      exportRevNo = null;
+      exportRevDate = '';
     }
   }
 
@@ -2133,10 +2253,35 @@ ${buildPaperHtml(language)}
         if (key === 'piNo') piState.docNoManual = true;
         if (key === 'payment') piState.paymentManual = true;
         // 改了开立日期，单号里的日期段跟着换
+        /* #160（R-1b 选 C）：改开立日期不再烧号。
+         *   已导出 → 号冻死，只换日期；未导出且有流水 → 沿用同一流水只换日期段
+         *   并占位（防同日新单撞号）；未导出且无流水（老草稿）→ 维持原行为。 */
         if (key === 'date' && !piState.docNoManual) {
-          piState.docNoSerial = 0;
-          const next = ensurePiNo(true);
-          if (els.piNo) els.piNo.value = next;
+          const D0 = window.YanJieDocNo;
+          const frozen = String(piState.docNoIssued || '').trim();
+          if (frozen) {
+            piState.piNo = frozen;
+            if (els.piNo) els.piNo.value = frozen;
+          } else if (D0 && piState.docNoSerial) {
+            /* 同报价单：目标日已经占到这个流水号就不能借，改领新号（防同日撞号）。
+             * `already` 是同一件事的另一面：日期控件一次选择会同时抛 input 与 change，
+             * 第二遍必须认出「这个占位是我自己刚写的」，否则会白烧一个流水。 */
+            const day = D0.dateKey(piState.date);
+            const want = Number(piState.docNoSerial) || 0;
+            const cand = want > 0 ? D0.build('PI', piState.date, want) : '';
+            const already = Boolean(cand) && String(piState.piNo || '') === cand;
+            const taken = typeof D0.peekSerial === 'function' ? D0.peekSerial('PI', day) : 0;
+            const serial = want > 0 && (already || taken < want) ? want : D0.nextSerial('PI', day);
+            piState.docNoSerial = serial;
+            D0.reserveSerial('PI', day, serial);
+            piState.piNo = D0.build('PI', piState.date, serial);
+            piState.docNoSig = D0.signature();
+            if (els.piNo) els.piNo.value = piState.piNo;
+          } else {
+            piState.docNoSerial = 0;
+            const next = ensurePiNo(true);
+            if (els.piNo) els.piNo.value = next;
+          }
         }
         renderComputed();
         scheduleSave();
@@ -2414,6 +2559,32 @@ ${buildPaperHtml(language)}
     getTab: () => (elementCache?.panes.find((pane) => !pane.hidden)?.dataset.quotePane || 'quote'),
     getData: () => JSON.parse(JSON.stringify(piState)),
     getComputed: () => computePi(),
+    /* #146 修订态的业务入口（#148 的开关最终调这里，不自己改 state）：
+     * patch = { enabled: true|false, sourceNo?: string, reset?: true }
+     * 返回 { enabled, no, date, display }，display 是当前纸面该印的单号。 */
+    getRevision: () => ({
+      enabled: piState.revisionEnabled === true,
+      no: piState.revisionNo || 0,
+      date: piState.revisionDate || '',
+      display: paperPiNo(),
+    }),
+    setRevision: (patch = {}) => {
+      const R = window.YanJieRevision;
+      if (!R) return null;
+      if (patch.reset === true) R.reset(piState);
+      if (patch.enabled === true) R.enable(piState, { sourceNo: patch.sourceNo });
+      else if (patch.enabled === false) R.disable(piState);
+      R.normalize(piState);
+      renderComputed();
+      renderPreview();
+      saveNow();
+      return {
+        enabled: piState.revisionEnabled === true,
+        no: piState.revisionNo || 0,
+        date: piState.revisionDate || '',
+        display: paperPiNo(),
+      };
+    },
     setData: (patch = {}) => {
       piState = { ...piState, ...patch };
       if (Array.isArray(patch.items)) piState.items = patch.items.map((item) => newItem(item));
