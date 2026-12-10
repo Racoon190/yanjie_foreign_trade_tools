@@ -85,6 +85,22 @@ contextBridge.exposeInMainWorld('Extern', {
   health: () => ipcRenderer.invoke('extern:health'),
 });
 
+/* 插件管理面（#178）。刻意与 `desktop` 分开暴露：
+ * 设置页用 `window.pluginApi` 管插件；插件自己的 ui.js 跑在无 allow-same-origin 的 iframe 里，
+ * 既拿不到 `desktop` 也拿不到这里（契约 §5「不转发任何 IPC 名」）。 */
+contextBridge.exposeInMainWorld('pluginApi', {
+  list: (options) => ipcRenderer.invoke('plugin:list', options || {}),
+  toggle: (id, enabled) => ipcRenderer.invoke('plugin:toggle', { id, enabled }),
+  install: (sourcePath) => ipcRenderer.invoke('plugin:install', { sourcePath }),
+  update: (sourcePath) => ipcRenderer.invoke('plugin:update', { sourcePath }),
+  reload: (id) => ipcRenderer.invoke('plugin:reload', { id }),
+  uninstall: (id, keepData) => ipcRenderer.invoke('plugin:uninstall', { id, keepData: Boolean(keepData) }),
+  pickSource: (mode) => ipcRenderer.invoke('plugin:pickSource', { mode: mode === 'dir' ? 'dir' : 'zip' }),
+  /* 只做 storage 四件事；ui.js 的键值经渲染侧加载器转到这里，不直接给插件任何 IPC。 */
+  storage: (payload) => ipcRenderer.invoke('plugin:storage', payload || {}),
+  onChanged: (callback) => subscribe('plugin:changed', callback),
+});
+
 contextBridge.exposeInMainWorld('deepseekApi', {
   getConfig: () => ipcRenderer.invoke('deepseek:config'),
   saveConfig: (payload) => ipcRenderer.invoke('deepseek:save-config', payload),

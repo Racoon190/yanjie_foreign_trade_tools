@@ -26,6 +26,7 @@ const templateAi = require('./template-ai');
 const { translateTexts, configureTranslation } = require('./translate');
 const externLayer = require('./extern'); // 港口拥堵 / 特殊事件 / HS / 船期估算，契约见 EXTERN-CONTRACT.md
 const importParse = require('./import-parse'); // 导入来件 → 候选字段（#147），口径见 audit/caliber-rev-import/CALIBER.md
+const pluginHostModule = require('./plugin-host'); // 插件宿主（#178），契约见 audit/caliber-plugin/CALIBER.md
 const fs = require('node:fs');
 const os = require('node:os');
 
@@ -2188,7 +2189,110 @@ async function fetchFxRates() {
   return { ok: false, at: Date.now(), error: '汇率接口暂时不可用，请手动填写' };
 }
 
+/* ---------------- 插件宿主（#178） ----------------
+ * 契约唯一事实源：audit/caliber-plugin/CALIBER.md（#177 定稿）。
+ * 这一段只做「通道 → 宿主方法」的接线与入参护栏；校验、vm 加载、落盘、回滚全在
+ * electron/plugin-host.js 里。别把校验逻辑抄到这里来——两份校验一定会漂移。
+ */
+let pluginHost = null;
+let pluginReady = null;
+
+function registerPluginIpc() {
+  pluginHost = new pluginHostModule.PluginHost({
+    pluginsDir: path.join(app.getPath('userData'), 'plugins'),
+    onChanged: (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plugin:changed', payload);
+    },
+    dialog: { showOpenDialog: (options) => dialog.showOpenDialog(mainWindow || undefined, options) },
+  });
+  /* 启动加载不挡开窗：单插件 activate 最多等 3 秒，串起来能把开窗拖到十几秒。
+   * plugin:list 会先 await 这个 promise，所以「列表暂时为空」不会被误读成「插件没装上」。 */
+  pluginReady = pluginHost.init().catch((error) => {
+    console.error('[plugin] init 失败：' + String((error && error.message) || error));
+    return { ok: false, code: 'INTERNAL', reason: String((error && error.message) || error), plugins: [] };
+  });
+
+  /* 契约 §4「统一前置校验」：第一行校验来源，不合法直接抛，不静默返回空结果。
+   * 入库参数错误一律 BAD_ARGS；宿主内部异常一律 INTERNAL + 原因原文。 */
+  const handle = (channel, run) =>
+    ipcMain.handle(channel, async (event, payload) => {
+      if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Unauthorized');
+      try {
+        return await run(payload && typeof payload === 'object' ? payload : {});
+      } catch (error) {
+        return pluginHostModule.fail('INTERNAL', String((error && error.message) || error));
+      }
+    });
+  const needId = (payload) =>
+    typeof payload.id === 'string' && payload.id ? '' : '缺少插件 id';
+
+  handle('plugin:list', async (payload) => {
+    await pluginReady;
+    return pluginHost.list({ withSource: payload.withSource === true });
+  });
+
+  handle('plugin:toggle', async (payload) => {
+    const bad = needId(payload);
+    if (bad) return pluginHostModule.fail('BAD_ARGS', bad);
+    if (typeof payload.enabled !== 'boolean') return pluginHostModule.fail('BAD_ARGS', 'enabled 必须是布尔');
+    await pluginReady;
+    return pluginHost.toggle(payload.id, payload.enabled);
+  });
+
+  handle('plugin:install', async (payload) => {
+    if (typeof payload.sourcePath !== 'string' || !payload.sourcePath) {
+      return pluginHostModule.fail('BAD_ARGS', '缺少插件来源路径');
+    }
+    await pluginReady;
+    return pluginHost.install(payload.sourcePath);
+  });
+
+  handle('plugin:update', async (payload) => {
+    if (typeof payload.sourcePath !== 'string' || !payload.sourcePath) {
+      return pluginHostModule.fail('BAD_ARGS', '缺少插件来源路径');
+    }
+    await pluginReady;
+    return pluginHost.update(payload.sourcePath);
+  });
+
+  handle('plugin:reload', async (payload) => {
+    const bad = needId(payload);
+    if (bad) return pluginHostModule.fail('BAD_ARGS', bad);
+    await pluginReady;
+    return pluginHost.reload(payload.id);
+  });
+
+  handle('plugin:uninstall', async (payload) => {
+    const bad = needId(payload);
+    if (bad) return pluginHostModule.fail('BAD_ARGS', bad);
+    await pluginReady;
+    return pluginHost.uninstall(payload.id, payload.keepData === true);
+  });
+
+  handle('plugin:pickSource', async (payload) => {
+    await pluginReady;
+    return pluginHost.pickSource(payload.mode === 'dir' ? 'dir' : 'zip');
+  });
+
+  /* 契约 §4 只有八条，但 §3.1 的 storage 落点在主进程（`<插件目录>/data/`）——
+   * 渲染侧 iframe 里的 ui.js 要把键值送过来必须有传输通道，否则 storage 权限无法实现。
+   * 这是第 9 条，语义与其余通道一致（{ok, code, reason}），只做 storage 四件事，不转发任何 IPC 名。 */
+  handle('plugin:storage', async (payload) => {
+    const bad = needId(payload);
+    if (bad) return pluginHostModule.fail('BAD_ARGS', bad);
+    const op = String(payload.op || '');
+    if (!['get', 'set', 'remove', 'keys'].includes(op)) {
+      return pluginHostModule.fail('BAD_ARGS', '未知存储操作：' + op);
+    }
+    await pluginReady;
+    const record = pluginHost.find(payload.id);
+    if (!record) return pluginHostModule.fail('NOT_FOUND', `没有找到插件 ${payload.id}`);
+    return pluginHost.storageOp(record, op, payload.key, payload.value);
+  });
+}
+
 function registerIpc() {
+  registerPluginIpc();
   ipcMain.on('win:minimize', () => mainWindow?.minimize());
   ipcMain.on('win:toggle-maximize', () => {
     if (!mainWindow) return;
@@ -8087,6 +8191,13 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   saveWindowState();
+  /* 插件运行时（vm 里的定时器）要在进程被杀之前收干净，否则会跟着退出码一起消失，
+   * 日志里看不出是谁没关。shutdown 自己兜异常，不挡退出。 */
+  if (pluginHost) {
+    void pluginHost.shutdown().catch((error) => {
+      console.error('[plugin] shutdown 失败：' + String((error && error.message) || error));
+    });
+  }
 });
 
 process.on('uncaughtException', (error) => {
