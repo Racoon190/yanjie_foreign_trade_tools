@@ -6006,6 +6006,14 @@ async function runSmokeTest(win) {
         return tr ? { hidden: tr.hidden, text: (tr.textContent || '').trim() } : { hidden: true, text: '' };
       };
       const setRate = function (v) { rate.value = String(v); fire(rate, 'input'); };
+      /* #231：海运费框的「录入币种」下拉与它的币种标签取词。 */
+      const feeSel = document.getElementById('quoteFreightCurrency');
+      const labelOf = function () {
+        const el = document.getElementById('quoteFreightField');
+        const code = el ? el.querySelector('[data-fx-code]') : null;
+        return code ? code.textContent.trim() : '';
+      };
+      const setFeeCcy = function (code) { if (!feeSel) return; feeSel.value = code; fire(feeSel, 'change'); };
 
       term.value = 'CIF'; fire(term, 'change');
       await wait(300);
@@ -6038,12 +6046,10 @@ async function runSmokeTest(win) {
          * updateFxLabels() 按「录入币种」或报价币种回填。旧断言找的 「.quote-currency-code」
          * 这个 class 已经不存在，于是 label 恒为空、本项恒红 —— 是断言过时，不是产品缺陷。
          * 用 data 属性定位，不绑 class 名，下次改名不会再假红。 */
-        label: (function () {
-          const el = document.getElementById('quoteFreightField');
-          const code = el ? el.querySelector('[data-fx-code]') : null;
-          return code ? code.textContent.trim() : '';
-        })(),
-      };
+         label: labelOf(),
+         /* #231：此刻录入币种下拉的选中值。'' = 跟随报价币种。 */
+         selectValue: feeSel ? feeSel.value : '(无下拉)',
+       };
 
       // 抽掉 EUR 汇率：不得写入、不得出现「已同步」、输入框要解锁
       const feeBeforeMissing = Number(A.getData().fees.freight);
@@ -6066,11 +6072,35 @@ async function runSmokeTest(win) {
       setRate(7.0); await wait(400);
       const back = { fee: Number(A.getData().fees.freight), currency: A.getData().currency };
 
+      /* #231 跟随分支（Racyn 裁定 C：三框补录入币种下拉，标签恒随录入币种，不跟报价币种）。
+       * 放最后做、做完复位：这一段会改报价币种和录入币种，不能污染上面任何一条。 */
+      cur.value = 'EUR'; fire(cur, 'change'); await wait(250);
+      setRate(7.7); await wait(300);
+      setFeeCcy(''); await wait(400);
+      const followLabel = labelOf();
+      setFeeCcy('USD'); await wait(400);
+      const inputCcyLabel = labelOf();
+      cur.value = 'USD'; fire(cur, 'change'); await wait(250);
+      setRate(7.0); await wait(400);
+      const restored = {
+        fee: Number(A.getData().fees.freight),
+        currency: A.getData().currency,
+        label: labelOf(),
+      };
+
       const checks = {
         usdFactor: near(usdCalc.factor, 1) && near(usdFee, usdCalc.total),
         eurConverted: near(eurFee, expected) && near(eur.totalQuoted, expected),
         eurFactor: near(eur.factor, 7 / 7.7),
-        eurLabelFollows: eur.label === 'EUR',
+        /* #231：标签印「这个框声明的录入币种」，不印报价币种。录入币种是 USD 时，把报价币种
+         * 切到 EUR，标签必须仍是 USD —— 框里那 676 就是美元，与运费表 USD/计费吨一致。
+          * 原来那条「label === 'EUR'」等于要求录入币种跟着报价币种走，与 #164 §1 矩阵冲突。 */
+        eurLabelIsInputCcy: eur.label === 'USD' && eur.selectValue === 'USD',
+        feeCcyDropdown: Boolean(feeSel) && feeSel.options.length > 1,
+        followLabelFollowsQuote: followLabel === 'EUR',
+        labelBackToInputCcy: inputCcyLabel === 'USD',
+        restoredAfterCcyProbe: near(restored.fee, usdCalc.total)
+          && restored.currency === 'USD' && restored.label === 'USD',
         eurFxShown: eur.fxRow.hidden === false && eur.fxRow.text.indexOf('≈') >= 0 && eur.fxRow.text.indexOf('EUR') >= 0,
         eurHintShown: eur.fxHintHidden === false && eur.fxHintText.indexOf('折算') >= 0,
         noRateWarnRow: noRate.fxRow.hidden === false && noRate.fxRow.text.indexOf('缺少汇率') >= 0,
@@ -6083,9 +6113,14 @@ async function runSmokeTest(win) {
       return {
         ok: Object.keys(checks).every(function (k) { return checks[k]; }),
         usd: { fee: usdFee, total: usdCalc.total, factor: usdCalc.factor },
-        eur: eur, noRate: noRate, back: back, checks: checks,
-      };
-    })()`
+         eur: eur, noRate: noRate, back: back, checks: checks,
+         ccyProbe: {
+           followLabel: followLabel, inputCcyLabel: inputCcyLabel,
+           restored: restored,
+           hasDropdown: Boolean(feeSel), optionCount: feeSel ? feeSel.options.length : 0,
+         },
+       };
+     })()`
   );
 
   /* 真实 PDF 数页数：printToPDF 输出里每页一个 /Type /Page 对象，页树 /Count 给总页数。

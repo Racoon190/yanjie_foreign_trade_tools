@@ -214,6 +214,15 @@
    * commitExport 在导出成功之后才写 revisionDate，纸面先生成，等不到它。 */
   let exportRevDate = '';
 
+  /* #233 低于成本的放行凭据。Racyn 定的口径：低于成本必须拦，勾「已知低于成本，仍要导出」才放。
+   * 这里存的是**被放行那一刻低于成本行的指纹**，不是布尔值：
+   *   · 只勾一次就会一直放行，等于没有闸。指纹一变（行变了、报价或成本改了、换了单）自动失效，
+   *     必须重新勾 —— 用户改价之后仍低于成本，还得再确认一次。
+   *   · 只活在内存，**不进 quoteState**，所以不会随草稿存盘（#233 约束）。
+   *   · 载入草稿 / 新建时清空（loadFromLibrary、setData、载入默认态三处），重开草稿必为未勾。
+   * 空串 = 没有任何低于成本的行；null = 有低于成本的行但用户没确认。 */
+  let belowCostAck = null;
+
   const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   const numberOr = (value, fallback = 0) => {
     const number = Number(value);
@@ -934,6 +943,63 @@
     if (typeof scheduleSave === 'function') scheduleSave();
     return fxStateOf(field);
   }
+
+  /* #231：四个「录入币种」下拉共用一套选项构造。空值 = 跟随报价币种。
+   * 与 #121 同一条规矩：关闭态只印币种代码，「跟随谁」的解释放 title，
+   * 免得 88px 的下拉把同一行的金额框压窄。
+   *
+   * 位置说明：这几个函数必须在**模块作用域**，不能塞进 bindEvents()。
+   * init() 的顺序是 fillForm() → renderItems() → renderComputed() → bindEvents()，
+   * 而 fillForm() 要调 renderFeeCurrencyOptions()。若把 const 留在 bindEvents 里，
+   * 首次 fillForm 会撞 TDZ（Cannot access before initialization），
+   * 外层 runGuarded 又会把它吞成一条日志 —— 结果是表单只填了一半，页面看着正常。 */
+  function fillCurrencyOptions(select, current, titleText) {
+    if (!select) return;
+    const follow = quoteState.currency;
+    const html = [`<option value="">跟随 ${follow}</option>`]
+      .concat(Object.keys(CURRENCIES).map((code) => `<option value="${code}">${code}</option>`))
+      .join('');
+    /* 内容没变就不重建：innerHTML 重建会把正在展开的下拉关掉，也会丢选中项 */
+    if (select.dataset.rowsKey !== html) {
+      select.innerHTML = html;
+      select.dataset.rowsKey = html;
+    }
+    if (select.value !== current) select.value = current;
+    select.title = titleText;
+  }
+
+  /* 这里必须用模块级的 elementCache，不能用各函数里的局部 `els`
+   * （那些 `const els = elementCache` 是函数内声明，模块作用域取不到）。 */
+  function renderOtherCurrencyOptions() {
+    const sel = elementCache && elementCache.otherCurrency;
+    if (!sel) return;
+    fillCurrencyOptions(
+      sel,
+      (quoteState.otherInput || {}).currency || '',
+      `其他费用的录入币种。选「跟随 ${quoteState.currency}」时随上方「报价币种」变化；选具体币种则固定不随报价币种变。`
+    );
+  }
+
+  /* #231 三个费用框的录入币种下拉（Racyn 裁定：补控件，不改折算链）。
+   * 默认仍是 #164 §1 矩阵的 USD；「跟随」= 空串，标签随报价币种。 */
+  const FEE_CURRENCY_SELECTS = [
+    { field: 'freight', label: '海运费', el: () => elementCache && elementCache.freightCurrency },
+    { field: 'insurance', label: '保险费', el: () => elementCache && elementCache.insuranceCurrency },
+    { field: 'duty', label: '关税／目的港费用', el: () => elementCache && elementCache.dutyCurrency },
+  ];
+  function renderFeeCurrencyOptions() {
+    FEE_CURRENCY_SELECTS.forEach((entry) => {
+      const select = entry.el();
+      if (!select) return;
+      const code = ((quoteState.feesInput || {})[entry.field] || {}).currency || '';
+      fillCurrencyOptions(
+        select,
+        code,
+        `${entry.label}的录入币种。选「跟随 ${quoteState.currency}」时随上方「报价币种」变化；选具体币种则固定不随报价币种变。`
+      );
+    });
+  }
+
   function currentRate() {
     return rateOfIn(frozenRates(), quoteState.currency);
   }
@@ -1760,6 +1826,11 @@
       other: document.getElementById('quoteOther'),
     otherCurrency: document.getElementById('quoteOtherCurrency'),
     otherHint: document.getElementById('quoteOtherHint'),
+    /* #231：三个费用框各自的录入币种下拉。此前只有数据层支持（setInputCurrency 有完整分支），
+     * 界面上没有任何控件 —— 用户拿到人民币运价也无法按 CNY 录，只能当美元填。 */
+    freightCurrency: document.getElementById('quoteFreightCurrency'),
+    insuranceCurrency: document.getElementById('quoteInsuranceCurrency'),
+    dutyCurrency: document.getElementById('quoteDutyCurrency'),
     duty: document.getElementById('quoteDuty'),
     domesticField: document.getElementById('quoteDomesticField'),
     freightField: document.getElementById('quoteFreightField'),
@@ -1893,9 +1964,12 @@
         : quoteState.fees.other;
     }
     if (els.otherCurrency) {
-      const code = (quoteState.otherInput || {}).currency || quoteState.currency;
+      /* #231：这里必须用**原样的** currency（空串 = 跟随），不能退成报价币种。
+       * 退成报价币种会让下拉显示 USD 而 state 是「跟随」—— 又是「显示一个、算一个」。 */
+      const code = (quoteState.otherInput || {}).currency || '';
       if (els.otherCurrency.value !== code) els.otherCurrency.value = code;
     }
+    renderFeeCurrencyOptions();
     if (els.duty) els.duty.value = (quoteState.feesInput.duty || {}).amount || 0;
     els.profit.value = quoteState.profitRate;
     els.discount.value = quoteState.discountRate;
@@ -3034,6 +3108,52 @@
     updateI18nHint();
   }
 
+  /* #233 低于成本的实际行。判据不另写一套：直接从 computeQuote() 的模型里取，
+   * 免得「闸」和「纸面/检查器」各算一份 —— 那正是 #159 的病因（标识和算术各走一条路）。
+   * 行号 = quoteState.items 的位次 +1，与界面上商品行序号同源（computeQuote 用 map 保序）。
+   * 注意：computeQuote 只在 costPerUnit > 0 时才判 belowCost，成本价没填的行永远不算「低于成本」，
+   * 这里照抄同一结果，不自作主张补判。 */
+  function belowCostRows() {
+    /* 与 getComputed() 同一条取数路：先把运费计算器回填进 fees，再算模型。
+     * 漏了这一步，闸里摊销到的成本会比纸面少一截（运费还没进费用池），
+     * 于是「闸说 90 不低于成本、纸面算出 104.74」—— 又是两条路算钱。 */
+    applyFreightCalc();
+    const model = computeQuote();
+    const rows = [];
+    (model.items || []).forEach((item, index) => {
+      if (!item.belowCost) return;
+      rows.push({
+        line: index + 1,
+        name: String(item.name || '').trim(),
+        unitPrice: numberOr(item.unitPrice, 0),
+        costPerUnit: numberOr(item.costPerUnit, 0),
+      });
+    });
+    return rows;
+  }
+
+  /* 放行凭据的键：行号 + 报价 + 成本 + 单号。任何一项变化都会让旧勾选失效，
+   * 于是「勾一次放行全部」这条路不存在。 */
+  function belowCostKey(rows) {
+    if (!rows.length) return '';
+    const body = rows.map((row) => `${row.line}|${row.unitPrice}|${row.costPerUnit}`).join(';');
+    return `${String(quoteState.quoteNo || '')}@${body}`;
+  }
+
+  /* 检查器与导出闸共用这一个取数口：勾选框的勾选态、闸的判据都从这里来，不各取一份。 */
+  function belowCostState() {
+    const rows = belowCostRows();
+    const key = belowCostKey(rows);
+    if (!key) belowCostAck = null; // 已经没有低于成本的行 → 凭据作废，下次要重新确认
+    return { required: rows.length > 0, acked: rows.length > 0 && belowCostAck === key, key, rows };
+  }
+
+  function setBelowCostAck(on) {
+    const rows = belowCostRows();
+    belowCostAck = on && rows.length ? belowCostKey(rows) : null;
+    return belowCostState();
+  }
+
   function validateExport() {
     const errors = [];
     if (!quoteState.seller.company.trim()) errors.push('请填写报价方公司名称');
@@ -3059,6 +3179,23 @@
       );
     }
     if (!quoteState.date) errors.push('请选择报价日期');
+    /* #233（Racyn 定的口径：拦住但可放行）。低于成本必须拦住，并且要说清是**哪几行**，
+     * 只报个计数等于把核对成本推回给用户。放行的唯一通道是检查器里那句显式勾选，
+     * 没有别的后门 —— 本闸在 validateExport() 里，与检查器面板渲不渲染无关，
+     * 「不点检查就不拦」这条路不存在。 */
+    const below = belowCostState();
+    if (below.required && !below.acked) {
+      const lines = below.rows
+        .map(
+          (row) =>
+            /* #111：提示里的金额一律带币种代码，别让用户猜这 90.00 是美元还是欧元 */
+            `第 ${row.line} 行「${row.name || '未命名'}」报价 ${formatMoneyCode(row.unitPrice)} < 成本 ${formatMoneyCode(row.costPerUnit)}`
+        )
+        .join('；');
+      errors.push(
+        `有 ${below.rows.length} 行报价低于成本：${lines}。若确属有意让价，点「检查报价单」勾选「已知低于成本，仍要导出」后再导`
+      );
+    }
     return errors;
   }
 
@@ -3471,6 +3608,9 @@
     if (!entry) return;
     if (!window.confirm(`载入「${entry.label}」？当前未保存的修改会被覆盖。`)) return;
     quoteState = hydrate(entry.state);
+    /* #233：换了单就作废上一张的低于成本凭据 —— 勾选态不随草稿走，
+     * 否则「在 A 单勾过一次」会静默放行 B 单。 */
+    belowCostAck = null;
     // 库里存的是已经发出去的报价，单号原样保留
     quoteState.docNoManual = true;
     fillForm();
@@ -3765,20 +3905,12 @@
       return input.rate;
     }
 
-    function renderOtherCurrencyOptions() {
-      if (!els.otherCurrency) return;
-      const follow = quoteState.currency;
-      /* #121：下拉在纸面表单里只有 88px，显示「跟随报价币种（CAD）」「CAD · 加元」这种长文案
-       * 会被裁掉半截（它原本撑到 132px，把同一行的输入框压得只剩 40px）。
-       * 所以关闭态只印币种代码，币种全名与「跟随谁」的解释挪到 title。 */
-      const rows = [`<option value="">跟随 ${follow}</option>`].concat(
-        Object.keys(CURRENCIES).map((code) => `<option value="${code}">${code}</option>`)
-      );
-      els.otherCurrency.innerHTML = rows.join('');
-      els.otherCurrency.value = (quoteState.otherInput || {}).currency || '';
-      els.otherCurrency.title = `其他费用的录入币种。选「跟随 ${follow}」时随上方「报价币种」变化；选具体币种则固定不随报价币种变。`;
-    }
-
+    /* #231：四个「录入币种」下拉的选项构造与回填函数（fillCurrencyOptions /
+     * renderOtherCurrencyOptions / FEE_CURRENCY_SELECTS / renderFeeCurrencyOptions）
+     * 都放在模块作用域（见 setInputCurrency 之后）。
+     * 不能放在这个 bindEvents 里：init() 是 fillForm() 先跑、bindEvents() 后跑，
+     * `const FEE_CURRENCY_SELECTS` 还没初始化就被 fillForm 调用 → TDZ 抛错，
+     * 而这段外层包着 runGuarded，会把**半个表单填充**静默吞掉。 */
     if (els.otherCurrency) {
       renderOtherCurrencyOptions();
       els.otherCurrency.addEventListener('change', () => {
@@ -3788,6 +3920,16 @@
         scheduleUpdate();
       });
     }
+    /* 三框的切换走产品入口 setInputCurrency：换算、三色、存盘都在那里，
+     * 这里不自己改 state（改了就是第二套逻辑，正是 #159 那个病的成因）。 */
+    renderFeeCurrencyOptions();
+    FEE_CURRENCY_SELECTS.forEach((entry) => {
+      const select = entry.el();
+      if (!select) return;
+      select.addEventListener('change', () => {
+        setInputCurrency(entry.field, select.value);
+      });
+    });
     if (els.other) {
       // 输入时重拍汇率快照：以用户填数那一刻的汇率为准，而不是刷新后的
       els.other.addEventListener('input', () => {
@@ -3802,6 +3944,9 @@
         quoteState.otherInput = { ...(quoteState.otherInput || {}), rate: 0 };
       }
       renderOtherCurrencyOptions();
+      /* #231：「跟随 X」里的 X 变了，三框下拉的文案要跟着改；
+       * 选了具体币种的那几个，值不变。 */
+      renderFeeCurrencyOptions();
       updateCurrencyUi();
       scheduleUpdate();
     });
@@ -3912,6 +4057,7 @@
     listen(els.reset, 'click', () => {
       if (!window.confirm('确定清空当前报价并重新开始吗？')) return;
       quoteState = makeDefaultState();
+      belowCostAck = null; // #233 清空重开＝新单，凭据作废
       fillForm();
       renderItems();
       renderComputed();
@@ -3957,6 +4103,7 @@
 
   function init() {
     quoteState = loadState();
+    belowCostAck = null; // #233 每次启动都没有凭据：勾选态不持久化
     // 语种跟随草稿；老草稿没有该字段时 defaultState 已给 zh
     previewLanguage = quoteLang(quoteState.language);
     mergeProfileIntoState(readStoredProfile());
@@ -4022,6 +4169,10 @@
       applyFreightCalc();
       return computeQuote();
     },
+    /* #233 检查器与自测的取数口。返回 {required, acked, key, rows[]}，rows 带行号/名/报价/成本。
+     * 勾选态存在模块内存里，不进 quoteState，所以 getData() 与草稿里都看不到它。 */
+    getBelowCostAck: () => belowCostState(),
+    setBelowCostAck: (on) => setBelowCostAck(on === true),
     getPreviewLanguage: () => previewLanguage,
     setPreviewLanguage: (language) => {
       previewLanguage = quoteLang(language);

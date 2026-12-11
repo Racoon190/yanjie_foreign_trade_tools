@@ -63,6 +63,28 @@
     return TERM_INCLUDES[key] || { freight: false, insurance: false };
   }
 
+  /* #191 纸面地名与报价单同一份规则，共用 doc-sections.js 的 paperPlace()：
+   *   · 剥后缀（`Djibouti (transit)` → `Djibouti`），只影响纸面，不回写 piState；
+   *   · **直出**，不走 tr()：地名进机翻会回来另一个真实港口（实测「坦帕」→ `Tanga`），
+   *     一张单两个港是单证不符点。共享件没加载上时印原文，退化成「多印个括号」而不是印错。 */
+  function placeText(value) {
+    const shared = window.YanJieSections && window.YanJieSections.paperPlace;
+    return typeof shared === 'function' ? shared(value) : String(value == null ? '' : value).trim();
+  }
+
+  /* #194（Racyn 裁定 D-6）：PI 纸面落点，与报价单走同一个共享件 paperDestination()。
+   *   · 只对 CIF / CFR 生效——PI 里判「要不要接地点」用的是 model.includes.freight，
+   *     那个口径比本卡宽（DDP 也是 true），所以这里显式只认 CIF/CFR，不跟着 includes 走。
+   *   · **只读**：不回写 piState.portDestination，用户改回 FOB 必须还原原填的清关点。
+   *   · 共享件没加载上 → 退回 placeText（少改一层，但不是印错地名）。 */
+  function destPortText() {
+    const shared = window.YanJieSections && window.YanJieSections.paperDestination;
+    const term = String(piState.tradeTerm || '').trim().toUpperCase();
+    return typeof shared === 'function'
+      ? shared(piState.portDestination, term, piState.countryDestination)
+      : placeText(piState.portDestination);
+  }
+
   const LABELS = {
     zh: {
       title: '形式发票',
@@ -119,6 +141,8 @@
       days: '天',
       depositLine: (pct, amount) => `${pct}% · ${amount}`,
       balanceLine: (pct, amount) => `${pct}% · ${amount}`,
+      /* #193（Racyn D-3「停印，留白」）：纸面已不再使用本键，字段空值时标签后直接留白。
+       * 键**保留**而不删：受控词表 terms.js 的「PI 字段」组按键对表，删键会引发缺键拦截。 */
       notFilled: '未填写',
       theSeller: '卖方',
       theBuyer: '买方',
@@ -157,6 +181,7 @@
         // 原产国改为占位：留空则整条不打印（见 declItems 构建处）
         '兹证明上述货物原产于{country}。',
       ],
+      /* #193：收款账户空值时原先印「待通知」，按 D-3 一并停印（留白）。键同为词表对表保留。 */
       toBeAdvised: '待通知',
     },
     en: {
@@ -214,6 +239,7 @@
       days: 'days',
       depositLine: (pct, amount) => `${pct}% · ${amount}`,
       balanceLine: (pct, amount) => `${pct}% · ${amount}`,
+      /* #193：见 zh 段说明，纸面已不印，键为词表对表保留。 */
       notFilled: 'Not specified',
       theSeller: 'The Seller',
       theBuyer: 'The Buyer',
@@ -231,7 +257,7 @@
       signatureLabel: 'SIGNATURE & DATE',
       invoiceTo: 'Invoice to',
       contactLabel: 'Contact',
-      numberLabel: 'Number',
+      numberLabel: 'Tel.',
       emailLabel: 'Email address',
       placeOfShipmentLabel: 'Place of Shipment',
       destinationLabel: 'Destination',
@@ -250,6 +276,7 @@
         'We certify that the goods named above have been supplied in conformity with Order No. {ref}.',
         'We hereby certify that the above mentioned goods are of {country} origin.',
       ],
+      /* #193：见 zh 段说明。 */
       toBeAdvised: 'To be advised',
     },
   };
@@ -265,6 +292,10 @@
       partialNotAllowed: '不允许分批',
       transshipmentAllowed: '允许转运',
       transshipmentNotAllowed: '不允许转运',
+      /* #203（Racyn 裁定 D-3）：停印**不能**靠把这个值置空。
+       * 词表闸 I18N.gate 按键名核对 terms.js，值一空就判「缺键」，直接拦掉整个导出
+       * （实测 I18N_INCOMPLETE，missing:["sellerFallback"]，zh/en 双语全拦）。
+       * 所以词表值保持非空，停印在渲染点做：sellerDisplay() 不回退到这个占位，未配置就留白。 */
       sellerFallback: '你的公司名称',
       sellerShort: '卖方',
       buyerShort: '买方',
@@ -278,6 +309,7 @@
       partialNotAllowed: 'partial shipment not allowed',
       transshipmentAllowed: 'transshipment allowed',
       transshipmentNotAllowed: 'transshipment not allowed',
+      /* #203（D-3）：同 zh 分支，词表值必须非空，停印在渲染点做 */
       sellerFallback: 'Your Company Name',
       sellerShort: 'SELLER',
       buyerShort: 'Buyer',
@@ -507,6 +539,12 @@
     { key: 'payment30', zh: '30% T/T 定金，尾款发货前付清', en: '30% T/T deposit, balance before shipment' },
     { key: 'delivery30', zh: '收到定金后 30 天内', en: 'Within 30 days after receipt of deposit' },
   ];
+  /* #192（D-2）：买方五项在 PI 纸面上**逐字照印**，不过 tr()。
+   * 与 quote.js buyerText 同一口径、同一理由：标识类字段（公司名/地址/联系人/电话/邮箱）
+   * 改一个字就是银行审单的不符点，tr() 的术语表与机译缓存都会改字。 */
+  function buyerText(value) {
+    return String(value == null ? '' : value).trim();
+  }
   function tr(value, language = previewLanguage) {
     const raw = typeof value === 'string' ? value : String(value ?? '');
     const lang = piLangOf(language);
@@ -1358,7 +1396,9 @@
       ? (seller.addressEn || tr(seller.address, 'en'))
       : seller.address;
     return {
-      company: company || tt('sellerFallback', lang),
+      /* #203（D-3）：卖方未配置时**留白**，不印「你的公司名称」这类占位。
+       * 停印在这里做而不是把词表值置空——置空会触发 I18N_INCOMPLETE 拦掉导出。 */
+      company: company || '',
       address: address || '',
       contact: seller.contact || '',
       phone: seller.phone || '',
@@ -1405,8 +1445,10 @@
     const seller = sellerDisplay(language);
     const bank = seller.bank || {};
     const currency = piState.currency;
-    const buyerName = tr(piState.buyer, language) || L.buyerNameFallback;
-    const buyerLine = [tr(piState.buyerAddress, language), piState.buyerPhone, piState.buyerEmail]
+    /* #192（D-2）：买方名与买方地址在纸面**逐字照印**，不过 tr()。
+     * 与 quote.js 的 buyerText 同一口径：标识类字段只 trim，不查词表、不查机译缓存。 */
+    const buyerName = buyerText(piState.buyer) || L.buyerNameFallback;
+    const buyerLine = [buyerText(piState.buyerAddress), piState.buyerPhone, piState.buyerEmail]
       .filter(Boolean)
       .join('  ·  ');
     const docs = String(piState.documents || '')
@@ -1484,7 +1526,7 @@
 
     /* #146 纸面单号与导出文件名同源：都走 YanJieRevision.displayNo()。
      * 未开启修订时它原样返回基号，纸面逐字不变。 */
-    const piNoHtml = escapeHtml(paperPiNo() || '—');
+    const piNoHtml = escapeHtml(paperPiNo());
 
     const sellerBlock =
       `<b>${escapeHtml(seller.company)}</b>` +
@@ -1526,7 +1568,7 @@
       : '';
 
     const paymentBlock = [
-      escapeHtml(paymentText || '—'),
+      escapeHtml(paymentText),
       depositRowFlags(model.depositPct).showDeposit
         ? escapeHtml(`${depositLabel}: ${L.depositLine(model.depositPct, formatMoney(model.deposit, currency))}`)
         : '',
@@ -1546,8 +1588,11 @@
      * 之前用的是「标签在上、值在下」的自由网格，标签会被挤成两行，看着不规范。
      * 原产国与目的国原先挤在右列同一格里用「→」串（审单读不出目的国）。
      * 现改为：右列只放原产国，目的国在左列 Destination 下方单独一行带标签，各自可读。 */
+    /* #193（Racyn D-3「停印，留白」）：空值不再印「未填写 / Not specified」。
+     * 标签是标签、空值是空值 —— 只把占位文案去掉，标签和冒号一个不动，
+     * 也不删整行（删行会把 rowspan=6 的抬头条错位）。 */
     const idCell = (label, value, tag = 'b') =>
-      `<${tag}>${escapeHtml(label)}:</${tag}> ${value ? escapeHtml(value) : escapeHtml(L.notFilled)}`;
+      `<${tag}>${escapeHtml(label)}:</${tag}> ${value ? escapeHtml(value) : ''}`;
 
     const buyerIdentity = `
       <table class="paper-idbox">
@@ -1555,7 +1600,7 @@
         <tbody>
           <tr>
             <td class="paper-idbox-tag" rowspan="6">${escapeHtml(L.invoiceTo)}</td>
-            <td class="paper-idbox-name" colspan="2">${escapeHtml(buyerName || L.notFilled)}${piState.buyerAddress ? `<span>${escapeHtml(piState.buyerAddress)}</span>` : ''}</td>
+            <td class="paper-idbox-name" colspan="2">${escapeHtml(buyerName)}${piState.buyerAddress ? `<span>${escapeHtml(piState.buyerAddress)}</span>` : ''}</td>
           </tr>
           <tr>
             <td class="paper-idbox-line">${idCell(L.contactLabel, piState.buyerContact)}</td>
@@ -1563,23 +1608,23 @@
           </tr>
           <tr>
             <td class="paper-idbox-line">${idCell(L.numberLabel, piState.buyerPhone)}</td>
-            <td class="paper-idbox-key"><span>${escapeHtml(L.piDateLabel)}</span><strong>${escapeHtml(piState.date || '—')}</strong></td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.piDateLabel)}</span><strong>${escapeHtml(piState.date)}</strong></td>
           </tr>
           <tr>
             <td class="paper-idbox-line">${idCell(L.emailLabel, piState.buyerEmail)}</td>
-            <td class="paper-idbox-key"><span>${escapeHtml(L.validityLabel)}</span><strong>${escapeHtml(model.validityUntil || '—')}</strong></td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.validityLabel)}</span><strong>${escapeHtml(model.validityUntil)}</strong></td>
           </tr>
           <tr>
-            <td class="paper-idbox-line">${idCell(L.placeOfShipmentLabel, tr(piState.portLoading, language))}</td>
-            <td class="paper-idbox-key"><span>${escapeHtml(L.termsOfDeliveryLabel)}</span><strong>${escapeHtml(model.tradeTerm)}${piState.portDestination ? ' ' + escapeHtml(tr(piState.portDestination, language)) : ''}</strong></td>
+            <td class="paper-idbox-line">${idCell(L.placeOfShipmentLabel, placeText(piState.portLoading))}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.termsOfDeliveryLabel)}</span><strong>${escapeHtml(model.tradeTerm)}${model.includes && model.includes.freight && piState.portDestination ? ' ' + escapeHtml(destPortText()) : ''}</strong></td>
           </tr>
            ${originText
              ? `<tr>
-             <td class="paper-idbox-line">${idCell(L.destinationLabel, tr(piState.portDestination, language))}<br>${idCell(L.countryDestLabel, destText)}</td>
+             <td class="paper-idbox-line">${idCell(L.destinationLabel, destPortText())}<br>${idCell(L.countryDestLabel, destText)}</td>
              <td class="paper-idbox-key"><span>${escapeHtml(L.countryOriginLabel)}</span><strong>${escapeHtml(originText)}</strong></td>
            </tr>`
              : `<tr>
-             <td class="paper-idbox-line" colspan="2">${idCell(L.destinationLabel, tr(piState.portDestination, language))}<br>${idCell(L.countryDestLabel, destText)}</td>
+             <td class="paper-idbox-line" colspan="2">${idCell(L.destinationLabel, destPortText())}<br>${idCell(L.countryDestLabel, destText)}</td>
            </tr>`}
          </tbody>
       </table>`;
@@ -1588,11 +1633,11 @@
       window.YanJieSections && window.YanJieSections.grid
         ? window.YanJieSections.grid([
             {
-              left: { label: L.shipmentPackingLabel, html: escapeHtml(shipmentPacking || '—') },
-              right: { label: L.deliveryTimeLabel, html: escapeHtml(deliveryText || '—') },
+              left: { label: L.shipmentPackingLabel, html: escapeHtml(shipmentPacking) },
+              right: { label: L.deliveryTimeLabel, html: escapeHtml(deliveryText) },
             },
             {
-              left: { label: L.bankDetailsLabel, html: bank.show === false ? '—' : bankRows || escapeHtml(L.toBeAdvised) },
+              left: { label: L.bankDetailsLabel, html: bank.show === false ? '' : bankRows || '' },
               right: { label: L.paymentTermsLabel, html: paymentBlock },
             },
           ])
@@ -1630,7 +1675,7 @@
         ? window.YanJieSections.grid([
             {
               left: { label: L.revisionNoLabel, html: escapeHtml(`R${revision.no}`) },
-              right: { label: L.revisionDateLabel, html: escapeHtml(revision.date || '—') },
+              right: { label: L.revisionDateLabel, html: escapeHtml(revision.date) },
             },
           ])
         : '';
@@ -1685,7 +1730,7 @@
         <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)} (${escapeHtml(currency)})</span><strong>${formatMoney(model.total, currency)}</strong></div>
         ${model.depositPct > 0 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(model.depositPct))}% ${escapeHtml(depositLabel)}</span><strong>${formatMoney(model.deposit, currency)}</strong></div>` : ''}
         ${model.depositPct < 100 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(100 - model.depositPct))}% ${escapeHtml(L.balanceRow)}</span><strong>${formatMoney(model.balance, currency)}</strong></div>` : ''}
-        <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)} ${escapeHtml(tr(piState.portDestination, language) || '')}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
+         <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)}${model.includes.freight ? ' ' + escapeHtml(destPortText()) : ''}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
       </div>
 
       <div class="paper-words">
@@ -1695,10 +1740,9 @@
 
       <section class="paper-notes">${notes}</section>
 
-      ${bank.show === false || bankRows ? '' : `<section class="paper-bank">
-        <b>${escapeHtml(L.bank)}</b>
-        <p>${escapeHtml(L.toBeAdvised)}</p>
-      </section>`}
+      ${'' /* #193（D-3）：收款账户为空时不再印「待通知 / To be advised」整段。
+             标签仍由上面 sections 的「银行信息」格承担，值为空 —— 也就是 Racyn 要的留白。
+             bank.show === false 与「有行但空」两种情况都落到这里，都是不印。 */}
 
       ${declaration}
 
@@ -1733,11 +1777,11 @@
       hint.hidden = true;
       return;
     }
+    /* #191 两个港不在这张探针单里：它们纸面直出、不进翻译通道，
+     * 留在里面就会永远报「N 处未翻译」，而那条译文本来就不会来（假警报）。 */
     const probe = [
-      piState.buyer,
-      piState.buyerAddress,
-      piState.portLoading,
-      piState.portDestination,
+      /* #192：买方五项纸面直出、不进翻译通道，留在探针里会永久报「N 处未翻译」，
+       * 而那条译文本来就不会来（假警报）。 */
       piState.payment,
       piState.delivery,
       piState.warranty,
@@ -1797,12 +1841,11 @@
       }
     }
     els.libraryCount.textContent = String(readLibrary().length);
+    /* #192（Racyn 裁定 D-2）：买方名与买方地址**不入翻译队列**，纸面逐字照印。
+     * UCP600 下 PI 买方名要与合同/付款人一致；机翻过的买方名在银行审单里就是不符点
+     * （真实事故：表单「坦帕」，英文纸面印 Tanga）。取词侧同步绕开 tr()，见 buyerText。 */
     window.QuoteI18n?.prefetch?.(
       [
-        piState.buyer,
-        piState.buyerAddress,
-        piState.portLoading,
-        piState.portDestination,
         piState.payment,
         piState.delivery,
         piState.bankCharge,
@@ -1815,9 +1858,16 @@
       () => renderComputed()
     );
 
+    /* #230：改完表单侧必须把纸面刷一遍。
+     * 原来这里直接收尾，于是 setData / onActivate / 设置保存 之后
+     * 屏幕上的 PI 还是上一张的内容（导出 PDF 走 buildPaperHtml 从状态重建，所以
+     * 「导出的单是对的、屏幕上的单是旧的」，对着屏幕核金额就会误判）。
+     * 两条都在这里收口：updateBankSummary 只刷收款账户摘要条，
+     * renderPreview 重建 paper 的 innerHTML（含 bankRows，见 buildPaperHtml 的 seller.bank）。 */
     updateBankSummary();
     renderPreview();
   }
+
 
   function refreshAmounts() {
     if (!elementCache) return;
@@ -2507,10 +2557,7 @@ ${buildPaperHtml(language)}
       if (document.hidden) return;
       window.QuoteI18n?.prefetch?.(
         [
-          piState.buyer,
-          piState.buyerAddress,
-          piState.portLoading,
-          piState.portDestination,
+          /* #192：定时补扫同样不许把买方名与买方地址排进队 */
           piState.payment,
           piState.delivery,
           piState.bankCharge,

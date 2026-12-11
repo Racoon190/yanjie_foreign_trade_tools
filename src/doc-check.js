@@ -19,8 +19,10 @@
   const money = (value, currency) =>
     `${currency || 'USD'} ${round2(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  function issue(level, title, detail, target) {
-    return { level, title, detail: detail || '', target: target || '' };
+  /* ack：这一条要点一个「确认」勾选框才放行时填标记（目前只有 #233 的低于成本）。
+   * 其余规则传空串，条目渲染与以前完全一样。 */
+  function issue(level, title, detail, target, ack) {
+    return { level, title, detail: detail || '', target: target || '', ack: ack || '' };
   }
 
   /* ---------------- 取数 ---------------- */
@@ -532,7 +534,17 @@
       out.push(issue('error', '汇率为 0', '没有汇率就没法把人民币成本换成外币报价', '#quoteRate'));
     }
     if (num(model.belowCostCount) > 0) {
-      out.push(issue('warn', '有低于成本的报价行', `${model.belowCostCount} 行的报价低于成本价，确认是有意让价还是漏算费用`, ''));
+      /* #233：不再只报「N 行」。要报出是哪几行、差多少，用户才判得出是让价还是漏算。
+       * 行号与界面商品行同源（model.items 保序，位次 +1）。 */
+      const rows = (Array.isArray(model.items) ? model.items : [])
+        .map((item, index) => ({ item, line: index + 1 }))
+        .filter((entry) => entry.item && entry.item.belowCost === true)
+        .map(
+          (entry) =>
+            `第 ${entry.line} 行「${String(entry.item.name || '').trim() || '未命名'}」报价 ${money(entry.item.unitPrice, model.currency)} < 成本 ${money(entry.item.costPerUnit, model.currency)}`
+        );
+      const detail = `${rows.length ? rows.join('；') : `${model.belowCostCount} 行的报价低于成本价`}。确认是漏算费用，就回去改；确属有意让价，勾下面的「已知低于成本，仍要导出」才导得出去（导出时还会再拦一次，勾选不会被记住）。`;
+      out.push(issue('warn', '有低于成本的报价行', detail, '', 'below-cost'));
     }
     if (model.grossProfit != null && num(model.grossProfit) < 0) {
       out.push(issue('error', '整单毛利为负', `当前毛利 ${money(model.grossProfit, model.currency)}，发出去就是亏`, '#quoteMetricProfit'));
@@ -724,10 +736,24 @@
           ? { text: `${warns.length} 处建议核对`, cls: 'is-warn' }
           : { text: '未发现明显问题', cls: 'is-ok' };
 
+    /* #233：需要显式确认的条目，在条目里挂一个勾选框。勾选态由 quote.js 持有
+     * （belowCostAck，模块内存，不进草稿），本面板只负责显示与回传，不自己存。 */
+    const ackBlock = (marker) => {
+      if (marker !== 'below-cost') return '';
+      const api = window.QuoteApp;
+      const state = api && typeof api.getBelowCostAck === 'function' ? api.getBelowCostAck() : null;
+      if (!state || !state.required) return '';
+      return `<label class="doc-check-ack">
+          <input type="checkbox" data-below-cost-ack${state.acked ? ' checked' : ''}>
+          <span>已知低于成本，仍要导出</span>
+        </label>
+        <p class="doc-check-ack-tip">勾了才放行；改了价或换了单要重新勾，勾选不会被记住。</p>`;
+    };
+
     const row = (item) =>
       `<li class="doc-check-item is-${item.level}"${item.target ? ` data-target="${encodeURIComponent(item.target)}"` : ''}>
         <span class="doc-check-level">${LEVEL_TEXT[item.level] || '提示'}</span>
-        <div><b>${escapeHtml(item.title)}</b>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ''}</div>
+        <div><b>${escapeHtml(item.title)}</b>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ''}${item.ack ? ackBlock(item.ack) : ''}</div>
       </li>`;
 
     // 这一轮 AI 复核到底花了多少，按 Accio 回读的 Credit 如实写出来
@@ -786,7 +812,8 @@
         <button class="doc-check-toggle" type="button" data-check-toggle aria-expanded="true">收起</button>
       </div>
       ${issues.length ? `<ul class="doc-check-list">${issues.map(row).join('')}</ul>` : '<p class="doc-check-empty">没有命中任何规则：金额勾稽、日期顺序、条款与港口都对得上。</p>'}
-      ${aiBlock()}`;
+      ${aiBlock()}
+      ${payload.aiPending ? '<p class="doc-check-ai is-muted">AI 复核还在跑：上面是本地规则的结果，回来后会补上。</p>' : ''}`;
 
     container.querySelectorAll('[data-target]').forEach((node) => {
       node.addEventListener('click', () => {
@@ -798,6 +825,15 @@
         target.focus({ preventScroll: true });
         target.classList.add('is-flash');
         window.setTimeout(() => target.classList.remove('is-flash'), 1600);
+      });
+    });
+
+    /* #233：勾选框只把结果回传给 quote.js 的 setBelowCostAck()。
+     * 导出闸读的是同一个 belowCostAck，所以这里不需要也不允许另存一份。 */
+    container.querySelectorAll('[data-below-cost-ack]').forEach((node) => {
+      node.addEventListener('change', () => {
+        const api = window.QuoteApp;
+        if (api && typeof api.setBelowCostAck === 'function') api.setBelowCostAck(node.checked === true);
       });
     });
 
@@ -902,10 +938,22 @@
     setBusy(container, '正在按出口单据规则检查…');
 
     const issues = rulesFor(model);
+    /* #233：本地规则的结果**先画出来**，不再等 AI 复核那一轮。
+     * 起因是低于成本那一条里的放行勾选：导出闸的提示让用户「点检查报价单勾选」，
+     * 而原来 render() 排在 awai aiReview 之后 —— 点完按钮先看到「正在让 AI 复核…」，
+     * 没连上模型或模型慢的时候，用户就在那里干等一个其实早就存在的勾选框。
+     * 本地结果 <1s 就出，AI 回来了再整体重画一次（勾选态从 quote.js 读，重画不会丢）。 */
+    render(container, {
+      issues, ai: null, engine: 'none', aiPending: Boolean(model),
+      label: model ? model.label : '', elapsed: Date.now() - started,
+    });
+    /* 第二遍渲染用的是用户的折叠偏好；这里重新武装一次，保证「刚点过检查这一下」仍展开
+     * （render() 里 forcedExpand 读完即清空，见 #197/#201）。 */
+    if (container) expandOnce = container;
+
     let ai = null;
     let engine = 'none';
     if (model) {
-      setBusy(container, '本地规则已跑完，正在让 AI 复核…');
       const review = await aiReview(model, issues);
       ai = review;
       engine = review.engine || 'none';

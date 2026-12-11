@@ -676,18 +676,27 @@
                           </label>
                           <label class="quote-field" id="quoteFreightField">
                             <span>海运费 <small class="quote-fx-code" data-fx-code="freight">USD</small></span>
-                            <input id="quoteFreight" type="number" min="0" step="100" inputmode="decimal" />
+                            <div class="quote-other-row">
+                              <input id="quoteFreight" type="number" min="0" step="100" inputmode="decimal" />
+                              <select id="quoteFreightCurrency" class="quote-other-currency" title="海运费的录入币种（默认 USD）"></select>
+                            </div>
                             <em class="quote-freight-auto" id="quoteFreightAuto" hidden>由运费计算器自动填写</em>
                             <em class="quote-freight-fx" id="quoteFreightFx" hidden></em>
                           </label>
                           <label class="quote-field" id="quoteInsuranceField">
                             <span>保险费 <small class="quote-fx-code" data-fx-code="insurance">USD</small></span>
-                            <input id="quoteInsurance" type="number" min="0" step="100" inputmode="decimal" />
+                            <div class="quote-other-row">
+                              <input id="quoteInsurance" type="number" min="0" step="100" inputmode="decimal" />
+                              <select id="quoteInsuranceCurrency" class="quote-other-currency" title="保险费的录入币种（默认 USD）"></select>
+                            </div>
                             <em class="quote-freight-auto" id="quoteInsuranceAuto" hidden>由保险费计算器自动填写</em>
                           </label>
                           <label class="quote-field" id="quoteDutyField">
                             <span>关税 / 目的港费用 <small class="quote-fx-code" data-fx-code="duty">USD</small></span>
-                            <input id="quoteDuty" type="number" min="0" step="100" inputmode="decimal" />
+                            <div class="quote-other-row">
+                              <input id="quoteDuty" type="number" min="0" step="100" inputmode="decimal" />
+                              <select id="quoteDutyCurrency" class="quote-other-currency" title="关税／目的港费用的录入币种（默认 USD）"></select>
+                            </div>
                           </label>
                           <label class="quote-field">
                             <span>其他费用 <small class="quote-fx-code" data-fx-code="other">USD</small></span>
@@ -1399,7 +1408,7 @@
           <div class="status-right">
             <span class="status-hint">Ctrl + 1 – 5 切换工作台</span>
             <span class="status-separator">·</span>
-            <span id="appVersion">v1.12.29</span>
+            <span id="appVersion">v1.12.30</span>
           </div>
         </footer>
       </main>
