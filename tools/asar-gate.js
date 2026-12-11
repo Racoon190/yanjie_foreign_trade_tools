@@ -39,8 +39,10 @@
  *   同时与 ① 包内 integrity.hash ② 基线字节 三方对齐。
  *
  * 比什么：
- *   ① 包内 = 基线（ref 的 blob，或 --worktree 时的工作树）。范围：src/** 与 electron/** 的 .js，
+ *   ① 包内 = 基线（ref 的 blob，或 --worktree 时的工作树）。范围：src/** 与 electron/** 的 .js 与 .css，
  *      外加 `src/index.html`（UI 入口，撕裂了断言也未必发现）。
+ *      .css 是 #238 补进来的：样式撕裂不会让断言变红，只会让纸面走形或印到第二页，
+ *      而「一页」正是本产品对客户的承诺 —— 这种静默走形正是门禁该挡的。
  *      node_modules 不比：electron-builder 会裁测试/示例、重写 package.json、
  *      剔除未引用文件，逐字节必然一片红，那是打包器行为，不是缺陷。
  *   ② 包内 = 包内自身 integrity.hash（asar 自带，用来证明「我读的位置就是文件本身」）。
@@ -107,10 +109,16 @@ const DIST_DIR = path.isAbsolute(DIST_ARG) ? DIST_ARG : path.join(REPO, DIST_ARG
 const ASAR = path.join(DIST_DIR, 'win-unpacked', 'resources', 'app.asar');
 const UNPACKED_DIR = path.join(DIST_DIR, 'win-unpacked', 'resources', 'app.asar.unpacked');
 
-const FIRST_PARTY_RE = /^(?:src|electron)\/.+\.js$|^src\/index\.html$/;
+/* #238：原来只认 .js 与 src/index.html，`src/quote.css` 从来没进过比对。
+ * 1.12.30 复核时抓到的：工作树 7 个脏文件，门禁只报 6 个 DIFF，缺的正是 quote.css
+ * —— 那天包里的 css 恰好与工作树相同（按偏移公式解出 `0cee8138666e9e1d` / 105,130B 复核过），
+ * 所以是**覆盖盲区**不是事故。但哪天样式改动没进包，门禁照样 PASS，那道门禁就等于没有。
+ * #125 立这道门的起因就是「坏包差点当成品交付」，css 撕裂同样能让纸面走形而断言全绿。 */
+const FIRST_PARTY_RE = /^(?:src|electron)\/.+\.(?:js|css)$|^src\/index\.html$/;
 const SELF_CHECK_FILE = 'electron/main.js';
-/* 证据里点名要看的四个文件（打印一行对照，不额外改判定） */
-const SPOTLIGHT = ['src/quote.js', 'src/index.html', 'electron/main.js', 'package.json'];
+/* 证据里点名要看的文件（打印一行对照，不额外改判定）
+ * #238：加入 src/quote.css —— 以前它连比对都不进，也就没有对照行可看。 */
+const SPOTLIGHT = ['src/quote.js', 'src/index.html', 'src/quote.css', 'electron/main.js', 'package.json'];
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const die = (code, message, labelOverride) => {

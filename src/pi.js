@@ -67,9 +67,13 @@
    *   · 剥后缀（`Djibouti (transit)` → `Djibouti`），只影响纸面，不回写 piState；
    *   · **直出**，不走 tr()：地名进机翻会回来另一个真实港口（实测「坦帕」→ `Tanga`），
    *     一张单两个港是单证不符点。共享件没加载上时印原文，退化成「多印个括号」而不是印错。 */
-  function placeText(value) {
+  /* #240：language 缺省 = 中文档行为；非中文语种由共享件查 PLACES 表出英文名（`拉各斯` → `Lagos`）。
+   * 默认值挂 previewLanguage，buildPaperHtml(language) 里会显式传参，导出路径也覆盖到。 */
+  function placeText(value, language = previewLanguage) {
     const shared = window.YanJieSections && window.YanJieSections.paperPlace;
-    return typeof shared === 'function' ? shared(value) : String(value == null ? '' : value).trim();
+    return typeof shared === 'function'
+      ? shared(value, language)
+      : String(value == null ? '' : value).trim();
   }
 
   /* #194（Racyn 裁定 D-6）：PI 纸面落点，与报价单走同一个共享件 paperDestination()。
@@ -77,12 +81,12 @@
    *     那个口径比本卡宽（DDP 也是 true），所以这里显式只认 CIF/CFR，不跟着 includes 走。
    *   · **只读**：不回写 piState.portDestination，用户改回 FOB 必须还原原填的清关点。
    *   · 共享件没加载上 → 退回 placeText（少改一层，但不是印错地名）。 */
-  function destPortText() {
+  function destPortText(language = previewLanguage) {
     const shared = window.YanJieSections && window.YanJieSections.paperDestination;
     const term = String(piState.tradeTerm || '').trim().toUpperCase();
     return typeof shared === 'function'
-      ? shared(piState.portDestination, term, piState.countryDestination)
-      : placeText(piState.portDestination);
+      ? shared(piState.portDestination, term, piState.countryDestination, language)
+      : placeText(piState.portDestination, language);
   }
 
   const LABELS = {
@@ -1615,16 +1619,16 @@
             <td class="paper-idbox-key"><span>${escapeHtml(L.validityLabel)}</span><strong>${escapeHtml(model.validityUntil)}</strong></td>
           </tr>
           <tr>
-            <td class="paper-idbox-line">${idCell(L.placeOfShipmentLabel, placeText(piState.portLoading))}</td>
-            <td class="paper-idbox-key"><span>${escapeHtml(L.termsOfDeliveryLabel)}</span><strong>${escapeHtml(model.tradeTerm)}${model.includes && model.includes.freight && piState.portDestination ? ' ' + escapeHtml(destPortText()) : ''}</strong></td>
+            <td class="paper-idbox-line">${idCell(L.placeOfShipmentLabel, placeText(piState.portLoading, language))}</td>
+            <td class="paper-idbox-key"><span>${escapeHtml(L.termsOfDeliveryLabel)}</span><strong>${escapeHtml(model.tradeTerm)}${model.includes && model.includes.freight && piState.portDestination ? ' ' + escapeHtml(destPortText(language)) : ''}</strong></td>
           </tr>
            ${originText
              ? `<tr>
-             <td class="paper-idbox-line">${idCell(L.destinationLabel, destPortText())}<br>${idCell(L.countryDestLabel, destText)}</td>
+             <td class="paper-idbox-line">${idCell(L.destinationLabel, destPortText(language))}<br>${idCell(L.countryDestLabel, destText)}</td>
              <td class="paper-idbox-key"><span>${escapeHtml(L.countryOriginLabel)}</span><strong>${escapeHtml(originText)}</strong></td>
            </tr>`
              : `<tr>
-             <td class="paper-idbox-line" colspan="2">${idCell(L.destinationLabel, destPortText())}<br>${idCell(L.countryDestLabel, destText)}</td>
+             <td class="paper-idbox-line" colspan="2">${idCell(L.destinationLabel, destPortText(language))}<br>${idCell(L.countryDestLabel, destText)}</td>
            </tr>`}
          </tbody>
       </table>`;
@@ -1730,7 +1734,7 @@
         <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)} (${escapeHtml(currency)})</span><strong>${formatMoney(model.total, currency)}</strong></div>
         ${model.depositPct > 0 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(model.depositPct))}% ${escapeHtml(depositLabel)}</span><strong>${formatMoney(model.deposit, currency)}</strong></div>` : ''}
         ${model.depositPct < 100 ? `<div class="paper-total-row is-sub"><span>${escapeHtml(round2(100 - model.depositPct))}% ${escapeHtml(L.balanceRow)}</span><strong>${formatMoney(model.balance, currency)}</strong></div>` : ''}
-         <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)}${model.includes.freight ? ' ' + escapeHtml(destPortText()) : ''}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
+         <small>${escapeHtml(currency)} · ${escapeHtml(model.tradeTerm)}${model.includes.freight ? ' ' + escapeHtml(destPortText(language)) : ''}${model.includes.insurance && model.insurance > 0 ? ' · ' + escapeHtml(L.cifNote) : ''}</small>
       </div>
 
       <div class="paper-words">

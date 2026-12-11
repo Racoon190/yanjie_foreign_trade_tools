@@ -85,11 +85,13 @@
    * （CALIBER §3）。规则本体在 doc-sections.js 的 paperPlace()，#191 建的，三张单共用。
    *
    * 只剥显示、不回写：d.portLoading / d.portDestination 原样保留。 */
-  function placeText(value) {
-    const shared = window.YanJieSections;
-    if (shared && typeof shared.paperPlace === 'function') return shared.paperPlace(value);
-    return String(value == null ? '' : value);
-  }
+   /* #240：英文单据走英文地名（`拉各斯` → `Lagos`），中文单据原样。
+    * 语种取本模块的 state.language（出口单据只有 zh / en 两档），不额外传参。 */
+   function placeText(value, language = state.language) {
+     const shared = window.YanJieSections;
+     if (shared && typeof shared.paperPlace === 'function') return shared.paperPlace(value, language);
+     return String(value == null ? '' : value);
+   }
 
   function num(value) {
     const n = Number(value);

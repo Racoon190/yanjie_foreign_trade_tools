@@ -1088,10 +1088,14 @@
    * ② 直出：纸面地名**不走 tr()**。地名不是散文，机翻会把「坦帕」换成另一个真实港口
    *    （Tanga 在坦桑尼亚），一张单两个港，银行与海关都会停在这条。所以这里给的是原文。
    */
-  function placeText(value) {
-    const shared = window.YanJieSections && window.YanJieSections.paperPlace;
-    return typeof shared === 'function' ? shared(value) : String(value == null ? '' : value).trim();
-  }
+   /* #240：language 缺省 = 中文档行为（剥后缀 + 原文）；非中文语种由共享件查 PLACES 表出英文名。
+    * 默认值挂 previewLanguage，导出的 buildPdfHtml(model, lang) 会临时切它，所以导出与预览同一份取词。 */
+   function placeText(value, language = previewLanguage) {
+     const shared = window.YanJieSections && window.YanJieSections.paperPlace;
+     return typeof shared === 'function'
+       ? shared(value, language)
+       : String(value == null ? '' : value).trim();
+   }
 
   /* #194（Racyn 裁定 D-6）：纸面落点。
    *   剥后缀（#191 的 paperPlace）+ **仅 CIF/CFR** 落内陆清关点时改落该国过境海港。
@@ -1101,12 +1105,12 @@
    *   · 规则本体在 doc-sections.js 一处（三张单共用），这里不另写剥离/改道正则。
    *   · 共享件没加载上时退回 placeText（少改一层不等于印错地名）。
    */
-  function destinationText() {
-    const shared = window.YanJieSections && window.YanJieSections.paperDestination;
-    return typeof shared === 'function'
-      ? shared(quoteState.destination, quoteState.tradeTerm, quoteState.country)
-      : placeText(quoteState.destination);
-  }
+   function destinationText(language = previewLanguage) {
+     const shared = window.YanJieSections && window.YanJieSections.paperDestination;
+     return typeof shared === 'function'
+       ? shared(quoteState.destination, quoteState.tradeTerm, quoteState.country, language)
+       : placeText(quoteState.destination, language);
+   }
 
   /* #191 术语后要不要接地点：Incoterms 的指定地点既可能是装运港（FOB/FCA/EXW，
    * 卖方只管到装运地）也可能是目的地（CFR/CIF/DDP，卖方付主运费）。
@@ -2592,6 +2596,18 @@
   let sellerLabelGaps = [];
   let lastGapSignature = '';
 
+  /* #237（D-11 顺延）：电话标签统一 `Tel.`，与 PI 抬头逐字一致。
+   * en 的定稿值在词表 pi 桶的 numberLabel（pi.js LABELS.en.numberLabel = 'Tel.'，D-11 定稿），
+   * quote 桶里没有同值 —— 所以从这里取，取不到才回退，不在纸面渲染处拼字面量。
+   * 六语其余语种不动：sellerPhoneLabel / quoteBuyerPhone 的 es/fr/ru/ar 已是定稿值。 */
+  function phoneLabelEn() {
+    if (I18N && typeof I18N.labels === 'function') {
+      const value = (I18N.labels('pi', 'en') || {}).numberLabel;
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return 'Tel.';
+  }
+
   function sellerLabel(key, en, zh) {
     const lang = quoteLang(previewLanguage);
     /* 冒号在渲染层拼、不进词条（口径 SELLER-BLOCK-SPEC 四.1）：
@@ -2790,7 +2806,7 @@
       ['sellerAddressLabel', 'Address', '公司地址', sellerField('address', previewLanguage)],
       ['sellerEmailLabel', 'Email', '公司邮箱', String(quoteState.seller.email || '').trim()],
       ['contactLabel', 'Contact', '联系人', String(quoteState.seller.contact || '').trim()],
-      ['sellerPhoneLabel', 'Phone', '电话', String(quoteState.seller.phone || '').trim()],
+      ['sellerPhoneLabel', phoneLabelEn(), '电话', String(quoteState.seller.phone || '').trim()],
     ].filter((row) => String(row[3] || '').trim());
     const sellerHtml = `<div class="paper-seller-block">${sellerRows
       .map(
@@ -2840,7 +2856,7 @@
       ['quoteBuyerAddress', 'Address', '客户地址', quoteState.buyerAddress],
       /* #192（D-2）：联系人直出，不过 tr() */
       ['quoteBuyerContact', 'Contact', '客户联系人', buyerText(quoteState.contact)],
-      ['quoteBuyerPhone', 'Phone', '客户电话', quoteState.buyerPhone],
+      ['quoteBuyerPhone', phoneLabelEn(), '客户电话', quoteState.buyerPhone],
       ['quoteBuyerEmail', 'Email', '客户邮箱', quoteState.buyerEmail],
     ]
       .map((row) => [row[0], row[1], row[2], String(row[3] == null ? '' : row[3]).trim()])
@@ -2987,7 +3003,12 @@
                 },
                 right: {
                   label: paperLabel(['revisionDateLabel'], 'Revision Date', '修订日期'),
-                  html: escapeHtml(rev.date || '—'),
+                  /* #237：与 PI 的 #193（D-3「空值留白不印占位符」）对齐。
+                   * 原来空日期印「—」，同一套产品里 PI 留白、报价单打横杠。
+                   * 注意：这一支在现版代码里**不可达** —— paperRevision 的 date 依次兜
+                   * exportRevDate → revisionDate → localDateISO()，而 localDateISO 恒返回当天，
+                   * 所以 rev.date 恒非空。这里改的是纸面口径，不是修一个能复现的缺陷。 */
+                  html: escapeHtml(rev.date || ''),
                 },
               };
             })(),
@@ -3212,7 +3233,7 @@
         /* #191：Excel 与纸面同一句事实，地名一律原文（不翻、剥后缀）
          * #194：并且与纸面同源走 destinationText()——CIF/CFR 落内陆点时，Excel 不能印清关点
          * 而纸面印海港，那会变成同一单两种目的港。 */
-        destination: destinationText(),
+         destination: destinationText(language),
         /* #137 三项可选买方信息随 payload 一起带出。原样传、不过 tr()：
          * 地址/电话/邮箱是标识不是散文，转 PI 或开证时要与申请人逐字一致，
          * 机翻过的地址在银行审单里就是不符点。 */

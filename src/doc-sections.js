@@ -86,12 +86,53 @@
    */
   const PLACE_SUFFIX = /\s*(?:\((?:transit|rail|river)\)|\bICD)$/i;
 
-  function paperPlace(value) {
+  function stripPlace(value) {
     const raw = String(value == null ? '' : value);
     const trimmed = raw.trim();
     if (!trimmed) return '';
     const stripped = trimmed.replace(PLACE_SUFFIX, '').trim();
     return stripped || trimmed;
+  }
+
+  function isChineseLang(language) {
+    const code = String(language == null ? '' : language).trim().toLowerCase();
+    return !code || code === 'zh' || code === 'zh-cn' || code === 'zh-tw';
+  }
+
+  /* #240（Racyn 2026-12-11 裁定「英文单走英文地名」）：地名层加**确定性查表**。
+   *
+   * 为什么只能查表、绝不许进机翻：#191 实测「坦帕」→ `Tanga`（坦桑尼亚另一个真实港口），
+   * 一张单两个港就是银行与海关的不符点。所以这里只做一件事——查 quote-i18n.js 的 PLACES 表：
+   *   · 查得到 → 印英文名（`拉各斯` → `Lagos`）；
+   *   · 查不到 → **印原文**，不猜、不音译、不留空（手打地名基本都落这一档）；
+   *   · 已经是英文的（`Lagos`、`Matadi`）查不到中文键，原样返回，不需要特判。
+   *
+   * 三条纪律：
+   *   · 表里的键是**剥过后缀**的裸地名，所以先剥再查，顺序不能反（`Kamalapur ICD` 要按 `Kamalapur` 查）；
+   *   · `window.QuoteI18n` 必须**调用时**读，不在加载时存引用——脚本顺序一变，存下来的引用
+   *     就会静默退化成「不查表」，纸面悄悄回到中文，而这不会报任何错；
+   *   · 只读，不回写调用方状态（回写会改掉用户当初选的过境港）。
+   */
+  function lookUpPlace(base) {
+    if (!base) return base;
+    const i18n = window.QuoteI18n;
+    const places = i18n && i18n.places;
+    if (!places) return base; // 词表没加载上 → 印原文，退化成「多印个中文」而不是印错地名
+    const hit = places[base];
+    return typeof hit === 'string' && hit.trim() ? hit : base;
+  }
+
+  /** 显式要英文地名时用这个（PI / 出口单据那条 194 改道回来的港名也要过一遍） */
+  function placeEnglish(value) {
+    return lookUpPlace(stripPlace(value));
+  }
+
+  /* language 是**可选**的：老调用方不传 → 与 #191 逐字节相同（剥后缀、直出原文）。
+   * 传了非中文语种才查表——中文档一个字都不许变。 */
+  function paperPlace(value, language) {
+    const base = stripPlace(value);
+    if (isChineseLang(language)) return base;
+    return lookUpPlace(base);
   }
 
   /* #194（Racyn 裁定 D-6）：CIF / CFR 落**内陆清关点**时，纸面自动改落该国的过境海港。
@@ -144,16 +185,27 @@
    * @param {string} term     贸易术语
    * @param {string} country  目的国（可空，空了靠港名反查）
    */
-  function paperDestination(value, term, country) {
-    const base = paperPlace(value);
+  function paperDestination(value, term, country, language) {
+    const base = paperPlace(value, language);
     const code = String(term == null ? '' : term).trim().toUpperCase();
     /* 只有 CIF / CFR 改道。DDP 的 TERM_RULES.freight 也是 true，但它不在本卡裁定范围内，
      * 所以这里显式白名单，不用 termRule().freight 间接判断——那会把 DDP 一起卷进来。 */
     if (code !== 'CIF' && code !== 'CFR') return base;
     const gateway = gatewayOf(value, country);
     if (gateway === null || gateway === '') return gateway === '' ? '' : base;
-    return gateway;
+    /* 改道回来的港名来自 data-geo.js，本来就是英文，查表是个空过；
+     * 但仍要走一遍：万一以后数据层出现中文港名，这里不会漏。 */
+    return isChineseLang(language) ? gateway : lookUpPlace(gateway);
   }
 
-  window.YanJieSections = { grid, declaration, escapeHtml, paperPlace, paperDestination, isInlandPort, gatewayOf };
+  window.YanJieSections = {
+    grid,
+    declaration,
+    escapeHtml,
+    paperPlace,
+    paperDestination,
+    placeEnglish,
+    isInlandPort,
+    gatewayOf,
+  };
 })();
