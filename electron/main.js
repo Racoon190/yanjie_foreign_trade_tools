@@ -2292,6 +2292,16 @@ function registerPluginIpc() {
     if (!record) return pluginHostModule.fail('NOT_FOUND', `没有找到插件 ${payload.id}`);
     return pluginHost.storageOp(record, op, payload.key, payload.value);
   });
+
+  /* #186：ui.js 的**可加载 URL**。与 plugin:storage 同属契约 §4 之外的补充通道，语义一致
+   * （{ok, code, reason}）。为什么不能复用 plugin:list：list 回的是源码文本，而 CSP 禁 eval，
+   * 渲染侧只能 import() 一个 URL —— 少这一条，插件面板永远挂不上（加载器判 no-executable-route）。 */
+  handle('plugin:uiUrl', async (payload) => {
+    const bad = needId(payload);
+    if (bad) return pluginHostModule.fail('BAD_ARGS', bad);
+    await pluginReady;
+    return pluginHost.uiUrl(payload.id);
+  });
 }
 
 function registerIpc() {

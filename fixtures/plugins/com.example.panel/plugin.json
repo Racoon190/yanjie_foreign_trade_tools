@@ -1,0 +1,11 @@
+{
+  "id": "com.example.panel",
+  "name": "示例面板（模块式）",
+  "version": "1.0.0",
+  "description": "设置页里挂一块面板：显示挂载次数并用 storage 记住。不联网、不碰单据、不导出。",
+  "author": "YanJie",
+  "apiVersion": 1,
+  "ui": "ui.js",
+  "permissions": ["storage", "ui.panel"],
+  "enabled": true
+}

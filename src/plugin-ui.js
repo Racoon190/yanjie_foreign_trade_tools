@@ -9,11 +9,10 @@
  * 这一页只做三件事：把列表照原样显示出来、把按钮接到通道上、把插槽留给加载器。
  * **不算钱、不碰报价/单号/公司档案、不碰纸面** —— 面板是宿主给的，不是插件自己画的。
  *
- * 桥形态不自己发明：跟 plugin-loader.js（#179）一致，
- *   ① window.desktop.plugin.invoke(channel, payload)   ← #178 接线后的标准形态
- *   ② window.desktop.plugin[<去掉前缀的通道名>](payload) ← 按通道逐个挂的形态
- *   ③ window.desktop.<camelCase>(payload)               ← preload 直挂（preload.js 既有习惯）
- * 三条都认，谁先接上就用谁；都没有就明说「宿主未就绪」，不假装成功。
+ * 桥形态**只有一种**（#186 收口）：window.desktop.plugin.invoke(channel, payload)。
+ * 这里原先还探了 ②`plugin[<短名>]`、③`desktop.<camelCase>`（DIRECT 表）两条退路，
+ * 加上 preload 当时暴露的是 `window.pluginApi`，三处探测全部落空 —— 页面不是"兼容得不优雅"，
+ * 是**一次都没调通过**。现在退路全删：接不上就明说「宿主未就绪」，不假装成功。
  *
  * 与 #166 的关系：那条规定「费用与价格字段只用颜色、不许文字」。
  * 这里是管理界面，状态必须写字（已启用 / 已停用 / 加载失败 + error 原文），两者不冲突。
@@ -29,19 +28,7 @@
     reload: 'plugin:reload',
     uninstall: 'plugin:uninstall',
     pick: 'plugin:pickSource',
-    ui: 'plugin:uiSource',
     changed: 'plugin:changed',
-  };
-
-  /* 通道 → preload 直挂方法名（preload.js 的既有命名：camelCase，invoke 到同名通道） */
-  const DIRECT = {
-    'plugin:list': ['pluginList'],
-    'plugin:toggle': ['pluginToggle'],
-    'plugin:install': ['pluginInstall'],
-    'plugin:update': ['pluginUpdate'],
-    'plugin:reload': ['pluginReload'],
-    'plugin:uninstall': ['pluginUninstall'],
-    'plugin:pickSource': ['pluginPickSource'],
   };
 
   const BADGE = { enabled: '已启用', disabled: '已停用', error: '加载失败' };
@@ -72,50 +59,29 @@
     return desktop.plugin || {};
   }
 
-  /* 统一调用口。返回 Promise<{ok, ...}>，永不 throw —— 面板不许因为一个按钮抛出就整页失效（#176 的教训）。 */
+  /* 统一调用口。返回 Promise<{ok, ...}>，永不 throw —— 面板不许因为一个按钮抛出就整页失效（#176 的教训）。
+   * 唯一形态：desktop.plugin.invoke。没有第二条路可走，接不上直接如实报 no-host。 */
   function call(channel, payload) {
     const args = payload == null ? {} : payload;
-    const desktop = window.desktop || {};
     const plugin = hostBridge();
-    if (typeof plugin.invoke === 'function') {
-      try {
-        return Promise.resolve(plugin.invoke(channel, args)).catch((error) => ({
-          ok: false,
-          reason: 'bridge-threw',
-          message: str(error && error.message),
-        }));
-      } catch (error) {
-        return Promise.resolve({ ok: false, reason: 'bridge-threw', message: str(error && error.message) });
-      }
+    if (typeof plugin.invoke !== 'function') {
+      return Promise.resolve({ ok: false, reason: 'no-host', message: '插件宿主未就绪（preload 未暴露 desktop.plugin.invoke）' });
     }
-    const short = str(channel).replace(/^plugin:/, '');
-    if (typeof plugin[short] === 'function') {
-      try {
-        return Promise.resolve(plugin[short](args));
-      } catch (error) {
-        return Promise.resolve({ ok: false, reason: 'bridge-threw', message: str(error && error.message) });
-      }
+    try {
+      return Promise.resolve(plugin.invoke(channel, args)).catch((error) => ({
+        ok: false,
+        reason: 'bridge-threw',
+        message: str(error && error.message),
+      }));
+    } catch (error) {
+      return Promise.resolve({ ok: false, reason: 'bridge-threw', message: str(error && error.message) });
     }
-    for (const name of DIRECT[channel] || []) {
-      if (typeof desktop[name] === 'function') {
-        try {
-          return Promise.resolve(desktop[name](args));
-        } catch (error) {
-          return Promise.resolve({ ok: false, reason: 'bridge-threw', message: str(error && error.message) });
-        }
-      }
-    }
-    return Promise.resolve({ ok: false, reason: 'no-host', message: '插件宿主未就绪（preload 未暴露 plugin 桥）' });
   }
 
   function subscribeChanged(cb) {
-    const desktop = window.desktop || {};
     const plugin = hostBridge();
     try {
-      if (typeof desktop.onPluginChanged === 'function') return desktop.onPluginChanged(cb) || NOOP;
       if (typeof plugin.onChanged === 'function') return plugin.onChanged(cb) || NOOP;
-      if (typeof plugin.on === 'function') return plugin.on('plugin:changed', cb) || NOOP;
-      if (typeof desktop.on === 'function') return desktop.on(CH.changed, cb) || NOOP;
     } catch (error) {
       console.error('[plugin-ui] 订阅 plugin:changed 失败：' + str(error && error.message), error);
     }
@@ -244,13 +210,16 @@
       const again = box.querySelector(`[data-plugin-act="${focusAct}"][data-plugin-id="${focusId}"]`);
       if (again && typeof again.focus === 'function') again.focus({ preventScroll: true });
     }
-    /* 装完立刻生效 = 让加载器把这些插槽挂上，不重启 */
-    if (items.some((p) => p.enabled && p.status !== 'error')) {
-      try {
-        window.YanJiePluginLoader?.mountAll?.();
-      } catch (error) {
-        console.error('[plugin-ui] mountAll 失败：' + str(error && error.message), error);
-      }
+    /* 装完立刻生效 = 让加载器把这些插槽挂上，不重启。
+     *
+     * 这里**必须无条件调**，不能只在"有启用项"时调：条件调到 0 个启用插件时
+     * （用户把最后一个插件关掉、或者卸载掉），加载器就收不到通知，于是
+     * `registry` 里那一条永远留着 —— dispose 不执行、监听不摘，重开时又是第二条。
+     * mountAll 自己会判"已挂的保持不动、禁用/已卸载的摘掉"，空跑也安全。 */
+    try {
+      window.YanJiePluginLoader?.mountAll?.();
+    } catch (error) {
+      console.error('[plugin-ui] mountAll 失败：' + str(error && error.message), error);
     }
     return items;
   }

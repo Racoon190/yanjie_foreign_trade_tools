@@ -212,23 +212,15 @@
     }
     const desktop = window.desktop || {};
     const plugin = desktop.plugin || {};
-    /* #178 接线后的两种可能形态都认：统一 invoke，或按通道名逐个挂。 */
-    if (typeof plugin.invoke === 'function') {
-      try {
-        return Promise.resolve(plugin.invoke(channel, payload));
-      } catch (error) {
-        return Promise.resolve({ ok: false, reason: 'bridge-threw', message: String(error && error.message) });
-      }
+    /* #186：唯一形态 desktop.plugin.invoke（`plugin[短名]` 那条退路已删，见 preload.js 注释）。 */
+    if (typeof plugin.invoke !== 'function') {
+      return Promise.resolve({ ok: false, reason: 'no-host', message: '插件宿主未就绪（preload 未暴露 desktop.plugin.invoke）' });
     }
-    const name = String(channel || '').replace(/^plugin:/, '');
-    if (typeof plugin[name] === 'function') {
-      try {
-        return Promise.resolve(plugin[name](payload));
-      } catch (error) {
-        return Promise.resolve({ ok: false, reason: 'bridge-threw', message: String(error && error.message) });
-      }
+    try {
+      return Promise.resolve(plugin.invoke(channel, payload));
+    } catch (error) {
+      return Promise.resolve({ ok: false, reason: 'bridge-threw', message: String(error && error.message) });
     }
-    return Promise.resolve({ ok: false, reason: 'no-host', message: '插件宿主未就绪（preload 未暴露 plugin 桥）' });
   }
 
   function noteHost(result) {
@@ -375,10 +367,29 @@
     };
 
     if (perms.indexOf('storage') >= 0) {
+      /* 契约（CALIBER §3.1）：`get` 回 `Promise<string|null>`，`set`/`remove` 成功即 resolve、失败 reject。
+       * 宿主通道的原始回包是信封 `{ok, value}` / `{ok, code, reason}`，**必须在这里解包**：
+       * 不解包时插件拿到的是对象，`parseInt(raw)` 一律 NaN —— 面板重开一次计数就退回 1，
+       * 而宿主侧看起来一切正常。这条是 #186 实测出来的，不是推演。 */
+      const unwrap = (res, what) => {
+        if (res && res.ok === true) return res;
+        const error = new Error('storage.' + what + ' 失败：' + String((res && (res.message || res.reason)) || 'unknown'));
+        error.code = (res && res.code) || 'IO_ERROR';
+        throw error;
+      };
       api.storage = {
-        get: (key) => hostInvoke('plugin:storage', { id, op: 'get', key: String(key) }),
-        set: (key, value) => hostInvoke('plugin:storage', { id, op: 'set', key: String(key), value }),
-        remove: (key) => hostInvoke('plugin:storage', { id, op: 'remove', key: String(key) }),
+        get: (key) => hostInvoke('plugin:storage', { id, op: 'get', key: String(key) }).then((res) => {
+          unwrap(res, 'get');
+          return res.value == null ? null : String(res.value);
+        }),
+        set: (key, value) => hostInvoke('plugin:storage', { id, op: 'set', key: String(key), value: String(value) }).then((res) => {
+          unwrap(res, 'set');
+          return true;
+        }),
+        remove: (key) => hostInvoke('plugin:storage', { id, op: 'remove', key: String(key) }).then((res) => {
+          unwrap(res, 'remove');
+          return true;
+        }),
       };
     } else {
       api.storage = { get: deny('storage'), set: deny('storage'), remove: deny('storage') };

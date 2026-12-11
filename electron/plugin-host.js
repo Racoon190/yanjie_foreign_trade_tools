@@ -26,6 +26,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
+const { pathToFileURL } = require('node:url');
 
 /** v1 只认这一个。将来上 v2 时改成 [1, 2]，老插件继续按 1 跑（契约 §7②）。 */
 const SUPPORTED_API = [1];
@@ -469,11 +470,16 @@ class PluginHost {
       installedAt: rec.installedAt || 0,
       updatedAt: rec.updatedAt || 0,
       rolledBack: Boolean(rec.rolledBack),
-      /* 以下四项契约 §4 没列，但设置页要显示权限、加载器要判断能不能挂面板/有没有主进程侧，
-       * 都不影响契约既有字段的语义（只增不改）。 */
+      /* 以下项契约 §4 没列，但设置页要显示权限、加载器要判断能不能挂面板/有没有主进程侧，
+       * 都不影响契约既有字段的语义（只增不改）。
+       *
+       * `ui` 是 #186 补的：加载器 `currentEntry()` 判的是 `entry.ui` 有没有值（缺了直接
+       * `skipped / no-ui`），而这里此前只给布尔 `hasUi` —— 于是**每个插件都被判成"没有面板"**，
+       * 插槽永远空着。只给相对路径，不给绝对路径（宿主目录不外泄）。 */
       permissions: Array.isArray(m.permissions) ? m.permissions.slice() : [],
       hasMain: Boolean(m.main),
       hasUi: Boolean(m.ui),
+      ui: (m.ui && m.ui.rel) || '',
       dir: rec.dir,
       warnings: rec.warnings || [],
     };
@@ -511,6 +517,39 @@ class PluginHost {
   find(id) {
     const rec = this.records.get(String(id || ''));
     return rec || null;
+  }
+
+  /**
+   * 取插件 ui.js 的**可加载 URL**（#186）。
+   *
+   * 为什么必须有这条通道：CSP 是 `script-src 'self'`，禁 eval，渲染侧只能靠 `import()` 执行 ui.js，
+   * 而 `import()` 要的是 URL，不是源码文本。`list({withSource:true})` 回的是源码字符串，
+   * 加载器 `resolveUrl()` 拿到它也没法执行，只能判 `no-executable-route` —— 面板永远挂不上。
+   *
+   * 为什么带 `?v=<mtimeMs>`：热更新后文件 mtime 变了，URL 跟着变，`import()` 才会重新取；
+   * 不带版本串的话，同一个 URL 会被 ES 模块缓存住，换了新 ui.js 也还是旧代码。
+   *
+   * 只回插件目录内的 `file://` 地址，不接受任何外部 URL，也不读 `ui.abs` 之外的路径。
+   */
+  uiUrl(id) {
+    const rec = this.find(id);
+    if (!rec) return fail('NOT_FOUND', `没有找到插件 ${id}`);
+    if (rec.status !== 'enabled') return fail('DISABLED', `插件 ${rec.id} 当前未启用，不给可加载地址`);
+    const ui = rec.manifest && rec.manifest.ui;
+    if (!ui || !ui.abs) return fail('NO_UI', `插件 ${rec.id} 没有 ui 入口`);
+    let stat = null;
+    try {
+      stat = fs.statSync(ui.abs);
+    } catch (error) {
+      return fail('IO_ERROR', `读不到 ${ui.rel}：${String((error && error.message) || error)}`);
+    }
+    if (!stat.isFile()) return fail('IO_ERROR', `${ui.rel} 不是文件`);
+    return {
+      ok: true,
+      url: pathToFileURL(ui.abs).href + '?v=' + Math.round(stat.mtimeMs),
+      entry: ui.rel,
+      mtimeMs: Math.round(stat.mtimeMs),
+    };
   }
 
   emit(rec) {
