@@ -888,7 +888,9 @@ async function writeQuoteExcel(data) {
   const L = isEn
     ? {
         sheet: 'Quotation',
-        company: 'Your Company Name',
+        /* #203（Racyn 裁定 D-3）：卖方未配置时**留白**，不印占位公司名。
+         * 只停印，不加导出拦截——「卖方公司名未填要不要拦」另议。 */
+        company: '',
         subtitle: 'QUOTATION',
         customer: 'Customer',
         quoteInfo: 'Quote details',
@@ -920,7 +922,8 @@ async function writeQuoteExcel(data) {
       }
     : {
         sheet: '报价单',
-        company: '你的公司名称',
+        /* #203（D-3）：卖方未配置时留白，不印占位公司名 */
+        company: '',
         subtitle: '报价单   QUOTATION',
         customer: '客户',
         quoteInfo: '报价信息',
@@ -2421,14 +2424,41 @@ function registerIpc() {
     }
   }
 
+  /* #206 图片来件：把「图片 → OCR 文字块」这一步**注入**给 import-parse，
+   * 而不是让它自己 require Electron —— 那边是纯 Node，能直接 node audit/xxx.js 跑。
+   * 这里复用 image-template.js 已有的 Windows OCR（不引新依赖、不打包外挂）。
+   * 永不抛错：读不出来就回 ok:false + 中文原因，由 import-parse 变成结构化空结果。 */
+  async function readImportImageText(filePath) {
+    const out = await parseImageTemplate(filePath);
+    if (!out || !out.ok) {
+      return {
+        ok: false,
+        code: 'IMAGE_UNREADABLE',
+        reason: '图片读不出来',
+        message: (out && out.message) || '这张图片读不出来，换一张或先转成 jpg / png。',
+      };
+    }
+    return {
+      ok: true,
+      blocks: out.blocks || [],
+      width: out.width,
+      height: out.height,
+      ocr: out.ocr,
+      recognised: out.recognised,
+    };
+  }
+
   ipcMain.handle('import:parse', async (_event, payload) => {
     const req = typeof payload === 'string' ? { filePath: payload } : payload || {};
     const filePath = typeof req.filePath === 'string' ? req.filePath : '';
     const docType = req.docType === 'pi' ? 'pi' : 'quote';
     try {
       /* #168：本地抽文本 → AI 结构化 → 置信度本地算 → 任何一步失败都降级为本地。
-       * parseImportFileWithAi 内部已兜住所有异常并保留 #147 的老字段，面板不必改。 */
-      return await importParse.parseImportFileWithAi(filePath, docType, callImportAi);
+       * parseImportFileWithAi 内部已兜住所有异常并保留 #147 的老字段，面板不必改。
+       * #206：多带一个 deps，图片靠它拿 OCR；非图片格式完全不碰这个参数。 */
+      return await importParse.parseImportFileWithAi(filePath, docType, callImportAi, {
+        readImageText: readImportImageText,
+      });
     } catch (error) {
       return {
         ok: false,
@@ -5994,8 +6024,8 @@ async function runSmokeTest(win) {
         fxHintText: fxHint.textContent,
         hintText: auto.textContent,
         /* #165：币种标签的选择器要跟着产品走。产品侧是「金额一律改用币种代码」(#111)
-         * 之后的写法 —— `[data-fx-code]`（src/index.html:678），由 src/quote.js:800
-         * updateFxLabels() 按「录入币种」或报价币种回填。旧断言找的 `.quote-currency-code`
+         * 之后的写法 —— 「[data-fx-code]」（src/index.html:678），由 src/quote.js:800
+         * updateFxLabels() 按「录入币种」或报价币种回填。旧断言找的 「.quote-currency-code」
          * 这个 class 已经不存在，于是 label 恒为空、本项恒红 —— 是断言过时，不是产品缺陷。
          * 用 data 属性定位，不绑 class 名，下次改名不会再假红。 */
         label: (function () {

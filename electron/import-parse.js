@@ -1658,6 +1658,118 @@ function assemble(kind, lines, meta, docType, wantText) {
   return Object.assign({ ok: true }, base, { fieldCount }, textExtra);
 }
 
+/* ===================================================================== *
+ * #206 图片来件：OCR 块 → 行流 → 与 PDF/Word/Excel 完全同构的候选 JSON
+ *
+ * 设计：**不新建通道**。图片只是「另一种把字节变成 lines 的办法」，
+ * 变成 lines 之后走的是同一个 assemble() / buildRawText() / buildAiPrompt() /
+ * applyAiReply()。所以字段表、置信度规则、证据闸、降级顺序、面板契约一个字都不用改。
+ *
+ * 三条边界：
+ *   ① OCR 不在本文件里做。本文件是纯 Node（能直接 node audit/xxx.js 跑），
+ *      而 Windows OCR 要 Electron 的 nativeImage —— 所以由主进程**注入**
+ *      deps.readImageText(filePath)，与 callAi 注入同一个套路。
+ *   ② 同步入口 parseImportFile 仍然拒图（它没法 await OCR）。图片走
+ *      parseImportFileAsync —— 调用方要拿图片，就必须显式改用异步入口，
+ *      不会出现「以为支持了、其实没跑」。
+ *   ③ 底噪闸：OCR 对着无关照片也会吐几个词，直接送 AI 是白烧额度，还可能被
+ *      编出字段（图片没有文本层可按字比对，置信度是唯一防线）。
+ *      所以先按行数/字数判「这像不像一份单据」，不像就直接给空结果。
+ * ===================================================================== */
+
+/* 判定「这段 OCR 文本够不够格当一份单据送 AI」。两个数都取保守值：
+ * 一份单据至少要有抬头、单号、金额几行；少于 3 行或 24 字，正常单据截图不会这么空。 */
+const MIN_OCR_LINES = 3;
+const MIN_OCR_CHARS = 24;
+
+/**
+ * OCR 文字块 → 行流。
+ *
+ * 为什么必须分行：collectDocFields 靠「同一行里 标签 | 值」判断字段归属
+ * （见 :15595 的 cells.length >= 2 分支）。OCR 块本身没有行的概念，
+ * 全平铺成一行会把「买方名」和「单价」串到一起，字段全乱。
+ *
+ * 分行规则：按块中心 y 聚类，容差取块高的 0.6（同一行上下抖动不过界）；
+ * 行内按 x 从左到右排，标签之间用**双空格**连接 —— 与 rowsToLines 写法一致，
+ * 这样 collectDocFields 的两条既有分支（inline 冒号写法 / cells 双空格写法）都能吃。
+ *
+ * @param {Array<{label:string,x:number,y:number,w?:number,h?:number}>} blocks
+ * @returns {Array<{text:string,cells:string[],r:number,ocr:true}>}
+ */
+function blocksToOcrLines(blocks) {
+  const list = (Array.isArray(blocks) ? blocks : [])
+    .map((block) => ({
+      label: squash(block && block.label),
+      x: Number(block && block.x) || 0,
+      y: Number(block && block.y) || 0,
+      h: Math.max(0, Number(block && block.h) || 0),
+    }))
+    .filter((block) => block.label.length);
+  if (!list.length) return [];
+
+  const bands = [];
+  for (const block of list.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))) {
+    const centerY = block.y + block.h / 2;
+    const tolerance = Math.max(0.5, block.h * 0.6);
+    let band = null;
+    for (const candidate of bands) {
+      if (Math.abs(candidate.centerY - centerY) <= tolerance) {
+        band = candidate;
+        break;
+      }
+    }
+    if (!band) {
+      band = { centerY, items: [] };
+      bands.push(band);
+    }
+    band.items.push(block);
+    /* 行心跟着平均，避免第一个块把整行拽偏 */
+    band.centerY = band.centerY + (centerY - band.centerY) / band.items.length;
+  }
+
+  return bands
+    .sort((a, b) => a.centerY - b.centerY)
+    .map((band, index) => {
+      const cells = band.items
+        .slice()
+        .sort((a, b) => a.x - b.x)
+        .map((block) => block.label)
+        .filter(Boolean);
+      return { text: cells.join('  '), cells, r: index + 1, ocr: true };
+    })
+    .filter((line) => line.cells.length);
+}
+
+/**
+ * 一行里**所有** cell 都能解析成字段标签 → 这是「标签表头行」，这一行没有值。
+ *
+ * 为什么必须拆：真机实测撞到的（audit/run206/ocr-blocks.json 第 8 行）
+ *   `目的港  目的国`
+ * collectDocFields 的 cells 分支会拿 cells[0] 当标签（目的港 → destination）、
+ * 把 cells[1..] 当值拼起来 —— 于是 destination 被填成 **「目的国」**，
+ * 置信度还是 medium，没有一条告警。用户拿到的是"看起来认出来了"的错值。
+ *
+ * 判据只用既有标签表（resolveLabel 对 seller/buyer 两个分区各试一次），不新造词表：
+ * 两个 cell 都是标签 → 这一行是列名，值的正文在别处，宁可漏也不拿列名当值。
+ * 只在图片通道调用 —— PDF/Excel 那条路的 cells 是版面真实单元格，不能动
+ * （那是 #147 契约的一部分，改了会牵动别人的断言）。
+ */
+function stripLabelOnlyRows(lines) {
+  const isLabelCell = (value) => {
+    const norm = nkey(value);
+    if (!norm) return false;
+    return Boolean(resolveLabel(norm, 'seller') || resolveLabel(norm, 'buyer'));
+  };
+  return (Array.isArray(lines) ? lines : []).map((line) => {
+    const cells = Array.isArray(line && line.cells) ? line.cells : [];
+    if (cells.length < 2) return line;
+    if (!cells.every(isLabelCell)) return line;
+    /* 清空 cells：collectDocFields 会退回「整行当一个 cell」，
+     * 整行文本解析不出标签 → 这一行被忽略。rawText 里这行仍在，AI 那条腿还能看到。 */
+    return Object.assign({}, line, { cells: [], labelOnly: true });
+  });
+}
+
 /* ---------- 入口 ---------- */
 
 const FORMAT_OF_EXT = {
@@ -1792,6 +1904,131 @@ function parseImportFile(filePath, targetDocType, wantText) {
   }
 }
 
+/* ---------- #206 图片入口（异步） ---------- */
+
+/**
+ * 图片来件 → 候选字段 JSON。永不抛错，一切异常收成 ok:false + 中文原因。
+ *
+ * @param {string} filePath
+ * @param {'quote'|'pi'} targetDocType
+ * @param {boolean} wantText 是否把 OCR 原文一起带回去（供 buildRawText / 证据核对）
+ * @param {{readImageText?:Function}} deps 主进程注入的 OCR 读取器
+ */
+async function parseImageImport(filePath, targetDocType, wantText, deps) {
+  const docType = targetDocType === 'pi' ? 'pi' : 'quote';
+  const attach = (result, extra) => Object.assign(result, { docType, kind: 'image' }, extra || {});
+  try {
+    const p = text(filePath);
+    if (!p) return attach(fail('NO_PATH', '没有文件路径', '没有拿到文件路径。'));
+
+    /* 限额与文本通道完全一致（MAX_BYTES），不为图片单独放大。 */
+    let stat;
+    try {
+      stat = fs.statSync(p);
+    } catch {
+      return attach(fail('NOT_FOUND', '找不到文件', '文件不存在或已被移动，请重新选择。'));
+    }
+    if (!stat.isFile()) return attach(fail('NOT_FILE', '不是文件', '选中的不是一个文件。'));
+    if (stat.size === 0) return attach(fail('EMPTY_FILE', '文件是空的', '文件大小为 0，没有可解析内容。'));
+    if (stat.size > MAX_BYTES) {
+      return attach(
+        fail('TOO_LARGE', '文件过大', `图片 ${(stat.size / 1048576).toFixed(1)} MB，超过 ${MAX_BYTES / 1048576} MB 上限。`)
+      );
+    }
+
+    const readImageText = deps && typeof deps.readImageText === 'function' ? deps.readImageText : null;
+    if (!readImageText) {
+      /* 没接线就明说，不许"看起来支持了"。同步入口 parseImportFile 也是这个口径。 */
+      return attach(
+        fail(
+          'IMAGE_NOT_WIRED',
+          '图片识别未接线',
+          '当前进程没有接入图片文字识别（需要主进程注入 OCR 读取器），图片来件暂不可用。'
+        )
+      );
+    }
+
+    let read = null;
+    try {
+      read = await readImageText(p);
+    } catch (error) {
+      /* OCR 进程崩了/超时：隔离在本文件内，不冒到 IPC 顶层 */
+      read = { ok: false, code: 'OCR_ERROR', message: String((error && error.message) || error) };
+    }
+    if (!read || read.ok !== true) {
+      return attach(
+        fail(
+          (read && read.code) || 'IMAGE_UNREADABLE',
+          (read && read.reason) || '图片读不出来',
+          (read && read.message) || '这张图片读不出来，换一张或先转成 jpg / png。'
+        )
+      );
+    }
+
+    const blocks = Array.isArray(read.blocks) ? read.blocks : [];
+    /* 先分行，再拆掉「标签表头行」——见 stripLabelOnlyRows 的注释（真机踩过的错值）。 */
+    const lines = stripLabelOnlyRows(blocksToOcrLines(blocks));
+    const chars = lines.reduce((sum, line) => sum + line.text.length, 0);
+    const meta = {
+      format: 'image',
+      file: path.basename(p),
+      bytes: stat.size,
+      pages: 1,
+      chars,
+      rows: lines.length,
+      fieldTableVersion: tplFields.VERSION,
+      width: Number(read.width) || null,
+      height: Number(read.height) || null,
+      ocrWords: Number(read.ocr) || 0,
+      ocrBlocks: Number(read.recognised) || blocks.filter((block) => squash(block && block.label)).length,
+    };
+
+    /* 空结果判定（① 一张图里压根没有文字）：给结构化原因，不抛错。 */
+    if (!lines.length) {
+      return attach(
+        fail(
+          'IMAGE_NO_TEXT',
+          '图片里没有文字',
+          '这张图里认不出任何文字（可能是照片、纯图形，或分辨率太低）。请给单据截图，或直接给原文档。'
+        ),
+        { source: meta }
+      );
+    }
+
+    /* 空结果判定（② 有字但明显不是一份单据）：不送 AI。
+     * 理由写在这里而不是藏在注释里——面板会把 message 原样印给用户看。 */
+    if (lines.length < MIN_OCR_LINES || chars < MIN_OCR_CHARS) {
+      return attach(
+        fail(
+          'IMAGE_NOT_A_DOCUMENT',
+          '这张图不像单据',
+          `图片里只认出 ${lines.length} 行、${chars} 个字，判定为非单据或识别失败。为避免被"补全"出不存在的字段，未送 AI 识别。`
+        ),
+        { source: meta }
+      );
+    }
+
+    /* 到这里就是「像一份单据」：走与文本通道完全相同的装配与字段识别。 */
+    return attach(assemble('image', lines, meta, docType, wantText), { source: meta });
+  } catch (err) {
+    return attach(
+      fail('PARSE_ERROR', '解析失败', `解析图片过程中出错：${err && err.message ? err.message : String(err)}`)
+    );
+  }
+}
+
+/**
+ * 异步统一入口：图片走 OCR，其余格式原样交给同步的 parseImportFile。
+ * 文本格式的行为**逐字节不变**（直接委派，不做任何包装），
+ * 所以 #147/#168 已有的断言不受影响；图片只有走这个入口才可用。
+ */
+async function parseImportFileAsync(filePath, targetDocType, wantText, deps) {
+  const p = text(filePath);
+  const ext = p ? path.extname(p).toLowerCase() : '';
+  if (!IMAGE_EXT.has(ext)) return parseImportFile(filePath, targetDocType, wantText);
+  return parseImageImport(filePath, targetDocType, wantText, deps);
+}
+
 /* ===================================================================== *
  * #168 导入 AI 结构化通道
  *
@@ -1803,7 +2040,9 @@ function parseImportFile(filePath, targetDocType, wantText) {
  * 三条不可让的边界（口径 §0.1 / §6）：
  *   H1 只有最后一条 user 消息会被转发 → 指令 + 键表 + 格式全写进**同一个**字符串；
  *      buildAiPrompt() 的返回值就是那条消息本身。
- *   H2 通道只吃纯文本 → 图片在 parseImportFile 里已经被拒（IMAGE_NOT_SUPPORTED），不假装能识图。
+ *   H2 通道只吃纯文本 → #206 起图片先经本地 OCR 变成 lines 再进来（parseImportFileAsync），
+ *     送到这里的**永远还是纯文本**；同步入口 parseImportFile 仍旧拒图
+ *     且**不假装能识图**（它没法 await OCR）。
  *   H3 DeepSeek 兜底没有 credit 字段 → 这里 credit 一律留 null，由面板印「不适用（自费通道）」，
  *      绝不给 0（0 会被读成免费，实际在花用户的 API 钱）。
  *   H4 超长会被截断 → 超过 AI_MAX_CHARS 不硬塞，整份降级并说明，避免半份单据被当完整结果。
@@ -1876,18 +2115,16 @@ const DOC_TYPE_ENUM = ['pi', 'quote', 'commercial_invoice', 'packing_list', 'sal
  * 组装提示词。返回值**就是**那条唯一的 user 消息（H1：system 送不出去）。
  * 键名不手抄，从 tpl-fields 取——两处一旦分叉，会出现「AI 返回一个落不下的键」。
  */
-function buildAiPrompt(rawText, docType) {
+function buildAiPrompt(rawText, docType, source) {
   const docKeys = tplFields.importDocKeys().join(', ');
   const itemKeys = tplFields.importItemKeys().join(', ');
   const body = text(rawText);
-  return [
-    '你是外贸单据字段抽取器。下面是一份单据的纯文本（由本地从 PDF/Word/Excel 抽出，可能有错行、缺字）。',
-    '严格按格式输出 JSON，不要解释、不要 markdown 代码块。',
-    '',
-    '规则：',
-    '1) 字段名只能用这些规范键：',
-    '   文档级 ' + docKeys,
-    '   明细级 ' + itemKeys,
+  /* #206：图片来件的正文是 OCR 结果，必须**在提示词里说清**。
+   * 不说清的后果是模型按"常见单据长什么样"把认不清的字段补全——图片没有文本层可按字比对，
+   * 编出来的值还能骗过 evidence 闸（只要它把这句也编进 evidence 里）。
+   * 文本通道（source 缺省）的提示词逐字不变，避免 #168 的断言出现无意义漂移。 */
+  const image = source === 'image';
+  const rules = [
     '2) 每个值写成 {"value":"...","evidence":"该值在原文中的原句片段"}。evidence 必须逐字摘自原文。',
     '3) 认到但上面没有对应键的内容，放进 unmapped：[{"label":"原文标签","value":"...","evidence":"..."}]。',
     '4) 单号、合计、定金、尾款、卖方名称一律**不要**放进 fields，放 unmapped。',
@@ -1897,6 +2134,26 @@ function buildAiPrompt(rawText, docType) {
     '8) 只输出这样的 JSON：{"docType":"...","fields":{...},"items":[...],"unmapped":[...],"truncated":false}',
     '   docType 取 ' + DOC_TYPE_ENUM.join(' | '),
     '9) 本次目标单据类型是 "' + (docType === 'pi' ? 'pi' : 'quote') + '"，但请按来件实际内容判断 docType。',
+  ];
+  if (image) {
+    rules.push(
+      '10) 这段正文是**图片 OCR 的结果**，可能认错字、漏字、错行。只写你能在正文里逐字找到的内容；',
+      '    认不准的字段一律写 ""，**禁止**按常见单据格式推测补全（例如原文没有单价就不要填单价）。',
+      '    数字、单号、日期尤其要照抄，不要"修正"成看起来合理的样子。'
+    );
+  }
+  return [
+    image
+      ? '你是外贸单据字段抽取器。下面是一份单据**截图经本地 OCR 得到的纯文本**（可能有错行、缺字、认错的字）。'
+      : '你是外贸单据字段抽取器。下面是一份单据的纯文本（由本地从 PDF/Word/Excel 抽出，可能有错行、缺字）。',
+    '严格按格式输出 JSON，不要解释、不要 markdown 代码块。',
+    '',
+    '规则：',
+    '1) 字段名只能用这些规范键：',
+    '   文档级 ' + docKeys,
+    '   明细级 ' + itemKeys,
+    /* 2)–9) 在 rules 里；图片多一条 10)。文本通道拼出来的字符串与改前逐字一致。 */
+    ...rules,
     '',
     '原文：',
     '<<<',
@@ -2412,10 +2669,12 @@ function applyAiReply(data, rawText, docType, local) {
  * 返回结构在 #147 契约上**只增不改**：新增 channel / channelLabel / credit / usage /
  * degraded / degradeReason / ms / truncated / unmapped / itemConfidence，老字段一个不动。
  */
-async function parseImportFileWithAi(filePath, targetDocType, callAi) {
+async function parseImportFileWithAi(filePath, targetDocType, callAi, deps) {
   const started = Date.now();
   const docType = targetDocType === 'pi' ? 'pi' : 'quote';
-  const local = parseImportFile(filePath, docType, true);
+  /* #206：改走异步入口 —— 图片要先 OCR 再进来；非图片格式由它原样委派给
+   * parseImportFile，行为与改前逐字节一致。deps 由主进程注入（readImageText）。 */
+  const local = await parseImportFileAsync(filePath, docType, true, deps);
   const rawText = typeof local.rawText === 'string' ? local.rawText : '';
   delete local.rawText; // 原文不进 IPC：面板不需要它，别把几十万字符搬来搬去
 
@@ -2446,7 +2705,7 @@ async function parseImportFileWithAi(filePath, targetDocType, callAi) {
     return degrade('正文 ' + rawText.length + ' 字，超过 AI 通道上限 ' + AI_MAX_CHARS + ' 字，已整份降级为本地解析（不截断硬送，避免半份单据被当成完整结果）');
   }
 
-  const prompt = buildAiPrompt(rawText, docType);
+  const prompt = buildAiPrompt(rawText, docType, local.kind === 'image' ? 'image' : 'text');
   let out;
   try {
     out = await callAi(prompt);
@@ -2516,10 +2775,16 @@ async function parseImportFileWithAi(filePath, targetDocType, callAi) {
 
 module.exports = {
   parseImportFile,
+  /* #206：图片来件的入口。文本格式由它原样委派给 parseImportFile，行为不变。 */
+  parseImportFileAsync,
   /* #168 AI 结构化通道：本地抽文本 → AI 出 JSON → 本地判置信度 → 失败降级本地 */
   parseImportFileWithAi,
   /* 纯函数导出，便于单测；不供渲染层直接调用 */
   internals: {
+    /* #206：OCR 块 → 行流（纯函数，断言直接喂块，不必起 Electron） */
+    blocksToOcrLines,
+    stripLabelOnlyRows,
+    parseImageImport,
     /* #168：AI 通道的纯函数件，断言直接调，不必起 Electron */
     buildRawText,
     buildAiPrompt,
@@ -2558,5 +2823,8 @@ module.exports = {
   MAX_BYTES,
   /* #168 */
   AI_MAX_CHARS,
+  /* #206：图片底噪闸的两个阈值，断言按同一份常量判，不手抄数字 */
+  MIN_OCR_LINES,
+  MIN_OCR_CHARS,
 };
 

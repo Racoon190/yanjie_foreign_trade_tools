@@ -110,6 +110,10 @@
   const I18N = window.YanJieI18n;
   const PHRASES = {
     zh: {
+      /* #203（Racyn 裁定 D-3）：停印**不能**靠把这个值置空。
+       * 词表闸按键名核对 terms.js，值一空就判「缺键」并拦掉整个导出
+       * （实测 I18N_INCOMPLETE，missing:["sellerFallback"]）。
+       * 所以值保持非空，停印在渲染点做：sellerName 不再回退到这里，未配置就留白。 */
       companyFallback: '你的公司名称',
       contactFallback: '联系人 / 电话 / 邮箱',
       customerFallback: '客户名称',
@@ -118,6 +122,7 @@
       htmlLang: 'zh-CN',
     },
     en: {
+      /* #203（D-3）：同 zh 分支，词表值必须非空，停印在渲染点做 */
       companyFallback: 'Your Company Name',
       contactFallback: 'Contact / Phone / Email',
       customerFallback: 'Customer Name',
@@ -778,6 +783,19 @@
       missingRate: needConvert && !ok,
     };
   }
+  /* #187 反向折算：把「报价币种的值」化成「录入币种的数」，用来**播种**。
+   * 正向 fxConvert 是 录入→报价（× inRate/outRate），反向就除回去（÷ factor）。
+   * 只给「往输入框里填初始值」用（切到固定单价、导入来件）；
+   * **不参与任何单据算术** —— 纸面金额仍然只走 computeQuote 里那一条正向链，方案 A 不动。
+   * 缺牌价时返回 0：宁可不播种留空让人自己填，也不给一个错的数。 */
+  function fxToInput(amountInQuote, curIn) {
+    const input = numberOr(amountInQuote, 0);
+    if (!(input > 0)) return 0;
+    const conv = fxConvert(1, curIn); // 只为拿 factor / needConvert / ok，不用它的 quoted
+    if (!conv.needConvert) return round2(input); // 同币种：原样
+    if (!conv.ok) return 0; // 缺牌价：不猜
+    return round2(input / conv.factor);
+  }
   function fxIsLive() {
     return numberOr(quoteState.ratesUpdatedAt, 0) > 0 && quoteState.ratesSource !== 'manual';
   }
@@ -910,6 +928,10 @@
     }
     if (typeof updateFxLabels === 'function') updateFxLabels();
     if (typeof renderComputed === 'function') renderComputed();
+    /* #184：录入币种是单据数据（priceInput.currency 会随草稿存盘），
+     * 不落盘的话切完币种重启就回到「跟随报价币种」，而金额还是按旧币种录的 —— 
+     * 又变成「标签一个币种、算术另一个」。#165 原有实现漏了这一句，本卡接控件时补上。 */
+    if (typeof scheduleSave === 'function') scheduleSave();
     return fxStateOf(field);
   }
   function currentRate() {
@@ -990,6 +1012,41 @@
   function termRule(term) {
     const key = String(term || 'FOB').toUpperCase();
     return { key: TERM_RULES[key] ? key : 'FOB', ...(TERM_RULES[key] || TERM_RULES.FOB) };
+  }
+
+  /* #191 纸面地名（两件事，共用一处定义，避免第二套规则）：
+   *
+   * ① 剥后缀：`Djibouti (transit)` 在纸上印 `Djibouti`。规则在 doc-sections.js 的
+   *    paperPlace()，因为 PI 也要用，三张单不能各写一份。这里只做取用与降级：
+   *    共享件没加载上时印原文（少剥一层后缀不等于印错地名）。
+   * ② 直出：纸面地名**不走 tr()**。地名不是散文，机翻会把「坦帕」换成另一个真实港口
+   *    （Tanga 在坦桑尼亚），一张单两个港，银行与海关都会停在这条。所以这里给的是原文。
+   */
+  function placeText(value) {
+    const shared = window.YanJieSections && window.YanJieSections.paperPlace;
+    return typeof shared === 'function' ? shared(value) : String(value == null ? '' : value).trim();
+  }
+
+  /* #194（Racyn 裁定 D-6）：纸面落点。
+   *   剥后缀（#191 的 paperPlace）+ **仅 CIF/CFR** 落内陆清关点时改落该国过境海港。
+   * 三条纪律：
+   *   · **只读**：不回写 quoteState.destination。用户改术语回 FOB 必须能还原原填的清关点，
+   *     所以改道只发生在「取值的那一刻」，状态里永远是用户自己选的那个点。
+   *   · 规则本体在 doc-sections.js 一处（三张单共用），这里不另写剥离/改道正则。
+   *   · 共享件没加载上时退回 placeText（少改一层不等于印错地名）。
+   */
+  function destinationText() {
+    const shared = window.YanJieSections && window.YanJieSections.paperDestination;
+    return typeof shared === 'function'
+      ? shared(quoteState.destination, quoteState.tradeTerm, quoteState.country)
+      : placeText(quoteState.destination);
+  }
+
+  /* #191 术语后要不要接地点：Incoterms 的指定地点既可能是装运港（FOB/FCA/EXW，
+   * 卖方只管到装运地）也可能是目的地（CFR/CIF/DDP，卖方付主运费）。
+   * 判据不新造，直接用 TERM_RULES 的 freight（口径 CALIBER §5 指定）：false 不接、true 接。 */
+  function termTakesPlace(term) {
+    return termRule(term).freight === true;
   }
 
   /** 按当前贸易术语刷新提示文案，并把不计入的费用项压暗。 */
@@ -1483,7 +1540,19 @@
     return label.split('{port}').join(target);
   }
 
-  function tr(value, language = previewLanguage) {
+   /* #192（D-2）：买方五项在纸面上一律**逐字照印**，不过 tr()。
+    *
+    * 与 placeText() 同一个性质，只是对象从地名换成买方身份信息：
+    *   · 客户名称 / 地址 / 联系人 / 电话 / 邮箱 是「标识」，不是散文；
+    *   · tr() 对英文会跑 PHRASE_RULES + applyTerms（「陕汽德龙」→ SHACMAN Delong），
+    *     对四语会命中磁盘缓存里以前翻过的旧译文 —— 两条都在改字；
+    *   · UCP600 要求单据买方与合同/付款人逐字一致，改一个字就是不符点。
+    * 所以这五个字段只 trim，不查词表、不查缓存、不拼装。 */
+   function buyerText(value) {
+     return String(value == null ? '' : value).trim();
+   }
+
+   function tr(value, language = previewLanguage) {
     const raw = typeof value === 'string' ? value : String(value ?? '');
     const lang = quoteLang(language);
     if (lang === 'zh') return raw;
@@ -1541,12 +1610,43 @@
    */
   const RESIDUE_WHITELIST = [
     '韩雪', // 报价方联系人姓名，保留中文
+    /* #191 地名（目的港、装运港）：纸面故意直出原文、不进翻译通道，所以纸面上的中文地名
+     * 是「本来就不翻」而不是漏翻。与上一条同性质，只是值来自状态，见 placeWhitelist()。
+     * 不加这一条，英文单印「坦帕」会永久显示「1 处未翻译」，而那条译文永远不会来。 */
   ];
-  function stripWhitelist(text) {
-    let out = String(text || '');
-    for (const allowed of RESIDUE_WHITELIST) out = out.split(allowed).join('');
-    return out;
+  function placeWhitelist() {
+    const forms = [];
+    for (const value of [quoteState.destination, quoteState.portLoading]) {
+      const raw = String(value || '').trim();
+      if (!raw) continue;
+      forms.push(raw);
+      const bare = placeText(raw);
+      if (bare && bare !== raw) forms.push(bare);
+    }
+    return forms;
   }
+   /* #192（D-2）买方五项：纸面故意直出原文、不进翻译通道，所以纸面上的中文买方名
+    * 是「本来就不翻」而不是漏翻。不收进白名单，中文客户名会永久显示「1 处未翻译」，
+    * 而那条译文永远不会来——正是 #123 要防的假警报。 */
+   function buyerWhitelist() {
+     const forms = [];
+     for (const value of [
+       quoteState.customer,
+       quoteState.contact,
+       quoteState.buyerAddress,
+       quoteState.buyerPhone,
+       quoteState.buyerEmail,
+     ]) {
+       const raw = buyerText(value);
+       if (raw) forms.push(raw);
+     }
+     return forms;
+   }
+   function stripWhitelist(text) {
+     let out = String(text || '');
+     for (const allowed of [...RESIDUE_WHITELIST, ...placeWhitelist(), ...buyerWhitelist()]) out = out.split(allowed).join('');
+     return out;
+   }
 
   /*
    * #123 未翻译中文计数：直接数**纸面上真的印出来的** CJK。
@@ -1703,6 +1803,68 @@
     };
   }
 
+  /* ================= #176 错误隔离边界 =================
+   * 目的：一处抛错只影响自己，不许连坐后面的下拉、开关、按钮、导出。
+   * 本项目真实翻过车的地方（不是假设）：
+   *   · pi.js 的 `els` 未定义一处抛错，同时弄坏下拉 / 保险 / 定金 / PI 库四项；
+   *   · 本文件 bindEvents() 的 numberBindings 循环原先没有 `if (!element) continue`
+   *     （textBindings 有），任一控件缺失就让后面 attachGeoCombos / 明细监听 /
+   *     添加产品 / 导出 PDF / 导出 Excel / PI 库 / 重置 / 快捷键 / 自动保存**全部**不再绑定；
+   *   · init() 是一条直线：renderItems() 或 renderComputed() 抛错，
+   *     bindEvents() 与 startQuoteSweep() 根本轮不到执行 —— 页面看着在，按钮全是死的。
+   *
+   * 三条纪律：
+   *   1. **不静默吞**：一律 console.error，带 `[yanjie:<标签>]` 前缀，标签就是「哪一步坏了」，
+   *      照着标签就能定位到函数，不用猜。
+   *   2. **记进有界缓冲**（BOUNDARY_ERRORS，最多 50 条），并开给断言读：
+   *      QuoteApp.getBoundaryErrors()。没有这个口子，「隔离生效」就只能靠肉眼看屏幕，
+   *      而肉眼看不出「这次没报错」和「这段没跑到」的区别。
+   *   3. **只切边界，不改语义**：被包住的还是原来那段代码，返回值原样透传；
+   *      抛错时返回 undefined —— 因此**不能**用 guard 包住「返回值决定金额」的计算，
+   *      那会把算错变成算空。computeQuote() / fxConvert() 一律不包。
+   */
+  const BOUNDARY_ERRORS = [];
+  const BOUNDARY_LIMIT = 50;
+
+  function recordBoundary(label, error, kind) {
+    const message = String((error && error.message) || error || '');
+    BOUNDARY_ERRORS.push({ label: String(label), kind: kind || 'throw', message, at: Date.now() });
+    while (BOUNDARY_ERRORS.length > BOUNDARY_LIMIT) BOUNDARY_ERRORS.shift();
+  }
+
+  /** 包一层：捕获、记录、console.error，返回值透传。 */
+  function guard(label, fn) {
+    return function guarded(...args) {
+      try {
+        return fn.apply(this, args);
+      } catch (error) {
+        recordBoundary(label, error, 'throw');
+        try {
+          console.error(`[yanjie:${label}]`, error);
+        } catch (_) {
+          /* console 本身不可用（极早期或测试桩）时不许再抛一次 */
+        }
+        return undefined;
+      }
+    };
+  }
+
+  /** 立即执行版：`runGuarded('renderPreview', () => renderPreview(model))` */
+  function runGuarded(label, fn) {
+    return guard(label, fn)();
+  }
+
+  /** 注册监听：控件缺失就跳过（不是异常，不报错），回调体自动加隔离。
+   *  `quoted` 里的 `?.addEventListener` 手写判断全部换成这个，省得漏一处就断链。 */
+  function listen(element, type, handler, label) {
+    if (!element || typeof element.addEventListener !== 'function') {
+      recordBoundary(label || type, new Error('控件不存在，跳过绑定'), 'skip');
+      return false;
+    }
+    element.addEventListener(type, guard(label || `${type}:anon`, handler));
+    return true;
+  }
+
   function fillForm() {
     const els = elementCache;
     els.customer.value = quoteState.customer;
@@ -1749,6 +1911,10 @@
     els.notes.value = quoteState.notes;
     updateCurrencyUi();
     updateValidUntil();
+    /* #190：从草稿 / 模板 / 重置把国家与目的港写回表单后，重算一次「目的港是否与该国候选对得上」
+     * 的色标（只上色，不动值）。fillForm 是模型 → 表单的唯一入口，漏了这里，
+     * 打开老草稿时那条黄线不会出现。 */
+    runGuarded('fillForm.paintDestinationHint', () => paintDestinationHint());
   }
 
   function updateCurrencyUi() {
@@ -1859,6 +2025,20 @@
   function itemMarkup(item) {
     const isPriceMode = item.mode === 'price';
     const currency = quoteState.currency;
+    /* #198 「低于成本」提示紧跟在报价单价之后（Racyn：原来挂在行尾，把整行撑得对不齐）。
+     * 纯挪位：文案「低于成本」、触发阈值 belowCost、颜色语义一个都没动；
+     * 也不改成 tooltip —— 他要的是看得见的提示。 */
+    const warnMarkup = '<span class="quote-item-warn" data-item-warn hidden>低于成本</span>';
+    /* #184 报价单价录入币种：空值＝跟随报价币种（下拉里直接印当前报价币种代码），
+     * 选具体代码＝按那个币种录入。选项来自同一张 CURRENCIES 表，不另立清单。
+     * 这里只出控件，不改值；切币种的动作由 quote-price-ccy-ui.js 交给 setInputCurrency。 */
+    const priceCcy = (quoteState.priceInput || {}).currency || '';
+    const priceCcyOptions = [
+      `<option value=""${priceCcy === '' ? ' selected' : ''}>${escapeHtml(currency)}</option>`,
+      ...Object.keys(CURRENCIES).map(
+        (code) => `<option value="${code}"${priceCcy === code ? ' selected' : ''}>${code}</option>`
+      ),
+    ].join('');
     return `
       <div class="quote-item${isPriceMode ? ' is-price-mode' : ''}" data-id="${escapeHtml(item.id)}">
         <div class="quote-item-top">
@@ -1891,17 +2071,24 @@
           </label>
           ${
             isPriceMode
-              ? `<label class="quote-field quote-item-price">
+              ? `<span class="quote-item-price-group">
+                 <label class="quote-field quote-item-price">
                    <span data-price-label>报价单价 <small>${escapeHtml(currency)}</small></span>
                    <input data-item-field="price" type="number" min="0" step="10" inputmode="decimal" value="${escapeHtml(item.price || '')}" placeholder="0.00" />
-                 </label>`
-              : ''
+                   <span class="quote-price-foot">
+                     <select class="quote-price-ccy" data-item-ccy="price" aria-label="报价单价录入币种">${priceCcyOptions}</select>
+                     <em class="quote-price-conv" data-price-conv hidden></em>
+                   </span>
+                 </label>
+                 ${warnMarkup}
+               </span>`
+               /* 成本加成行没有「报价单价」，提示就跟着成本单价走（这一行本来也不会判到低于成本） */
+               : warnMarkup
           }
           <span class="quote-item-line">
             <span data-item-hint>${isPriceMode ? '成本' : '成本小计'}</span>
             <strong data-line-cost>${formatMoney(item.qty * item.costCny, 'CNY')}</strong>
           </span>
-          <span class="quote-item-warn" data-item-warn hidden>低于成本</span>
         </div>
       </div>
     `;
@@ -1910,14 +2097,20 @@
   function renderItems() {
     elementCache.items.innerHTML = quoteState.items.map(itemMarkup).join('');
     /* innerHTML 一换，data-fx-state 全部丢失，必须补刷；
-     * 只调 renderItems 不调 renderComputed 的路径（增删行）也靠这一句兜住。 */
-    if (typeof applyFxStates === 'function') applyFxStates();
+     * 只调 renderItems 不调 renderComputed 的路径（增删行）也靠这一句兜住。
+     * #176：这两步是**补刷**，不是渲染本体。补刷坏了不许把明细行一起带走 —— 
+     * 行已经写进 innerHTML 了，抛出去等于「有行、没三色、后面全不跑」。 */
+    if (typeof applyFxStates === 'function') {
+      runGuarded('renderItems.applyFxStates', () => applyFxStates());
+    }
     /* #171（C4 真缺陷）：itemMarkup 里单价标签的币种是渲染时拿 quoteState.currency 拼进去的，
      * 而 updateFxLabels() 只挂在「切币种」「刷新汇率」「切录入币种」这几个动作上，
      * **载入草稿时没人调它** —— 于是单价按 CNY 录入的单子，重开后面上标 CAD、
      * 算术按 CNY（factor 0.196），正是「界面标一个币种、算术按另一个」的老病。
      * 每次重渲染后补一次标签刷新，标签与算术同源。 */
-    if (typeof updateFxLabels === 'function') updateFxLabels();
+    if (typeof updateFxLabels === 'function') {
+      runGuarded('renderItems.updateFxLabels', () => updateFxLabels());
+    }
   }
 
   /* #128 货描/规格印英文时，必须单独为「英文」排一次队。
@@ -1997,11 +2190,15 @@
   /* #133 纸面自由文本的入队清单。
    *
    * 只收**真的经过 tr(raw, lang) 印到纸面上**的字段，按渲染路径逐个核过：
-   *   customer / contact / destination → :1973-1974 的客户行
-   *   destination 还会出现在目的港格与贸易术语后（:2073/:2079/:2182）
-   *   payment / delivery / notes → :2033/:2036/:2039 的条款块
+   *   customer / contact → 客户行
+   *   payment / delivery / notes → 条款块
    * 商品名/规格走 itemText()，开关关闭时读的是 en 桶（#117 口径），由
    * prefetchGoodsEnglish() 单独排 en，不在这里重复排；开关打开时才随本语种排。
+   *
+   * #191：**目的港不在这张单子里**。地名不是散文，进机翻会回来另一个真实港口
+   * （实测过「坦帕」→ `Tanga`，坦桑尼亚的港，一张单两个港）。纸面地名改成直出，
+   * 既然不取词就不该再排队：排了也是白跑一趟，还会把「排了个队」记成「有译文在路上」。
+   * 买方的地址/电话/邮箱同理——那是标识，从来不该翻。
    *
    * 英文档保持改动前的清单与顺序一字不差（#133 约束：en 行为不变），
    * 所以 en 直接返回旧清单，连 presetText 过滤都不加。 */
@@ -2014,9 +2211,17 @@
       const text = raw.trim();
       if (text) out.push(text);
     };
+    /* #192（Racyn 裁定 D-2）：买方五项**不入翻译队列**，纸面逐字照印。
+     *
+     * 为什么必须停：UCP600 下单据买方名要与合同/付款人逐字一致，机翻过的买方名
+     * 在银行审单里就是不符点。已发生过事故——表单填「坦帕」，英文纸面印出 Tanga
+     * （坦桑尼亚的港），一张单两个地名。
+     * 谁在队列里：客户名称（两张桶都有）、客户联系人（四语桶）。
+     * 客户地址/电话/邮箱本来就没进过队列，也不必删。
+     * 纸面取词侧同时绕开 tr()（见 buyerText），只入队一侧改是不够的：
+     * tr() 对英文会走术语表与短语句式改写（「陕汽德龙」→ SHACMAN Delong），
+     * 对四语会命中磁盘缓存里以前翻过的旧译文——都是「改字」。 */
     if (lang === 'en') {
-      push(quoteState.customer);
-      push(quoteState.destination);
       push(quoteState.payment);
       push(quoteState.delivery);
       push(quoteState.notes);
@@ -2024,9 +2229,6 @@
       for (const item of quoteState.items || []) push(item.spec);
       return out;
     }
-    push(quoteState.customer);
-    push(quoteState.contact);
-    push(quoteState.destination);
     push(quoteState.payment);
     push(quoteState.delivery);
     push(quoteState.notes);
@@ -2142,45 +2344,62 @@
       });
       schedulePaperSettle(paperTexts, quoteLang(previewLanguage));
     }
-    els.metricCost.textContent = formatMoney(model.totalCostQuote);
-    els.metricTotal.textContent = formatMoney(model.total);
-    els.metricProfit.textContent = formatMoney(model.grossProfit);
-    els.metricMargin.textContent = `毛利率 ${model.grossMargin.toFixed(1)}%`;
-    els.metricDiscount.textContent =
-      model.discount > 0
-        ? `已折扣 ${model.discountRate}% · ${formatMoney(model.discount)}`
-        : '无折扣';
+    /* #176：以下四段全是**装饰层**（指标卡 / 行内提示 / 三色 / 语种按钮态），
+     * 任何一段抛错都不许让纸面留在上一版。原来的顺序是
+     *   metric → items 装饰 → applyFxStates() → renderPreview()
+     * 所以 applyFxStates() 一红，纸面就不重画了 —— 这是最好复现的一处连坐。
+     * 现在逐段隔离，纸面照画；坏掉的那段自己进 console.error。 */
+    runGuarded('renderComputed.metrics', () => {
+      els.metricCost.textContent = formatMoney(model.totalCostQuote);
+      els.metricTotal.textContent = formatMoney(model.total);
+      els.metricProfit.textContent = formatMoney(model.grossProfit);
+      els.metricMargin.textContent = `毛利率 ${model.grossMargin.toFixed(1)}%`;
+      els.metricDiscount.textContent =
+        model.discount > 0
+          ? `已折扣 ${model.discountRate}% · ${formatMoney(model.discount)}`
+          : '无折扣';
+    });
 
-    document.querySelectorAll('.quote-item').forEach((itemElement) => {
-      const item = model.items.find((entry) => entry.id === itemElement.dataset.id);
-      const lineCost = itemElement.querySelector('[data-line-cost]');
-      if (item && lineCost) lineCost.textContent = formatMoney(item.lineCostCny, 'CNY');
-      const warn = itemElement.querySelector('[data-item-warn]');
-      if (warn && item) {
-        warn.hidden = !item.belowCost;
-        warn.title = item.belowCost
-          ? `单位成本约 ${formatMoney(item.costPerUnit)}，当前报价低于成本`
-          : '';
-      }
-      const hint = itemElement.querySelector('[data-item-hint]');
-      if (hint && item) {
-        hint.textContent = item.mode === 'price' ? '成本' : '成本小计';
-      }
+    runGuarded('renderComputed.itemDecor', () => {
+      document.querySelectorAll('.quote-item').forEach((itemElement) => {
+        const item = model.items.find((entry) => entry.id === itemElement.dataset.id);
+        const lineCost = itemElement.querySelector('[data-line-cost]');
+        if (item && lineCost) lineCost.textContent = formatMoney(item.lineCostCny, 'CNY');
+        const warn = itemElement.querySelector('[data-item-warn]');
+        if (warn && item) {
+          warn.hidden = !item.belowCost;
+          warn.title = item.belowCost
+            ? `单位成本约 ${formatMoney(item.costPerUnit)}，当前报价低于成本`
+            : '';
+        }
+        const hint = itemElement.querySelector('[data-item-hint]');
+        if (hint && item) {
+          hint.textContent = item.mode === 'price' ? '成本' : '成本小计';
+        }
+      });
     });
 
     /* #166：每次重算都重刷三色。放在 items 循环之后，因为行内单价要被逐行判。 */
-    applyFxStates();
-
-    if (els.previewLabel) els.previewLabel.textContent = labelsFor(previewLanguage).preview;
-    document.querySelectorAll('[data-quote-lang]').forEach((button) => {
-      button.classList.toggle('is-active', button.dataset.quoteLang === previewLanguage);
+    runGuarded('renderComputed.applyFxStates', () => {
+      if (typeof applyFxStates === 'function') applyFxStates();
     });
 
-    renderPreview(model);
-    updateValidUntil();
-    updateExportLabels();
+    runGuarded('renderComputed.langActive', () => {
+      if (els.previewLabel) els.previewLabel.textContent = labelsFor(previewLanguage).preview;
+      document.querySelectorAll('[data-quote-lang]').forEach((button) => {
+        button.classList.toggle('is-active', button.dataset.quoteLang === previewLanguage);
+      });
+    });
+
+    /* 纸面是交付物：本段自己坏了要**响**（console.error + 记边界），
+     * 但不许把后面的导出标签、运费面板联动一起带走。 */
+    runGuarded('renderComputed.renderPreview', () => renderPreview(model));
+    runGuarded('renderComputed.validUntil', () => updateValidUntil());
+    runGuarded('renderComputed.exportLabels', () => updateExportLabels());
     // 运费计算器面板订阅这个事件；不在这里直接调用渲染，避免 quote.js 反向依赖 UI 模块
-    window.dispatchEvent(new CustomEvent('yanjie:quote-rendered'));
+    runGuarded('renderComputed.dispatch', () =>
+      window.dispatchEvent(new CustomEvent('yanjie:quote-rendered'))
+    );
   }
 
   // >>> lang-wiring
@@ -2374,6 +2593,52 @@
     return { ...(quoteState?.seller || {}) };
   }
 
+  /* #190 目的港「与所选国家的候选对不上」的提示：**只上色，不改值、不清空**。
+   *
+   * 为什么不清空：框里的值是用户（或导入来件）填的单据数据，清空等于替他改单。
+   * 为什么只用黄色：目的港不在我们这张短表里未必是错——表本身不全（内陆国就是靠
+   *   过境港 + 内陆清关点手填），标红会变成假警报；三色体系里 `warn`（#96701c）
+   *   本来就是「其他意外、看一眼」，语义正好。
+   * 判据只做展示：拿 `geo.portsOf(国家)` 的该国候选与本框值比（去空格、忽略大小写）。
+   * 国家为空、或该国根本没有候选时**不判**（那时候选会回落到中国港口，比出来的「不匹配」
+   *   是误报）。属性写在 input 上，CSS 在 quote.css 里按 var(--fx-warn) 上色，与 #166 同源。
+   * 不进纸面：导出只注入 YANJIE_PAPER_CSS，不加载 quote.css。
+   */
+  const PORT_HINT_ATTR = 'data-port-state';
+
+  function portKey(text) {
+    return String(text == null ? '' : text).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function paintDestinationHint() {
+    const els = elementCache;
+    if (!els || !els.destination) return null;
+    const input = els.destination;
+    const geo = window.YanJieGeo;
+    const value = String(input.value || '').trim();
+    const country = String((els.country && els.country.value) || '').trim();
+    let state = '';
+    if (value && country && geo && typeof geo.portsOf === 'function') {
+      const own = geo.portsOf(country);
+      if (own.length) {
+        const key = portKey(value);
+        if (!own.some((port) => portKey(port) === key)) state = 'warn';
+      }
+    }
+    /* #194（D-6）：CIF/CFR 落内陆清关点，而该国在数据里**没有任何可用海港**——
+     * 纸面按裁定只能留空（绝不编港名），但用户必须知道「这里会空着」，所以在框上标黄。
+     * 实测当前数据集这类国家为 0（14 个有内陆点的国家全都有可用网关港），
+     * 所以这条今天不可达；留着是因为「以后 data-geo 新增一个只有内陆点的国家」时，
+     * 沉默留空比标黄更糟。可达性由 run194 的 P9 用内存注入的临时国家验证，不改仓库数据。 */
+    if (!state && value && geo && window.YanJieSections && typeof window.YanJieSections.gatewayOf === 'function') {
+      const gateway = window.YanJieSections.gatewayOf(value, country);
+      if (gateway === '') state = 'warn';
+    }
+    if (state) input.setAttribute(PORT_HINT_ATTR, state);
+    else input.removeAttribute(PORT_HINT_ATTR);
+    return state || null;
+  }
+
   // 国家 / 港口 / 货币 / 有效期都支持关键字筛选，选不到可直接手填
   function attachGeoCombos() {
     const geo = window.YanJieGeo;
@@ -2390,20 +2655,40 @@
 
     const portsFor = (keyword) => geo.portsOf(keyword).map((port) => ({ value: port, label: port }));
 
+    /* 目的港候选：优先该国自己的港口；国家没填 / 表里没有时用中国常用港打底（既有行为） */
+    const portItems = () => {
+      const own = portsFor(quoteState.country);
+      return own.length ? own : portsFor('China');
+    };
+
     let portCombo = null;
     Combo.attach(els.country, {
       items: countryItems,
       onChange: () => {
         portCombo && portCombo.refresh();
+        runGuarded('attachGeoCombos.paintDestinationHint', () => paintDestinationHint());
         scheduleUpdate();
       },
     });
+    /* #190 手打目的国（不是从候选里点）也要让目的港候选跟着换：
+     * onChange 只在「选中候选」时触发，手打时没人通知目的港下拉 ——
+     * 用户看到的就是「换了国家，港口还是上一个国家的」。 */
+    listen(els.country, 'input', () => {
+      portCombo && portCombo.refresh();
+      paintDestinationHint();
+    }, 'attachGeoCombos.countryInput');
+    /* #190 目的港空态退路：框里留着别国旧值（例如刚果（金）的单里留着「坦帕」）时候选会被
+     * 这个旧值筛空，而数据里其实有候选。给一枚「查看该国全部候选」，点了在**同一候选层**
+     * 里撤掉过滤列全 —— 不开弹窗，也不清空输入。 */
     portCombo = Combo.attach(els.destination, {
-      items: () => {
-        const own = portsFor(quoteState.country);
-        return own.length ? own : portsFor('China');
+      items: portItems,
+      emptyAction: () => {
+        const total = portItems().length;
+        if (!total) return null;
+        return { label: quoteState.country ? `查看该国全部候选（${total}）` : `查看全部候选（${total}）` };
       },
     });
+    listen(els.destination, 'input', () => paintDestinationHint(), 'attachGeoCombos.destinationInput');
     Combo.attach(els.currency, {
       items: () => geo.currencies.map(([code, zh]) => ({ value: code, label: `${code} · ${zh}`, hint: code })),
     });
@@ -2414,7 +2699,9 @@
 
   function renderPreview(model) {
     const L = labelsFor(previewLanguage);
-    const sellerName = sellerField('company', previewLanguage) || L.companyFallback;
+    /* #203（D-3）：卖方未配置时**留白**，不回退到「你的公司名称」占位。
+     * 停印在这里做而不是把词表值置空——置空会触发 I18N_INCOMPLETE 拦掉导出。 */
+    const sellerName = sellerField('company', previewLanguage);
     const sellerContact = sellerLine(previewLanguage) || L.contactFallback;
 
     /* #105：卖方区从「四个字段拼一串」改成「一行一个字段、行首带标签」。
@@ -2447,7 +2734,8 @@
       // 只在缺失集合变化时提示一次，避免每敲一个字刷屏
       console.warn('[seller-label] 词表缺键（已用英文兜底）:', gapSignature);
     }
-    const customerName = tr(quoteState.customer, previewLanguage) || L.customerFallback;
+    /* #192（D-2）：买方公司名直出，不过 tr() */
+    const customerName = buyerText(quoteState.customer) || L.customerFallback;
     /* #137 买方区补「客户地址 / 客户联系人 / 客户电话 / 客户邮箱」（Racyn：三项可选，
      * 报价与 PI 阶段客户不一定给全）。
      *
@@ -2476,7 +2764,8 @@
     };
     const buyerRows = [
       ['quoteBuyerAddress', 'Address', '客户地址', quoteState.buyerAddress],
-      ['quoteBuyerContact', 'Contact', '客户联系人', tr(quoteState.contact, previewLanguage)],
+      /* #192（D-2）：联系人直出，不过 tr() */
+      ['quoteBuyerContact', 'Contact', '客户联系人', buyerText(quoteState.contact)],
       ['quoteBuyerPhone', 'Phone', '客户电话', quoteState.buyerPhone],
       ['quoteBuyerEmail', 'Email', '客户邮箱', quoteState.buyerEmail],
     ]
@@ -2594,13 +2883,19 @@
               },
             },
             {
-              left: { label: paperLabel(['destination', 'portDestination'], 'Port of Destination', '目的港'), html: escapeHtml(tr(quoteState.destination, previewLanguage) || '—') },
+               /* #191 目的港印裸地名、直出原文（剥后缀与不进翻译通道都在 placeText 里说清了） */
+               /* #194：目的地格走 destinationText()——CIF/CFR 落内陆点时改落过境海港 */
+               left: { label: paperLabel(['destination', 'portDestination'], 'Port of Destination', '目的港'), html: escapeHtml(destinationText() || '—') },
               right: { label: paperLabel(['countryDestLabel'], 'Country of Destination', '目的国'), html: escapeHtml(destCountry || '—') },
             },
             {
               left: {
-                label: paperLabel(['tradeTerm', 'termsOfDeliveryLabel'], 'Terms of Delivery', '交货条款'),
-                html: `${escapeHtml(quoteState.tradeTerm)}${quoteState.destination ? ' ' + escapeHtml(tr(quoteState.destination, previewLanguage)) : ''}`,
+                 label: paperLabel(['tradeTerm', 'termsOfDeliveryLabel'], 'Terms of Delivery', '交货条款'),
+                 /* #191：术语后只在卖方承担主运费时才接地点（CFR/CIF/DDP）。
+                  * FOB/FCA/EXW 的指定地点是**装运港**，接上目的港就印成「FOB Tanga」，
+                  * 那是错的：FOB 卖方只管到装运港船上（口径 CALIBER §5）。 */
+                 /* #194：术语后落点与目的地格同源，必须同一个值，否则一单两港 */
+                 html: `${escapeHtml(quoteState.tradeTerm)}${termTakesPlace(quoteState.tradeTerm) && quoteState.destination ? ' ' + escapeHtml(destinationText()) : ''}`,
               },
               right: { label: paperLabel(['currency'], 'Currency', '币种'), html: escapeHtml(quoteState.currency) },
             },
@@ -2721,7 +3016,7 @@
           ${feeRows}
           ${discountRow}
           <div class="paper-total-row is-grand"><span>${escapeHtml(L.total)} (${escapeHtml(model.currency)})</span><strong>${formatMoney(model.total)}</strong></div>
-          <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)} ${escapeHtml(tr(quoteState.destination, previewLanguage) || '')}</small>
+           <small>${escapeHtml(quoteState.currency)} · ${escapeHtml(quoteState.tradeTerm)}${termTakesPlace(quoteState.tradeTerm) ? ' ' + escapeHtml(destinationText()) : ''}</small>
         </div>
       </div>
 
@@ -2747,6 +3042,22 @@
       errors.push('请至少填写一项产品名称和数量');
     }
     if (currentRate() <= 0) errors.push('请填写有效汇率');
+    /* #187 缺牌价不许出单。牌价里没有录入币种时 `fxConvert().quoted` 取 0，
+     * 纸面就直接印 `UNIT PRICE 0.00` —— 一张 0.00 的报价单发出去比导不出来糟得多。
+     * 判据用 `missingRate`（= 需要折算 && 算不出来）：
+     *   · 同币种直填（不需要折算）不会被误拦，哪怕牌价表里根本没有这个币种；
+     *   · 已导出冻结单走 `frozenRates()` 的快照，快照里有数就判定可算，不误拦。 */
+    const unconvertible = quoteState.items.filter((item) => {
+      if (item.mode !== 'price') return false;
+      if (!(numberOr(item.price, 0) > 0)) return false;
+      return fxConvert(item.price, (quoteState.priceInput || {}).currency).missingRate === true;
+    });
+    if (unconvertible.length) {
+      const codeIn = (quoteState.priceInput || {}).currency || quoteState.currency;
+      errors.push(
+        `有 ${unconvertible.length} 行报价单价按 ${codeIn} 录入，但汇率表里没有 ${codeIn}→${quoteState.currency} 的牌价，折算结果为 0，导出会印成 0.00。请点「实时汇率」刷新后再导`
+      );
+    }
     if (!quoteState.date) errors.push('请选择报价日期');
     return errors;
   }
@@ -2758,9 +3069,13 @@
         quoteNo: quoteState.quoteNo,
         date: quoteState.date,
         validUntil: model.validUntil,
-        customer: tr(quoteState.customer, language),
-        contact: tr(quoteState.contact, language),
-        destination: tr(quoteState.destination, language),
+        /* #192（D-2）：买方名与联系人直出，与纸面同一口径（Excel 也是交给客户的单据） */
+        customer: buyerText(quoteState.customer),
+        contact: buyerText(quoteState.contact),
+        /* #191：Excel 与纸面同一句事实，地名一律原文（不翻、剥后缀）
+         * #194：并且与纸面同源走 destinationText()——CIF/CFR 落内陆点时，Excel 不能印清关点
+         * 而纸面印海港，那会变成同一单两种目的港。 */
+        destination: destinationText(),
         /* #137 三项可选买方信息随 payload 一起带出。原样传、不过 tr()：
          * 地址/电话/邮箱是标识不是散文，转 PI 或开证时要与申请人逐字一致，
          * 机翻过的地址在银行审单里就是不符点。 */
@@ -3366,7 +3681,11 @@
     for (const [element, path] of textBindings) {
       // 控件缺失时不许整条链路抛错：历史上一个未定义变量就让后面所有监听器全废
       if (!element) continue;
-      element.addEventListener('input', () => {
+      /* #176：回调体里的单号借号逻辑（D0.peekSerial / reserveSerial / build）一旦抛错，
+       * 原来的行为是「状态改了一半、scheduleUpdate 没跑」—— 界面停在旧值且一声不响。
+       * 包一层之后错照旧抛不进浏览器控制台以外的黑洞，但至少 console.error 有标签，
+       * 而且后面的 scheduleUpdate 由定时补扫兜住。 */
+      listen(element, 'input', () => {
         setPath(path, element.value);
         if (path === 'quoteNo') quoteState.docNoManual = true;
         /* #160（R-1b 选 C）：改开立日期不再烧号。
@@ -3406,23 +3725,29 @@
           }
         }
         scheduleUpdate();
-      });
+      }, `bindEvents.text:${path}`);
     }
 
     // 设置里改了单号规则 → 未定稿的单号立刻按新规则重排
-    document.addEventListener('yanjie:docno-changed', () => {
+    listen(document, 'yanjie:docno-changed', () => {
       const next = ensureQuoteNo(true);
       if (els.quoteNo) els.quoteNo.value = next;
       scheduleUpdate();
-    });
+    }, 'bindEvents.docnoChanged');
+    /* #176 真缺陷：这里原先**没有** `if (!element) continue`（textBindings 有）。
+     * 任一数量/金额控件缺失 → `element.addEventListener` 抛 TypeError →
+     * 后面 attachGeoCombos / 明细监听 / 添加产品 / 导出 PDF / 导出 Excel /
+     * PI 库 / 重置 / 快捷键 / beforeunload 自动保存 **全部**不再绑定。
+     * 这就是「一处报错连坏四个功能」在本文件里的实际形态。 */
     for (const [element, path] of numberBindings) {
-      element.addEventListener('input', () => {
+      listen(element, 'input', () => {
         setPath(path, element.value);
         scheduleUpdate();
-      });
+      }, `bindEvents.number:${path}`);
     }
 
-    attachGeoCombos();
+    /* 下拉挂不上（data-geo 缺项、combo 抛错）不许把后面的明细监听与导出按钮带走。 */
+    runGuarded('bindEvents.attachGeoCombos', () => attachGeoCombos());
 
     els.tradeTerm.addEventListener('change', () => {
       quoteState.tradeTerm = els.tradeTerm.value;
@@ -3515,7 +3840,15 @@
         if (item.mode === next) return;
         if (next === 'price' && !item.price) {
           const computed = computeQuote().items.find((entry) => entry.id === item.id);
-          if (computed && computed.unitPrice > 0) item.price = computed.unitPrice;
+          /* #187：播种必须按**录入币种**反算，不能照抄报价币种的值。
+           * `computed.unitPrice` 是报价币种的数（computeQuote 的 quoted），而这个框
+           * 的语义是 `priceInput.currency`。照抄会让「按 CNY 录入」的行被当成 CNY 数字
+           * 再折一次 —— 实测 20,774.62 USD 写进 CNY 框后只剩 3,113.95，缩水 6.67 倍。
+           * 缺牌价时 fxToInput 回 0，此时宁可不播种（留空、导出闸会拦），也不给错数。 */
+          if (computed && computed.unitPrice > 0) {
+            const seeded = fxToInput(computed.unitPrice, (quoteState.priceInput || {}).currency);
+            if (seeded > 0) item.price = seeded;
+          }
         }
         item.mode = next;
         renderItems();
@@ -3534,18 +3867,22 @@
       if (row) removeItem(row.dataset.id);
     });
 
-    els.addItem.addEventListener('click', addItem);
-    els.refreshRate?.addEventListener('click', () => refreshFxRates());
-    els.exportPdf.addEventListener('click', exportPdf);
-    els.exportExcel.addEventListener('click', exportExcel);
-    els.copySummary?.addEventListener('click', copySummary);
-    els.saveLibrary?.addEventListener('click', saveToLibrary);
-    els.openLibrary?.addEventListener('click', openLibrary);
-    els.libraryClose?.addEventListener('click', closeLibrary);
-    els.libraryModal?.addEventListener('click', (event) => {
+    /* #176：`addItem` / `exportPdf` / `exportExcel` 这三条原来没有 `?.`，
+     * 控件一缺就在**绑定期**抛错，把下面整段（PI 库、重置、快捷键、自动保存）全部带走。
+     * 改用 listen()：控件缺失只记一条 skip，不抛；回调体照旧加隔离。
+     * 有 `?.` 的那几条行为完全不变（存在就绑、不存在就跳过），只是多一层回调保护。 */
+    listen(els.addItem, 'click', addItem, 'bindEvents.addItem');
+    listen(els.refreshRate, 'click', () => refreshFxRates(), 'bindEvents.refreshRate');
+    listen(els.exportPdf, 'click', exportPdf, 'bindEvents.exportPdf');
+    listen(els.exportExcel, 'click', exportExcel, 'bindEvents.exportExcel');
+    listen(els.copySummary, 'click', copySummary, 'bindEvents.copySummary');
+    listen(els.saveLibrary, 'click', saveToLibrary, 'bindEvents.saveLibrary');
+    listen(els.openLibrary, 'click', openLibrary, 'bindEvents.openLibrary');
+    listen(els.libraryClose, 'click', closeLibrary, 'bindEvents.libraryClose');
+    listen(els.libraryModal, 'click', (event) => {
       if (event.target === els.libraryModal) closeLibrary();
-    });
-    els.libraryList?.addEventListener('click', (event) => {
+    }, 'bindEvents.libraryModal');
+    listen(els.libraryList, 'click', (event) => {
       const loadButton = event.target.closest('[data-library-load]');
       if (loadButton) {
         loadFromLibrary(loadButton.dataset.libraryLoad);
@@ -3553,8 +3890,8 @@
       }
       const deleteButton = event.target.closest('[data-library-delete]');
       if (deleteButton) deleteFromLibrary(deleteButton.dataset.libraryDelete);
-    });
-    els.exportScope?.addEventListener('change', () => {
+    }, 'bindEvents.libraryList');
+    listen(els.exportScope, 'change', () => {
       /* 这里原来也是 ['both','zh','en'] 硬编码——选了西语立刻被改回 both，
        * 界面上看着「选了又跳回去」。语种白名单只能有一处：exportScopeCodes()。 */
       quoteState.exportScope = exportScopeCodes().includes(els.exportScope.value)
@@ -3562,17 +3899,17 @@
         : 'both';
       updateExportLabels();
       scheduleSave();
-    });
-    els.langToggle?.addEventListener('click', (event) => {
+    }, 'bindEvents.exportScope');
+    listen(els.langToggle, 'click', (event) => {
       const button = event.target.closest('[data-quote-lang]');
       if (!button) return;
       previewLanguage = quoteLang(button.dataset.quoteLang);
       quoteState.language = previewLanguage;
       scheduleUpdate();
       renderComputed();
-    });
+    }, 'bindEvents.langToggle');
 
-    els.reset.addEventListener('click', () => {
+    listen(els.reset, 'click', () => {
       if (!window.confirm('确定清空当前报价并重新开始吗？')) return;
       quoteState = makeDefaultState();
       fillForm();
@@ -3580,16 +3917,17 @@
       renderComputed();
       saveNow();
       notify('已新建一份空白报价');
-    });
+    }, 'bindEvents.reset');
 
-    document.addEventListener('keydown', (event) => {
+    listen(document, 'keydown', (event) => {
       if (event.key === 'Escape' && els.libraryModal && !els.libraryModal.hidden) {
         event.preventDefault();
         closeLibrary();
       }
-    });
+    }, 'bindEvents.escape');
 
-    window.addEventListener('beforeunload', saveNow);
+    /* 自动保存是最后一道：它自己坏了不许影响别的，坏了必须响（存不上是要出事的）。 */
+    listen(window, 'beforeunload', saveNow, 'bindEvents.beforeunload');
   }
 
   // 隐藏页签时不渲染，也就不会触发预翻译；这里定时补扫，保证英文版不留中文。
@@ -3600,8 +3938,9 @@
       if (document.hidden) return;
       window.QuoteI18n?.prefetch?.(
         [
-          quoteState.customer,
-          quoteState.destination,
+          /* #192：定时补扫同样不许把买方五项排进队——一入队就等于给机翻一次改名机会，
+           * 而隐藏页签切回来这次「补扫」正是最容易漏掉的入队口。 */
+          /* #191：定时补扫同样不许把目的港排进队（它是直出字段，排了就是给机翻送一次改名的机会） */
           quoteState.payment,
           quoteState.delivery,
           quoteState.notes,
@@ -3622,13 +3961,19 @@
     previewLanguage = quoteLang(quoteState.language);
     mergeProfileIntoState(readStoredProfile());
     elementCache = getElements();
-    ensureQuoteNo();
-    fillForm();
-    renderItems();
-    renderComputed();
-    bindEvents();
-    startQuoteSweep();
-    libraryCount();
+    /* #176：启动是一条直线，原来任何一步抛错都会让后面的步骤**根本不执行**。
+     * 最致命的是 renderItems()/renderComputed() 一红，bindEvents() 与
+     * startQuoteSweep() 就轮不到跑 —— 界面看着完整，按钮全死、自动保存也没有。
+     * 这里逐段隔离，顺序不变、语义不变；坏掉的那段自己进 console.error。 */
+    runGuarded('init.ensureQuoteNo', () => ensureQuoteNo());
+    runGuarded('init.fillForm', () => fillForm());
+    runGuarded('init.renderItems', () => renderItems());
+    runGuarded('init.renderComputed', () => renderComputed());
+    /* 监听绑定与定时补扫**必须**跑：它们是「页面还能用」的最后一道。
+     * 放在上面之后，即使渲染全红，下拉、按钮、导出、自动保存仍在。 */
+    runGuarded('init.bindEvents', () => bindEvents());
+    runGuarded('init.startQuoteSweep', () => startQuoteSweep());
+    runGuarded('init.libraryCount', () => libraryCount());
 
     // Refresh stored rates once a day so quotes do not drift on stale numbers.
     const staleAfter = 24 * 60 * 60 * 1000;
@@ -3658,6 +4003,13 @@
     fxStateOf: (field) => JSON.parse(JSON.stringify(fxStateOf(field))),
     /* #166：断言要能确认三色真的落到 DOM 上，而不是只有 CSS 规则 */
     applyFxStates: () => { applyFxStates(); return true; },
+    /* #176 断言口：隔离边界抓到过什么。没有这个口子，「隔离生效」只能靠肉眼，
+     * 而肉眼分不出「这次没抛」和「这段没跑到」。返回深拷贝，不外泄内部数组。 */
+    getBoundaryErrors: () => BOUNDARY_ERRORS.map((entry) => ({ ...entry })),
+    clearBoundaryErrors: () => {
+      BOUNDARY_ERRORS.length = 0;
+      return true;
+    },
     fxAllStates: () => fxAllStates(),
     fxConvert: (amount, curIn) => fxConvert(amount, curIn),
     setInputCurrency,

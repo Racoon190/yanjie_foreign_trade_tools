@@ -1157,16 +1157,16 @@
         "en": "Revision No.",
         "es": "N.º de revisión",
         "fr": "N° de révision",
-        "ru": "Номер редакции",
-        "ar": "رقم المراجعة"
+        "ru": "Изменение №",
+        "ar": "رقم التعديل"
       },
       "revisionDateLabel": {
         "zh": "修订日期",
         "en": "Revision Date",
         "es": "Fecha de revisión",
         "fr": "Date de révision",
-        "ru": "Дата редакции",
-        "ar": "تاريخ المراجعة"
+        "ru": "Дата изменения",
+        "ar": "تاريخ التعديل"
       },
       "bookingNote": {
         "zh": "{days} 个工作日内可全额返还；不适用定金罚则",

@@ -50,6 +50,8 @@
       term: String(data.tradeTerm || 'FOB').toUpperCase(),
       portLoading: data.portLoading || '',
       portDestination: data.portDestination || '',
+      /* #195：目的国。PI 的字段名是 countryDestination，报价单是 country */
+      country: data.countryDestination || '',
       payment: data.payment || '',
       delivery: data.delivery || '',
       piNo: data.piNo || '',
@@ -99,6 +101,8 @@
       // #101：此前这里写死空串，所以「装运港未填」对报价单永远消不掉——不管界面有没有控件。
       portLoading: data.portLoading || '',
       portDestination: data.destination || '',
+      /* #195：目的国（报价单字段名是 country） */
+      country: data.country || '',
       piNo: data.quoteNo || '',
       quoteNo: data.quoteNo || '',
       date: data.date || '',
@@ -541,6 +545,52 @@
     }
   }
 
+  /* #195（Racyn 裁定 D-8）：行驶侧改由国别表硬判，AI 不再参与。
+   *
+   * 原缺陷：这条判断过去是 AI 自由发挥出来的（提示词只泛泛说「客户或银行会挑刺的地方」），
+   * 它对刚果（金）报了「左舵车发往右舵市场」——刚果（金）靠右行驶（左舵车），纯误报。
+   *
+   * 现在的判定顺序，每一步都能被单独证伪：
+   *   1. 表不在（文件缺失/加载失败）→ 整条静默，不抛错（错误隔离）；
+   *   2. 目的国解析不出 ISO2 → 静默；
+   *   3. `sideOf(iso2) !== 'RHD'` → 静默。**表外一律不报，绝不把 UNKNOWN 当右舵**；
+   *   4. 货物不像车辆 → 静默（钢材、光伏发去南非不该谈行驶侧）；
+   *   5. 货描里已写明右舵 → 静默（已经是对的，不必再提示）。
+   * 只有 1–5 全过才出 warn，且文案里的国家名来自表本身，不是模型编的。
+   */
+  const VEHICLE_RE = /车|整车|卡车|货车|牵引|自卸|罐式|挂车|truck|lorry|vehicle|tractor|dump|tanker|trailer|chassis|cab/i;
+  const RHD_DECLARED_RE = /右舵|RHD|right[\s-]*hand\s*drive/i;
+
+  function checkDriveSide(model, out) {
+    try {
+      const table = window.YanJieDrivingSide;
+      if (!table || typeof table.sideOf !== 'function') return; // 表缺失 → 静默
+      const raw = String(model.country || '').trim();
+      if (!raw) return;
+      const geo = window.YanJieGeo;
+      const hit = geo && typeof geo.findCountry === 'function' ? geo.findCountry(raw) : null;
+      const iso2 = hit ? String(hit.code || '') : '';
+      if (!iso2) return;
+      if (table.sideOf(iso2) !== 'RHD') return; // 表外或非右舵市场 → 不报
+      const goodsText = (model.items || [])
+        .map((item) => `${item.description || item.name || ''} ${item.spec || ''}`)
+        .join(' ');
+      if (!VEHICLE_RE.test(goodsText)) return; // 不是车辆，不谈行驶侧
+      if (RHD_DECLARED_RE.test(`${goodsText} ${model.notes || ''}`)) return; // 已写明右舵
+      const name = table.nameOf(iso2) || hit.en || iso2;
+      out.push(
+        issue(
+          'warn',
+          '发往右舵市场',
+          `目的国 ${name}（${iso2}）是靠左行驶市场，车辆通常为右舵；本单货描未见右舵说明，出单前确认驾驶侧`,
+          '#quoteCountry'
+        )
+      );
+    } catch {
+      /* 这条判定绝不允许把整轮检查带崩：吞掉自身异常，其余规则照常 */
+    }
+  }
+
   function rulesFor(model) {
     const out = [];
     if (!model) return [issue('error', '读不到单据数据', '请先在 PI 页签填写内容', '')];
@@ -554,6 +604,7 @@
     checkPayment(model, out);
     checkConsistency(model, out);
     checkQuoteExtras(model, out);
+    checkDriveSide(model, out);
 
     // 表单里其它挂了格式校验的字段也一并收进来
     for (const item of window.YanJieValidate?.collect?.(document) || []) {
@@ -732,6 +783,7 @@
         <span class="doc-check-meta">${escapeHtml(payload.label || '')} · 本地规则 ${issues.length} 条${
           elapsed ? ` · ${elapsed} ms` : ''
         }</span>
+        <button class="doc-check-toggle" type="button" data-check-toggle aria-expanded="true">收起</button>
       </div>
       ${issues.length ? `<ul class="doc-check-list">${issues.map(row).join('')}</ul>` : '<p class="doc-check-empty">没有命中任何规则：金额勾稽、日期顺序、条款与港口都对得上。</p>'}
       ${aiBlock()}`;
@@ -748,6 +800,64 @@
         window.setTimeout(() => target.classList.remove('is-flash'), 1600);
       });
     });
+
+    /* #197：按记住的折叠态落一次；开关只翻类不重画，条目不会被重建。
+     * #201：如果这一次渲染是「刚点过检查」触发的，就展开这一次（见 run() 里的 expandOnce），
+     * 但**不写存储** —— 用户手动收起的偏好不能被一次检查冲掉。 */
+    const forcedExpand = expandOnce === container;
+    expandOnce = null;
+    applyCollapsed(container, forcedExpand ? false : readCollapsed());
+    const toggle = container.querySelector('[data-check-toggle]');
+    if (toggle) {
+      toggle.addEventListener('click', () => {
+        const next = !container.classList.contains('is-collapsed');
+        applyCollapsed(container, next);
+        writeCollapsed(next);
+      });
+    }
+  }
+
+  /* ---------------- #197 折叠态（R-3b） ----------------
+   * 检查器面板可以向下收起：收起只留一行摘要（含必须改计数），展开恢复明细。
+   * 为什么必须能收：面板在文档流里，展开时把 .quote-paper-scroll 挤矮，挡住预览
+   * （Racyn 提过两次：「每次使用完还是不能向下收起来」）。
+   *
+   * 状态存 localStorage，一个键管三个面板（报价单/PI/出口单据同时只有一个可见）。
+   * **没有这个键的旧用户 = 展开**，与改动前逐字一致。 */
+  const COLLAPSE_KEY = 'yanjie:doc-check:collapsed:v1';
+
+  /* #201（Racyn D-9）：点「检查」就展开一次，但**只展开这一次**。
+   * 用一个模块级变量表示「这一轮渲染是被点击触发的」，不落任何存储：
+   * 收起是用户的偏好，检查是用户的动作 —— 动作可以临时覆盖偏好，但不能改写它。 */
+  let expandOnce = null;
+
+  function readCollapsed() {
+    try {
+      return window.localStorage.getItem(COLLAPSE_KEY) === '1';
+    } catch (error) {
+      return false; /* 拿不到存储就按展开处理：宁可多占一行，不许把结果藏起来 */
+    }
+  }
+
+  function writeCollapsed(flag) {
+    try {
+      window.localStorage.setItem(COLLAPSE_KEY, flag ? '1' : '0');
+    } catch (error) {
+      /* 隐私模式/配额满：本次折叠照常生效，只是记不住，不弹错也不拦 */
+    }
+  }
+
+  /* 只改面板自己的类与按钮字，**不重画内容** —— 所以展开回来条目与收起前逐字一致 */
+  function applyCollapsed(container, flag) {
+    if (!container) return false;
+    container.classList.toggle('is-collapsed', flag);
+    container.dataset.collapsed = flag ? '1' : '0';
+    const toggle = container.querySelector('[data-check-toggle]');
+    if (toggle) {
+      toggle.textContent = flag ? '展开明细' : '收起';
+      toggle.setAttribute('aria-expanded', flag ? 'false' : 'true');
+    }
+    return flag;
   }
 
   function formatCredit(value) {
@@ -781,6 +891,14 @@
     const button = document.getElementById(BUTTON_ID[kind] || BUTTON_ID.doc);
     const started = Date.now();
     if (button) button.disabled = true;
+    /* #201（Racyn D-9 裁定：点检查就展开）：
+     * 把「这一轮是被点击触发的」记在容器上，render() 据此展开一次；
+     * **不写存储键** —— 手动收起过的用户，偏好仍是收起，下次打开页面还是收起那一行。
+     * 只有捏按钮这一下会展开，打开页面/刷新页面都不会。 */
+    if (container) {
+      expandOnce = container;
+      applyCollapsed(container, false);
+    }
     setBusy(container, '正在按出口单据规则检查…');
 
     const issues = rulesFor(model);
@@ -828,7 +946,22 @@
     }
   }
 
-  window.DocCheck = { run, bind, rulesFor, piModel, quoteModel, docModel, compact };
+  window.DocCheck = {
+    run,
+    bind,
+    rulesFor,
+    piModel,
+    quoteModel,
+    docModel,
+    compact,
+    /* #197 折叠态取数与设置（探针与设置页将来都能用；这里只暴露，不加界面） */
+    getCollapsed: () => readCollapsed(),
+    setCollapsed: (flag) => {
+      writeCollapsed(!!flag);
+      document.querySelectorAll('.doc-check-result').forEach((node) => applyCollapsed(node, !!flag));
+      return readCollapsed();
+    },
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else window.setTimeout(bind, 400);

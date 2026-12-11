@@ -69,5 +69,91 @@
       </section>`;
   }
 
-  window.YanJieSections = { grid, declaration, escapeHtml };
+  /* #191 纸面地名：剥掉数据层的内部后缀，只影响纸面显示。
+   *
+   * 数据层（data-geo.js）必须留着 `(transit)` / `(rail)` / `(river)` / `ICD`：
+   * 系统靠它判这个点是海港还是内陆清关点，界面也靠它让用户分辨。
+   * 但纸面上不能印——提单、保险单写的是裸地名，PI 多一个括号就是「同一事实两种表述」，
+   * 正是银行挑不符点的入口（口径 CALIBER §3 / §4）。
+   *
+   * 规则（逐条对应 CALIBER §3，不多不少）：
+   *   · 只剥**结尾一次**：`Djibouti (transit)`→`Djibouti`、`Kinshasa ICD`→`Kinshasa`、
+   *     `Villeta (river)`→`Villeta`；`X (transit) ICD` 这种只剥一层（口径没要求剥两层）。
+   *   · 大小写不敏感。
+   *   · **不按空格截断**：`Dar es Salaam`、`Tianjin Port China` 原样返回。
+   *   · 剥完为空 → 保留原值（空地名比怪地名更糟）。
+   *   · **只读**：调用方自己决定不回写状态（回写会改掉用户当初选的过境港）。
+   */
+  const PLACE_SUFFIX = /\s*(?:\((?:transit|rail|river)\)|\bICD)$/i;
+
+  function paperPlace(value) {
+    const raw = String(value == null ? '' : value);
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const stripped = trimmed.replace(PLACE_SUFFIX, '').trim();
+    return stripped || trimmed;
+  }
+
+  /* #194（Racyn 裁定 D-6）：CIF / CFR 落**内陆清关点**时，纸面自动改落该国的过境海港。
+   *
+   * 为什么要有这一步：CIF/CFR 卖方付主运费到**目的港**；而 `Kinshasa ICD` 是内陆集装箱场站，
+   * 不在任何一条海运航线上。单据上把目的港印成 ICD，就是「运费付到哪儿」这件事说不清，
+   * 保险段也接不上（保单只保到海港）。所以纸面落点必须是海港，内陆点只作为用户的选择存在。
+   *
+   * 取值全部**由 data-geo.js 派生**，不新建第二份港口表，也不编港名：
+   *   ① 优先该国 `(transit)` 港——数据里已明确标注「过境海港」，如 `Djibouti (transit)`；
+   *   ② 没有标注的，取该国**第一个无后缀普通港**——它本来就在数据里（如 CD 的 `Matadi`），
+   *      不是凭印象补的。CD 没有 `(transit)` 标注，走这一档正好落在 `Matadi`，与裁定例子一致；
+   *   ③ 两档都取不到（该国只有内陆点）→ 返回 `''`，纸面留空、界面标黄，绝不编港名。
+   *
+   * 返回值是三态，调用方必须分清：
+   *   `null`  不是内陆点 / 没填 / 地理数据没加载 —— 调用方按原值印（降级，少改一层不等于印错）
+   *   `''`    是内陆点但该国确实没有可用海港 —— 纸面留空（这是裁定要的缺口表现）
+   *   `'X'`   改落 X
+   */
+  const INLAND_PORT = /\s*(?:\bICD|\((?:rail|river)\))\s*$/i;
+
+  function isInlandPort(value) {
+    const text = String(value == null ? '' : value).trim();
+    return Boolean(text) && INLAND_PORT.test(text);
+  }
+
+  function gatewayOf(portValue, countryHint) {
+    const geo = window.YanJieGeo;
+    if (!geo || !Array.isArray(geo.countries)) return null; // 数据层没加载 → 降级，不动纸面
+    if (!isInlandPort(portValue)) return null;
+    const bare = paperPlace(portValue).toLowerCase();
+    /* 先按港名反查归属国：这是精确相等匹配，比目的国的模糊匹配可靠。
+     * 目的国只作兜底——用户改过目的国却没改目的港时，以「他选的那个点属于哪国」为准，
+     * 否则会拿 B 国的海港去配 A 国的内陆点，印出一个既有单上从没出现过的港。 */
+    let hit = geo.countries.find((item) =>
+      (item.ports || []).some((port) => paperPlace(port).toLowerCase() === bare)) || null;
+    if (!hit && countryHint) hit = geo.findCountry(countryHint);
+    if (!hit) return '';
+    const ports = hit.ports || [];
+    const transit = ports.filter((port) => /\(transit\)/i.test(port) && !isInlandPort(port));
+    if (transit.length) return paperPlace(transit[0]);
+    const plain = ports.filter((port) => !isInlandPort(port) && !/\(transit\)/i.test(port));
+    if (plain.length) return paperPlace(plain[0]);
+    return '';
+  }
+
+  /**
+   * 纸面落点：剥后缀 + （仅 CIF/CFR）内陆点改落过境海港。
+   * @param {string} value    用户填的目的港（可能带内部后缀）
+   * @param {string} term     贸易术语
+   * @param {string} country  目的国（可空，空了靠港名反查）
+   */
+  function paperDestination(value, term, country) {
+    const base = paperPlace(value);
+    const code = String(term == null ? '' : term).trim().toUpperCase();
+    /* 只有 CIF / CFR 改道。DDP 的 TERM_RULES.freight 也是 true，但它不在本卡裁定范围内，
+     * 所以这里显式白名单，不用 termRule().freight 间接判断——那会把 DDP 一起卷进来。 */
+    if (code !== 'CIF' && code !== 'CFR') return base;
+    const gateway = gatewayOf(value, country);
+    if (gateway === null || gateway === '') return gateway === '' ? '' : base;
+    return gateway;
+  }
+
+  window.YanJieSections = { grid, declaration, escapeHtml, paperPlace, paperDestination, isInlandPort, gatewayOf };
 })();

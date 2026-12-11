@@ -477,6 +477,50 @@ body[data-tab="quote"] .status-light {
   opacity: 1;
 }
 
+/* #190 目的港「与所选国家的候选对不上」：**只上色，不改值、不清空**。
+ *
+ * 状态由 quote.js 的 paintDestinationHint() 写在 input 的 data-port-state 上（目前只有 warn）。
+ * 为什么借用 #166 的 --fx-warn 而不是新造色：#164 §6.3 定的是「同一套三色」，
+ * 而这里恰恰是「其他意外、看一眼」——目的港不在我们那张短表里未必是错（表不全，
+ * 内陆国本来就靠过境港 + 内陆清关点手填），标红会变成假警报。
+ * 只动 border-color 与 color：不加边框宽度、不加元素、不改字号，不动 #151 的工具条换行基线。
+ * 不进纸面/PDF：导出只注入 YANJIE_PAPER_CSS，不加载本文件。
+ */
+.quote-field input[data-port-state="warn"] {
+  border-color: var(--fx-warn, #96701c);
+  color: var(--fx-warn, #96701c);
+}
+
+/* #190 候选层空态里的退路按钮（「查看该国全部候选（N）」）。
+ * 它和 .combo-row 在同一个弹层里、同一视觉家族，但**不是候选行**：
+ * 点它不选中任何值，只把过滤撤掉。样式写在本文件而不是 styles.css，
+ * 是因为本次改动范围就限定在 quote.js 装配处 / combo.js / quote.css 三处；
+ * 按钮只由 quote.js 的 emptyAction 提供，styles.css 里的通用弹层规则一字未动。
+ * 用虚线边框把它和候选行区分开，避免被误读成「第 0 条候选」。 */
+body[data-tab="quote"] .combo-pop .combo-empty {
+  padding-bottom: 4px;
+}
+
+body[data-tab="quote"] .combo-pop .combo-more {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  border: 1px dashed #c9d8ce;
+  border-radius: 7px;
+  background: #f7fbf8;
+  color: #3f6b52;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+body[data-tab="quote"] .combo-pop .combo-more:hover {
+  background: #eef5f1;
+  border-color: #9dc0ad;
+}
+
 .quote-readonly {
   display: flex;
   align-items: center;
@@ -617,6 +661,22 @@ body[data-tab="quote"] .status-light {
 
 .quote-item-cost {
   width: 155px;
+}
+
+/* #202 窄窗收口（1100px 下成本单价框被压到 34px、单价框右边界越行 150px）。
+ * 根因：本行是单行 flex，而「报价单价 132px 固定 + 低于成本徽章 + 成本小计 nowrap」三块都不可缩，
+ * 可缩的只剩成本单价框，压扁后仍不够，超出部分被祖先 overflow 裁掉（clientWidth==scrollWidth 假绿）。
+ * 只在窄窗放开换行：宽屏放得下就绝不变形（1440px 一行不换、逐项与 #198 交付时相同），
+ * 窄窗把成本小计让到第二行。没有控件被压缩、缩字号或隐藏，徽章位置不动。
+ * 挂在媒体查询里是刻意的 —— 无条件 flex-wrap 会让 1440px 也断行，那是把 #198 的对齐改坏。 */
+@media (max-width: 1360px) {
+  .quote-item-bottom {
+    flex-wrap: wrap;
+  }
+
+  .quote-item-cost {
+    flex: 0 0 155px;
+  }
 }
 
 .quote-item-cost > span {
@@ -1308,9 +1368,64 @@ body[data-tab="quote"] .status-light {
   color: var(--accent-deep);
 }
 
+/* #184 报价单价录入币种（左）＋折算后的报价币种值（右），占单价框下面一行。
+ * 只改控制面：导出只注入 paper-css + printCss，根本不加载本文件，纸面零影响。
+ * 宽度靠 auto + min-width，不抢 input 的 132px，也不许把上面「报价单价」标签挤成两行。 */
+.quote-item-price .quote-price-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* 收紧原生 select：8.5px 字 + 18px 高，只印币种代码。不换成自定义箭头（那等于加图标）。 */
+.quote-field.quote-item-price select.quote-price-ccy {
+  width: auto;
+  min-width: 44px;
+  height: 18px;
+  padding: 0 1px 0 3px;
+  border: 1px solid #dfe4dd;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #405048;
+  font-family: var(--font);
+  font-size: 8.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.quote-field.quote-item-price select.quote-price-ccy:focus {
+  border-color: rgba(var(--accent-rgb), 0.58);
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.09);
+}
+
+/* 折算值：与纸面单价同一个数（都来自 fxConvert().quoted），tabular-nums 便于逐位比对。 */
+.quote-price-conv {
+  margin-left: auto;
+  color: #405048;
+  font-size: 8.5px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .quote-item.is-price-mode {
   border-color: rgba(var(--accent-rgb), 0.34);
   background: rgba(var(--accent-rgb), 0.03);
+}
+
+/* #198 「低于成本」提示的位置：紧跟在报价单价字段右侧（Racyn 原话「跟在报价单价后边」）。
+ * 原来它挂在 .quote-item-bottom 末尾、靠 space-between 顶到最右，整行的对齐被它带歪。
+ * 现在包一层 group 把「报价单价 + 提示」绑成一块：提示贴着单价走，
+ * 成本小计仍被 space-between 推到右端（右边界不变），成本单价左边界不动 —— 一个控件都没挪。
+ * 只动位置：文案、阈值、配色语义一律沿用原值。 */
+.quote-item-price-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
 .quote-item-warn {
@@ -2338,6 +2453,43 @@ textarea.is-flash {
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+/* #197 折叠开关（R-3b）：面板在文档流里，展开时挤矮预览区，必须能收起来。
+ * 开关贴右端，字号/行高与同面板的按钮一致 —— 不靠缩字或压扁腾位置。 */
+.doc-check-toggle {
+  margin-left: auto;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid #e0e7e2;
+  border-radius: 7px;
+  background: #fff;
+  color: #59685f;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.doc-check-toggle:hover {
+  background: #f2f7f3;
+  border-color: #c7d6cc;
+}
+
+/* 收起态：只留摘要那一行，明细整块收起（不重画，展开回来逐字一致） */
+.doc-check-result.is-collapsed {
+  padding: 8px 12px;
+}
+
+.doc-check-result.is-collapsed .doc-check-head {
+  margin-bottom: 0;
+}
+
+.doc-check-result.is-collapsed .doc-check-list,
+.doc-check-result.is-collapsed .doc-check-ai,
+.doc-check-result.is-collapsed .doc-check-empty {
+  display: none;
 }
 
 .doc-check-badge {
@@ -4578,4 +4730,286 @@ body[data-tab="quote"] .quote-preview-pane {
   /* #169：这里原本是明细行的 6 列窄版模板。新表格改成「固定档位列 + 横向滚动」后
    * （.qi-items-table overflow-x），再在窄窗换一套列数就会把 11 个子元素塞进 6 列、
    * 整行错位。窄窗不做列数变化，交给横向滚动。 */
+}
+
+/* ---------- #180 设置里的「插件」页 ----------
+ *
+ * 只在设置弹窗里生效（.plugin-* / #pluginConfirmModal），不碰纸面：
+ * 纸张样式由 paper-css.js 注入，quote.css 的规矩在这里也没变——
+ * 一处纸面选择器都没新增，导出的 PDF 与改前逐字节一致（见 audit/run180/RECEIPT-180.md）。
+ *
+ * 状态一律**写字**（已启用 / 已停用 / 加载失败 + error 原文）。
+ * #166 那条「只许颜色不许文字」管的是费用与价格字段，不是管理界面。
+ */
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 空状态：一句引导 + 一个安装按钮，不留一片白 */
+.plugin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 14px;
+  border: 1px dashed rgba(17, 37, 31, 0.16);
+  border-radius: 9px;
+  background: #fbfcfb;
+  text-align: center;
+}
+
+.plugin-empty b {
+  font-size: 13px;
+  color: #1d2f28;
+}
+
+.plugin-empty span {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #7d8b84;
+  max-width: 46em;
+}
+
+.plugin-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  align-items: start;
+  padding: 11px 12px;
+  border: 1px solid rgba(17, 37, 31, 0.1);
+  border-radius: 9px;
+  background: #fff;
+}
+
+/* 停用：整卡降一档底色，但文字不动（不像 is-excluded 那样整棵 opacity 淡化，
+   否则标签又看不清了——那是 #172 踩过的坑） */
+.plugin-card.is-disabled {
+  background: #fafbfa;
+}
+
+.plugin-card.is-error {
+  border-color: rgba(180, 72, 63, 0.32);
+  background: #fffbfa;
+}
+
+.plugin-card.is-busy {
+  opacity: 0.6;
+}
+
+.plugin-main {
+  min-width: 0;
+}
+
+.plugin-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2f28;
+  overflow-wrap: anywhere;
+}
+
+.plugin-version {
+  font-size: 11.5px;
+  color: #7d8b84;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 状态徽标：颜色是辅助，字才是判定依据 */
+.plugin-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.plugin-badge.is-enabled {
+  color: #2f7d52;
+  background: rgba(47, 125, 82, 0.1);
+}
+
+.plugin-badge.is-disabled {
+  color: #6d7b74;
+  background: rgba(17, 37, 31, 0.07);
+}
+
+.plugin-badge.is-error {
+  color: #a3382f;
+  background: rgba(180, 72, 63, 0.12);
+}
+
+/* 功能描述：卡片第二行，撑满宽度、可折行 */
+.plugin-desc {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4c5c55;
+  overflow-wrap: anywhere;
+}
+
+/* 「未填功能描述」是给人看的字，不是装饰：用 #5b6b64（白底 5.43:1）。
+   先前试过 #98a49d，实测只有 2.49:1，等于把这条信息藏起来——那是 #172 那类事故。 */
+.plugin-desc.is-missing {
+  color: #5b6b64;
+}
+
+.plugin-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  /* #64716a：白底实测 4.9:1。#7d8b84 只有 3.56:1，11.5px 的字太淡了 */
+  color: #64716a;
+}
+
+.plugin-meta .plugin-id {
+  font-family: ui-monospace, Consolas, monospace;
+  color: #5b6b64;
+  overflow-wrap: anywhere;
+}
+
+/* 失败原文：等宽显示、保留换行、可选中复制（报错要能贴给人看） */
+.plugin-error {
+  margin: 7px 0 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(180, 72, 63, 0.07);
+  color: #8f3a33;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* 插件面板挂载点（由 plugin-loader.js 填内容）。空着不占位。 */
+.plugin-slot {
+  margin-top: 8px;
+}
+
+.plugin-slot:empty {
+  display: none;
+}
+
+.plugin-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.plugin-actions-row {
+  display: flex;
+  gap: 6px;
+}
+
+.plugin-actions-row button {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* 开关：保留原 input 作为唯一数据源（读写 .value/.checked 的旧代码不会碎），
+   只用 appearance:none 把它画成拨片；判定依旧看 checked，不看颜色。 */
+.plugin-switch {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.plugin-switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(17, 37, 31, 0.2);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.plugin-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(17, 37, 31, 0.28);
+  transition: transform 140ms ease;
+}
+
+.plugin-switch input:checked {
+  background: #2f7d52;
+}
+
+.plugin-switch input:checked::after {
+  transform: translateX(16px);
+}
+
+.plugin-switch input:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.plugin-switch input:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.55);
+  outline-offset: 2px;
+}
+
+/* ---------- 卸载确认弹窗 ---------- */
+
+.plugin-confirm-modal {
+  max-width: 430px;
+}
+
+.plugin-confirm-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+
+.plugin-confirm-check span {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #4c5c55;
+}
+
+.plugin-confirm-check em {
+  display: block;
+  margin-top: 3px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: #7d8b84;
+}
+
+.plugin-confirm-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.plugin-confirm-foot button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }

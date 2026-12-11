@@ -218,18 +218,40 @@
     return Number.isFinite(n) ? n : NaN;
   }
 
-  /* 差额优先用后端给的 diff；后端没给就按来件那三个数**只为显示**算一遍。
-   * 注意：这里不判「算对算错」——是否 amountMismatch 由解析层按 §2.1 的容差定，
-   * 面板只把数摆出来给人看，绝不改数量或单价去凑平。 */
+  /* #169 修正三：金额列改成**按面板现值现算**。
+   *
+   * 方向是单向的：数量 × 单价 → 金额。
+   * 绝不反过来用金额 ÷ 数量去凑单价、或 ÷ 单价去凑数量——那是「反推」，
+   * 一旦来件金额本身是错的，反推会把错的数按比例摊到单价上，人看不出来。
+   * 来件金额只当核对证据（摆进差额提示里），不落表；单据两侧本来就按现值重算。
+   */
+  function calcAmount(item) {
+    const qty = numOf(item && item.qty);
+    const price = numOf(item && item.unitPrice);
+    if (!Number.isFinite(qty) || !Number.isFinite(price)) return '';
+    return (Math.round(qty * price * 100) / 100).toFixed(2);
+  }
+
+  /* 差额优先按**现值**算（用户一改数量/单价就跟着变）；
+   * 现值三个数不齐时才退回后端给的 diff。是否 amountMismatch 仍以解析层的判定起手，
+   * 用户在面板上改动后由 refreshItemCalc 按现值重判——面板只把数摆出来，绝不改数去凑平。 */
   function diffOf(item) {
-    const given = numOf(item.diff);
-    if (Number.isFinite(given)) return given.toFixed(2);
     const qty = numOf(item.qty);
     const price = numOf(item.unitPrice);
     const amount = numOf(item.amount);
-    if (!Number.isFinite(qty) || !Number.isFinite(price) || !Number.isFinite(amount)) return '';
-    return Math.abs(amount - qty * price).toFixed(2);
+    if (Number.isFinite(qty) && Number.isFinite(price) && Number.isFinite(amount)) {
+      return Math.abs(amount - qty * price).toFixed(2);
+    }
+    const given = numOf(item.diff);
+    if (Number.isFinite(given)) return given.toFixed(2);
+    return '';
   }
+
+  /* 金额格显示什么：有现值就显示现值；现值算不出（数量/单价不是可算的数）才显示来件原值。
+   * 两种情况的 title 不一样，免得把「来件原值」看成「系统算出来的」。 */
+  const AMOUNT_TIP_CALC = '按左边填的数量 × 单价由系统现算，改任一个都会跟着变；'
+    + '这一格不写入表单，单据上的金额也按现值重算';
+  const AMOUNT_TIP_RAW = '数量或单价不是可算的数字，这里显示来件金额原值（不写入表单）';
 
   function mismatchLine(item) {
     const parts = [
@@ -237,10 +259,12 @@
       `单价 <b>${esc(item.unitPrice) || '—'}</b>`,
       `来件金额 <b>${esc(item.amount) || '—'}</b>`,
     ];
+    const calc = calcAmount(item);
     const diff = diffOf(item);
     return `数量 × 单价 ≠ 来件金额：${parts.join(' / ')}`
+      + (calc ? `，现值 <b>${esc(calc)}</b>` : '')
       + (diff ? `，差 <b>${esc(diff)}</b>` : '，差额算不出（三个数不齐或不是普通数字格式）')
-      + '。<u>金额不写入</u>，由系统按本单口径重算；不要为凑平去改数量或单价。';
+      + '。<u>金额不写入</u>，由系统按现值与本单口径重算；不要为凑平去改数量或单价。';
   }
 
   function confTitle(item) {
@@ -470,6 +494,7 @@
       rows: [],
       items: [],
       unlandable: [],
+      priceSkipped: 0,
       revWanted: true,
       sourceNo: '',
       replaceItems: true,
@@ -772,9 +797,11 @@
     const credit = creditText(result);
     if (credit) {
       const creditTip = credit === CREDIT_UNREAD ? ` title="${esc(CREDIT_UNREAD_TIP)}"` : '';
-      /* 「积分未能回读」本身已经带「积分」二字，再套一个「积分」标签就变成「积分 积分未能回读」——
-       * 顶栏本来就是一行卡片式短句，重复词会让它读起来像 bug。 */
-      const label = /^积分/.test(credit) ? '' : '积分 ';
+      /* 「积分未能回读」「消耗 12 积分」本身都带「积分」二字，再套一个「积分」标签就变成
+       * 「积分 积分未能回读」「积分 消耗 12 积分」——顶栏本来就是一行卡片式短句，
+       * 重复词会让它读起来像 bug。所以按「文案里有没有积分二字」判断，不是按首字。
+       * 「不适用」不带这两个字，仍然需要「积分 不适用」才说得清在说什么不适用。 */
+      const label = /积分/.test(credit) ? '' : '积分 ';
       introBits.push(`${label}<b${creditTip}>${esc(credit)}</b>`);
     }
     if (result.truncated === true) {
@@ -833,7 +860,7 @@
               <span>数量</span>
               <span>单位</span>
               <span>单价</span>
-              <span>金额<i>只读</i></span>
+              <span>金额<i>现算</i></span>
               <span>币种</span>
               <span>HS</span>
               <span>备注</span>
@@ -850,7 +877,7 @@
                 <input class="qi-input qi-item-num" data-item-input="qty:${item.index}" value="${esc(item.qty)}" placeholder="数量" />
                 <input class="qi-input qi-item-num" data-item-input="unit:${item.index}" value="${esc(item.unit)}" placeholder="单位" />
                 <input class="qi-input qi-item-num" data-item-input="unitPrice:${item.index}" value="${esc(item.unitPrice)}" placeholder="单价" />
-                <span class="qi-item-ro" title="来件金额只用于核对，不写进表单：单价与金额两侧都按本单口径现算">${esc(item.amount) || '—'}</span>
+                <span class="qi-item-ro" data-item-amount="${item.index}" title="${esc(calcAmount(item) ? AMOUNT_TIP_CALC + (item.amount !== '' && item.amount != null ? `；来件金额 ${item.amount} 仅作核对` : '') : AMOUNT_TIP_RAW)}">${esc(calcAmount(item) || item.amount) || '—'}</span>
                 <span class="qi-item-ro qi-item-cur" title="明细行不收币种：整单只用一个币种；来件混用即整份需人工">${esc(item.currency) || '—'}</span>
                 <input class="qi-input qi-item-num" data-item-input="hsCode:${item.index}" value="${esc(item.hsCode)}" placeholder="HS" title="HS 编码按来件原样写入；空着就不动表单里的值" />
                 <span class="qi-item-ro qi-item-remark" title="${esc(item.remarks) || '来件没有给这一行的备注'}">${esc(trim(item.remarks, 16)) || '—'}</span>
@@ -860,7 +887,7 @@
               }).join('')}
             </div>
           </div>
-          <p class="qi-hint">单价按<b>来件原值</b>写入：报价单会切到「固定单价」模式，PI 直接写单价列。金额列只读、不落表，合计一律按本单口径重算，不复用来件总额。</p>
+          <p class="qi-hint">单价按<b>来件原值</b>写入：报价单会切到「固定单价」模式，PI 直接写单价列。金额列<b>按现值 数量 × 单价 现算</b>、不落表：改数量或单价它会立刻跟着变，来件金额只在差额提示里留作核对。</p>
           ${session.items.some((item) => item.remarks) ? '<p class="qi-hint">备注列来自来件「认到但没槽位」的内容，只作展示；要补进单子请用下面的补录（写进<b>文档级备注</b>，不冒充行级备注）。</p>' : ''}
         </div>`;
     }
@@ -956,7 +983,11 @@
       input.addEventListener('input', () => {
         const [field, index] = String(input.dataset.itemInput).split(':');
         const item = session.items.find((entry) => String(entry.index) === index);
-        if (item) item[field] = input.value;
+        if (!item) return;
+        item[field] = input.value;
+        /* 改数量或单价，金额必须当场跟着变（#169 修正三）。
+         * 只重画这一行的金额格与差额提示，不整表重绘——整表重绘会把焦点和光标位置弄丢。 */
+        if (field === 'qty' || field === 'unitPrice') refreshItemCalc(input.closest('.qi-item'), item);
       });
     });
     /* 删行：直接从待写入清单里移走（不是只取消勾选——取消勾选还能再勾回来，删是明确不要了）。
@@ -988,6 +1019,33 @@
     }
 
     updateFoot();
+  }
+
+  /* 改数量/单价后，只重画这一行的金额格与差额提示。
+   * 金额永远由 qty × price 现算；来件金额不再出现时，就靠差额提示那一行把它留着，
+   * 否则「来件原来写的是多少」这条证据会在用户改动的那一刻消失。 */
+  function refreshItemCalc(rowEl, item) {
+    if (!rowEl || !item) return;
+    const cell = rowEl.querySelector('[data-item-amount]');
+    const calc = calcAmount(item);
+    if (cell) {
+      cell.textContent = calc || String(item.amount || '') || '—';
+      cell.title = calc
+        ? AMOUNT_TIP_CALC + (item.amount !== '' && item.amount != null ? `；来件金额 ${item.amount} 仅作核对` : '')
+        : AMOUNT_TIP_RAW;
+    }
+    const liveDiff = numOf(diffOf(item));
+    const mismatch = Number.isFinite(liveDiff) ? liveDiff > 0.005 : item.amountMismatch === true;
+    item.amountMismatch = mismatch;
+    rowEl.classList.toggle('is-mismatch', mismatch);
+    const note = rowEl.querySelector('.qi-item-mismatch');
+    if (mismatch) {
+      const html = mismatchLine(item);
+      if (note) note.innerHTML = html;
+      else rowEl.insertAdjacentHTML('beforeend', `<p class="qi-item-mismatch">${html}</p>`);
+    } else if (note) {
+      note.remove();
+    }
   }
 
   function revStateText() {
@@ -1155,6 +1213,19 @@
       const button = row.querySelector(conf.priceMode);
       if (button && !button.classList.contains('is-active')) button.click();
       const again = document.querySelector(`${conf.container} .quote-item[data-id="${id}"]`) || row;
+      /* #187 来件的计价币种在这条通道里拿不到：解析器只出数字，不出「这是哪种钱」。
+       * 而报价单的「报价单价」框有自己的录入币种（`priceInput.currency`）：
+       *   ① 空串 = 跟随报价币种（这是本系统对该字段的既定语义，不是我默认出来的）→ 数字原样落进去是对的；
+       *   ② 已切成 CNY 等 → 原样落进去会被再折一次，20,774.62 变 3,113.95。
+       * 所以只走 ①；② 一律不写数值，改成记进「认到了但没落表」清单，
+       * 让用户看到「来件有单价、因为币种不明没写」，而不是静默塞一个错的数字进去。 */
+      const inputCurrency = String(
+        (window.QuoteApp && window.QuoteApp.getData ? window.QuoteApp.getData().priceInput || {} : {}).currency || ''
+      );
+      if (inputCurrency) {
+        session.priceSkipped = (session.priceSkipped || 0) + 1;
+        return;
+      }
       setRowField(again, conf.priceField, item.unitPrice);
       return;
     }
@@ -1203,7 +1274,7 @@
       fillRow(rows[rows.length - 1], item);
       landed += 1;
     }
-    return { rows: landed, cleared };
+    return { rows: landed, cleared, priceSkipped: session.priceSkipped || 0 };
   }
 
   function applyPlan() {
@@ -1245,6 +1316,9 @@
       overwritten ? `覆盖 ${overwritten} 项` : '',
       same ? `${same} 项本来相同` : '',
       itemResult.rows ? `明细 ${itemResult.rows} 行${itemResult.cleared ? `（清掉原 ${itemResult.cleared} 行）` : ''}` : '',
+      itemResult.priceSkipped
+        ? `${itemResult.priceSkipped} 行报价单价因来件币种不明未写入（硬写会缩水，请手填）`
+        : '',
       revNote,
       failed.length ? `写入失败 ${failed.length} 项：${failed.join('、')}` : '',
     ].filter(Boolean);
@@ -1387,6 +1461,8 @@
       isAiChannel,
       defaultCheckedFor,
       confTitle,
+      calcAmount,
+      diffOf,
       CONF_TEXT,
     },
     syncRev,

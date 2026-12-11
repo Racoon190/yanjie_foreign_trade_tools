@@ -79,6 +79,18 @@
       .replace(/"/g, '&quot;');
   }
 
+  /* #199 纸面地名：与报价单 / PI 同一份规则，**不在这里另写正则**。
+   * 后缀 `(transit)` / `(rail)` / `(river)` / `ICD` 是数据层的内部标记（data-geo 靠它判过境港），
+   * 界面留着让用户分辨，纸面必须印裸地名 —— 提单、保险单写的是裸名，多一个括号就是银行挑不符点的入口
+   * （CALIBER §3）。规则本体在 doc-sections.js 的 paperPlace()，#191 建的，三张单共用。
+   *
+   * 只剥显示、不回写：d.portLoading / d.portDestination 原样保留。 */
+  function placeText(value) {
+    const shared = window.YanJieSections;
+    if (shared && typeof shared.paperPlace === 'function') return shared.paperPlace(value);
+    return String(value == null ? '' : value);
+  }
+
   function num(value) {
     const n = Number(value);
     return Number.isFinite(n) ? n : 0;
@@ -378,8 +390,8 @@
     const rows = [
       ['Trade Term', d.term],
       ['Payment', d.payment],
-      ['Port of loading', d.portLoading],
-      ['Port of destination', d.portDestination],
+      ['Port of loading', placeText(d.portLoading)],
+      ['Port of destination', placeText(d.portDestination)],
       ['Vessel / Voyage', [d.vessel, d.voyage].filter(Boolean).join(' / ')],
       ['ETD', dateText(d.etd)],
     ].filter((row) => row[1]);
@@ -512,7 +524,7 @@
     const clauses = [
       ['Commodity', 'As per the description and specification listed above.'],
       ['Packing', d.packageCount ? `${d.packageCount} ${d.packageType || 'PACKAGES'}, export standard packing.` : 'Export standard packing.'],
-      ['Shipment', [d.portLoading ? 'From ' + d.portLoading : '', d.portDestination ? 'to ' + d.portDestination : '', d.delivery].filter(Boolean).join(', ')],
+      ['Shipment', [d.portLoading ? 'From ' + placeText(d.portLoading) : '', d.portDestination ? 'to ' + placeText(d.portDestination) : '', d.delivery].filter(Boolean).join(', ')],
       ['Payment', d.payment],
       ['Insurance', d.term === 'CIF' || d.term === 'CIP' ? `Covered by the seller for ${d.insuranceRate}% of invoice value, ${d.coverage || 'ICC(A) + WAR RISK'}.` : 'Covered by the buyer.'],
       ['Documents', d.documents],
@@ -568,7 +580,7 @@
       ${notes([
         ['Invoice No.', d.invoiceNo],
         ['Contract No.', d.contractNo],
-        ['Shipment', [d.portLoading, d.portDestination, d.vessel].filter(Boolean).join(' / ')],
+        ['Shipment', [placeText(d.portLoading), placeText(d.portDestination), d.vessel].filter(Boolean).join(' / ')],
       ])}
       ${sign('For and on behalf of the drawer', 'Accepted / Drawee')}
     `);
@@ -584,8 +596,8 @@
         ${metaRow('Contract No.', d.contractNo)}
         ${metaRow('B/L No.', d.blNo || '—')}
         ${metaRow('Vessel / Voyage', [d.vessel, d.voyage].filter(Boolean).join(' / ') || '—')}
-        ${metaRow('Port of loading', d.portLoading || '—')}
-        ${metaRow('Port of destination', d.portDestination || '—')}
+        ${metaRow('Port of loading', placeText(d.portLoading) || '—')}
+        ${metaRow('Port of destination', placeText(d.portDestination) || '—')}
         ${metaRow('ETD', dateText(d.etd) || '—')}
         ${metaRow('ETA', eta || '—')}
         ${metaRow('Trade term', d.term)}
@@ -786,7 +798,7 @@ body{margin:0;background:#fff;font-family:"Helvetica Neue",Arial,"PingFang SC","
       'INVOICE NO.: ' + (d.invoiceNo || '-') + '   DATE: ' + dateText(d.invoiceDate),
       'CONTRACT NO.: ' + (d.contractNo || '-') + (d.lcNo ? '   L/C NO.: ' + d.lcNo : ''),
       'TERMS: ' + d.term + '   PAYMENT: ' + (d.payment || '-'),
-      'PORT OF LOADING: ' + (d.portLoading || '-') + '   PORT OF DESTINATION: ' + (d.portDestination || '-'),
+      'PORT OF LOADING: ' + (placeText(d.portLoading) || '-') + '   PORT OF DESTINATION: ' + (placeText(d.portDestination) || '-'),
       'VESSEL / VOYAGE: ' + ([d.vessel, d.voyage].filter(Boolean).join(' / ') || '-'),
       'ETD: ' + (dateText(d.etd) || '-') + '   ETA: ' + (dateText(d.eta) || '-'),
       'B/L NO.: ' + (d.blNo || '-'),

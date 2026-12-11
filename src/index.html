@@ -1819,6 +1819,30 @@
               <button class="primary-btn" id="settingsExportChoose" type="button">更改目录</button>
             </div>
           </section>
+
+          <!-- plugin-page:start -->
+          <!-- 插件页（#180）。契约见 audit/caliber-plugin/CALIBER.md（#177）：
+               目录 <userData>/plugins/<id>/、plugin.json + index.js + ui.js、八条 plugin:* 通道。
+               注意：audit/run180.js 会把这一段**原样抽出来**当夹具跑（不手抄），
+               所以两个锚点注释必须留着，标签要能独立成段解析。 -->
+          <section class="settings-section" id="pluginSection">
+            <header>
+              <h3>插件</h3>
+              <p>
+                插件是放在本机 <code>plugins</code> 目录里的小程序，一个插件一个目录（<code>plugin.json</code> + 可选 <code>index.js</code> / <code>ui.js</code>）。
+                装完<b>立刻生效，不用重启</b>；停用只是关掉运行时不删文件，卸载才真删。
+                插件碰不到报价、单号与公司档案，也不能联网、不能导出或外发。
+              </p>
+            </header>
+            <div class="plugin-list" id="pluginList"></div>
+            <p class="settings-status" id="pluginStatus">正在读取插件…</p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="pluginInstallZip" type="button">安装插件（zip）</button>
+              <button class="ghost-btn" id="pluginInstallDir" type="button">安装插件（目录）</button>
+              <button class="ghost-btn" id="pluginRefresh" type="button">刷新列表</button>
+            </div>
+          </section>
+          <!-- plugin-page:end -->
         </div>
 
         <div class="modal-foot">
@@ -1827,6 +1851,26 @@
         </div>
       </div>
     </div>
+
+    <!-- plugin-confirm:start -->
+    <!-- 卸载确认（#180）：二次确认，默认勾「同时删除插件数据」＝ keepData:false。
+         勾着＝连插件自己的 data/ 一起删；取消勾选只删程序保留数据，重装同一 id 能接回原数据。 -->
+    <div class="modal-backdrop" id="pluginConfirmModal" hidden>
+      <div class="modal plugin-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="pluginConfirmTitle">
+        <p class="modal-kicker">UNINSTALL PLUGIN</p>
+        <h2 id="pluginConfirmTitle">卸载插件</h2>
+        <p class="modal-intro" id="pluginConfirmText"></p>
+        <label class="settings-check plugin-confirm-check">
+          <input type="checkbox" id="pluginDeleteData" checked />
+          <span>同时删除插件数据<em>勾着就删掉插件自己的 data/ 目录；取消勾选只删程序、保留数据，重装同一 id 可接回。</em></span>
+        </label>
+        <div class="plugin-confirm-foot">
+          <button class="ghost-btn" id="pluginConfirmCancel" type="button">取消</button>
+          <button class="ghost-btn is-danger" id="pluginConfirmOk" type="button">确认卸载</button>
+        </div>
+      </div>
+    </div>
+    <!-- plugin-confirm:end -->
 
     <div class="modal-backdrop" id="tplModal" hidden>
       <div class="modal tpl-modal" role="dialog" aria-modal="true">
@@ -1903,6 +1947,8 @@
     <!-- #146 修订态：必须排在 quote.js / pi.js 之前，两者导出与纸面都要用它的派生号 -->
     <script src="./revision.js"></script>
     <script src="./data-geo.js"></script>
+    <!-- #195：国别行驶侧表（LHT/RHD）。放在 doc-check.js 之前，缺失时该条判定自动静默 -->
+    <script src="./data-driving-side.js"></script>
     <script src="./combo.js"></script>
     <script src="./doc-sections.js"></script>
     <script src="./truck-price.js"></script>
@@ -1927,9 +1973,21 @@
     <script src="./doc-check.js"></script>
     <script src="./app.js"></script>
     <script src="./settings-ext.js"></script>
+    <!-- #180 设置里的「插件」页：列表/开关/安装/更新/卸载/功能描述。
+         必须排在 plugin-loader.js 之前——它先建出 [data-plugin-slot] 插槽，
+         加载器随后的 mountAll() 才有地方挂；反过来也能挂上，只是要多走一轮 no-slot。 -->
+    <script src="./plugin-ui.js"></script>
     <!-- #148 导入入口与确认面板。必须排在 quote.js / pi.js 之后：
          它调 QuoteApp/PIApp 的 getRevision/setRevision，并在 DOMContentLoaded 时挂事件。 -->
     <script src="./import-ui.js"></script>
+    <!-- #184 报价单价「录入币种」控件：只提交币种、只画折算值，钱仍由 quote.js 的
+          fxConvert 算（同一函数，行内值与纸面单价同源）。必须排在 quote.js 之后：
+          它要读 QuoteApp，并听 yanjie:quote-rendered。 -->
+    <script src="./quote-price-ccy-ui.js"></script>
+    <!-- #179 渲染侧插件加载器。放在最后：它只依赖 document 与 window.desktop.plugin 桥，
+         不依赖任何业务模块；插件面板由设置页的 [data-plugin-slot="<id>"] 承载（#180）。
+         顺序上排在所有使用方之后即可，且它不反向依赖 QuoteApp/PIApp。 -->
+    <script src="./plugin-loader.js"></script>
 
     <!-- #92 窗口边框：无边框窗口（frame:false）的四边缩放热区。
          顶栏是 -webkit-app-region:drag（拖动窗口），它一直铺到窗口上边缘，
